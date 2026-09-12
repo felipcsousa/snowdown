@@ -13,6 +13,8 @@ function sample(tick: number, overrides: Partial<TelemetrySample> = {}): Telemet
     slipAngle: 3,
     grip: 0.9,
     boardHeading: 0,
+    x: 0,
+    z: 0,
     ...overrides,
   };
 }

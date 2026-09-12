@@ -54,6 +54,16 @@ export class Simulation {
   /** Snapshot of the previous tick, kept for render interpolation. */
   private readonly prev: SimulationState;
   private currentInput: InputSnapshot = createInputSnapshot(-1);
+  private readonly intent: SnowboardControlIntent = {
+    steering: 0,
+    heelEdge: 0,
+    toeEdge: 0,
+    frontBackWeight: 0,
+    pressure: 0,
+    tuck: 0,
+    brake: 0,
+    pop: false,
+  };
 
   constructor(options: SimulationOptions) {
     this.fixedDt = options.fixedDt ?? FIXED_DT;
@@ -91,19 +101,18 @@ export class Simulation {
     this.currentInput = input;
   }
 
-  /** Maps the raw snapshot to the mode-independent control intent. */
+  /** Maps the raw snapshot into the preallocated mode-independent intent. */
   private intentFromInput(): SnowboardControlIntent {
     const i = this.currentInput;
-    return {
-      steering: i.moveRight,
-      heelEdge: i.heelPressure,
-      toeEdge: i.toePressure,
-      frontBackWeight: i.moveForward,
-      pressure: 0,
-      tuck: i.tuck,
-      brake: i.brake,
-      pop: i.jumpPressed,
-    };
+    const intent = this.intent;
+    intent.steering = i.moveRight;
+    intent.heelEdge = i.heelPressure;
+    intent.toeEdge = i.toePressure;
+    intent.frontBackWeight = i.moveForward;
+    intent.tuck = i.tuck;
+    intent.brake = i.brake;
+    intent.pop = i.jumpPressed;
+    return intent;
   }
 
   /** Advances exactly one fixed tick. */
@@ -174,12 +183,8 @@ function copyState(dst: SimulationState, src: SimulationState): void {
   dst.tick = src.tick;
   const p = src.player;
   const d = dst.player;
-  d.position.x = p.position.x;
-  d.position.y = p.position.y;
-  d.position.z = p.position.z;
-  d.velocity.x = p.velocity.x;
-  d.velocity.y = p.velocity.y;
-  d.velocity.z = p.velocity.z;
+  copyVec(d.position, p.position);
+  copyVec(d.velocity, p.velocity);
   d.yaw = p.yaw;
   d.grounded = p.grounded;
   d.board.edgeSide = p.board.edgeSide;
@@ -191,24 +196,20 @@ function copyState(dst: SimulationState, src: SimulationState): void {
   d.board.boardHeadingDeg = p.board.boardHeadingDeg;
   d.board.velocityHeadingDeg = p.board.velocityHeadingDeg;
   d.board.slipAngleDeg = p.board.slipAngleDeg;
-  d.groundNormal.x = p.groundNormal.x;
-  d.groundNormal.y = p.groundNormal.y;
-  d.groundNormal.z = p.groundNormal.z;
-  d.groundPoint.x = p.groundPoint.x;
-  d.groundPoint.y = p.groundPoint.y;
-  d.groundPoint.z = p.groundPoint.z;
+  copyVec(d.groundNormal, p.groundNormal);
+  copyVec(d.groundPoint, p.groundPoint);
   d.distanceFromGround = p.distanceFromGround;
   d.slopeAngleDeg = p.slopeAngleDeg;
   d.airtimeSec = p.airtimeSec;
-  d.boardForward.x = p.boardForward.x;
-  d.boardForward.y = p.boardForward.y;
-  d.boardForward.z = p.boardForward.z;
-  d.boardLateral.x = p.boardLateral.x;
-  d.boardLateral.y = p.boardLateral.y;
-  d.boardLateral.z = p.boardLateral.z;
-  d.boardUp.x = p.boardUp.x;
-  d.boardUp.y = p.boardUp.y;
-  d.boardUp.z = p.boardUp.z;
+  copyVec(d.boardForward, p.boardForward);
+  copyVec(d.boardLateral, p.boardLateral);
+  copyVec(d.boardUp, p.boardUp);
   dst.run.elapsedSec = src.run.elapsedSec;
   dst.run.started = src.run.started;
+}
+
+function copyVec(dst: Vec3, src: Vec3): void {
+  dst.x = src.x;
+  dst.y = src.y;
+  dst.z = src.z;
 }

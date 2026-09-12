@@ -8,6 +8,7 @@ import { DebugOverlay, type DebugRow } from '../diagnostics/DebugOverlay';
 import { DebugControls } from '../diagnostics/DebugControls';
 import { downloadTelemetryJson } from '../diagnostics/telemetryDownload';
 import { Hud } from '../ui/Hud';
+import { ModeMenu } from '../ui/ModeMenu';
 import {
   DEFAULT_SEED,
   FIXED_DT,
@@ -21,7 +22,22 @@ import { SimulationClock } from '../simulation/SimulationClock';
 import { TelemetryRecorder } from '../simulation/telemetry/TelemetryRecorder';
 import { desiredDirection, type InputSnapshot } from '../simulation/state/InputSnapshot';
 import { buildTrackSegments, createGrayboxTrack } from '../simulation/systems/GrayboxTrack';
-import { classifyEdgeState } from '../simulation/tuning/SnowboardTuning';
+import { classifyEdgeState, type EdgeStateLabel } from '../simulation/tuning/SnowboardTuning';
+
+/** Single per-frame classification shared by HUD and debug overlay. */
+function edgeLabelOf(player: {
+  grounded: boolean;
+  velocity: { x: number; y: number; z: number };
+  board: { edgeAngleDeg: number; slipAngleDeg: number; skidRatio: number };
+}): EdgeStateLabel {
+  return classifyEdgeState(
+    player.grounded,
+    Math.hypot(player.velocity.x, player.velocity.z),
+    Math.abs(player.board.edgeAngleDeg),
+    player.board.slipAngleDeg,
+    player.board.skidRatio,
+  );
+}
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
 import { AssetManager } from '../assets/AssetManager';
 import { bootstrapManifest } from '../assets/AssetManifest';
@@ -63,9 +79,8 @@ export class GameApp {
   private lastFrameMs = 0;
   private disposed = false;
 
-  private modeMenu: HTMLDivElement | null = null;
+  private modeMenu: ModeMenu | null = null;
   private runStarted = false;
-  private restartListener: (() => void) | null = null;
   private readonly onRestartKey = (e: KeyboardEvent): void => {
     if (e.code === 'KeyR' && this.runStarted) {
       // Troca de modo só entre corridas: R volta ao menu (recarga limpa).
@@ -84,55 +99,18 @@ export class GameApp {
   /** Pre-run mode selection. The lock is structural: the run's Simulation is
    *  built with the chosen mode and nothing can change it mid-run. */
   showModeMenu(): void {
-    const menu = document.createElement('div');
-    menu.className = 'mode-menu';
-    menu.innerHTML = `
-      <h1>SNOWDOWN</h1>
-      <p>escolha o controle da corrida</p>
-      <div class="mode-options">
-        <button type="button" data-mode="simple">
-          <strong>SIMPLE</strong>
-          <span>A/D steer · Shift freio · C tuck · Espaço pop</span>
-          <span>o assist coloca edge, peso e pressão</span>
-        </button>
-        <button type="button" data-mode="pro">
-          <strong>PRO</strong>
-          <span>A/D lean · W/S peso · Q/E heel·toe · Shift skid</span>
-          <span>virar é colocar edge — sem atalhos</span>
-        </button>
-      </div>
-      <p class="mode-hint">teclas 1 / 2 · R durante a corrida volta aqui</p>`;
-    menu.querySelectorAll<HTMLButtonElement>('button[data-mode]').forEach((button) => {
-      button.addEventListener('click', () => {
-        void this.beginRun(button.dataset.mode as ControlMode);
-      });
-    });
-    const onMenuKey = (e: KeyboardEvent): void => {
-      if (e.code === 'Digit1') void this.beginRun('simple');
-      if (e.code === 'Digit2') void this.beginRun('pro');
-    };
-    window.addEventListener('keydown', onMenuKey, { once: false });
-    this.menuKeyHandler = onMenuKey;
-    this.container.appendChild(menu);
-    this.modeMenu = menu;
+    this.modeMenu = new ModeMenu(this.container, (mode) => void this.beginRun(mode));
   }
 
-  private menuKeyHandler: ((e: KeyboardEvent) => void) | null = null;
-
   async beginRun(mode: ControlMode): Promise<void> {
-    const menuKeyHandler = this.menuKeyHandler;
-    if (this.modeMenu) {
-      if (menuKeyHandler) window.removeEventListener('keydown', menuKeyHandler);
-      this.menuKeyHandler = null;
-      this.modeMenu.remove();
-      this.modeMenu = null;
-    }
     if (this.runStarted) return;
     this.runStarted = true;
+    this.modeMenu?.dispose();
+    this.modeMenu = null;
     await this.start(mode);
   }
 
-  async start(mode: ControlMode = 'simple'): Promise<void> {
+  private async start(mode: ControlMode): Promise<void> {
     this.physics = new RapierPhysicsAdapter(GRAVITY);
     this.renderer = new Renderer(this.container);
 
@@ -170,10 +148,7 @@ export class GameApp {
     this.disposed = true;
     cancelAnimationFrame(this.rafHandle);
     window.removeEventListener('keydown', this.onRestartKey);
-    if (this.menuKeyHandler) {
-      window.removeEventListener('keydown', this.menuKeyHandler);
-      this.menuKeyHandler = null;
-    }
+    this.modeMenu?.dispose();
     this.debugControls.dispose();
     this.input?.dispose();
     this.renderer?.dispose();
@@ -217,35 +192,24 @@ export class GameApp {
       this.simulation.state,
       this.clock.alpha,
       frameDeltaSec,
-      {
-        // Banking visual: segue o edge do modelo (menor no ar).
-        leanRad:
-          (this.simulation.state.player.board.edgeAngleDeg / 60) *
-          0.4 *
-          (this.simulation.state.player.grounded ? 1 : 0.4),
-        debug: this.debugControls.gizmosEnabled ? this.gizmoData() : undefined,
-      },
+      { debug: this.debugControls.gizmosEnabled ? this.gizmoData() : undefined },
     );
     this.perf.reportRender(performance.now() - renderStart);
     this.perf.endFrame(frameDeltaSec * 1000);
 
     // --- UI ---
+    this.edgeLabel = edgeLabelOf(this.simulation!.state.player);
     this.hud.update(this.hudData());
     if (this.debugOverlay.isVisible) {
       this.debugOverlay.update(this.debugRows());
     }
   };
 
+  private edgeLabel: EdgeStateLabel = { label: 'GLIDE', tone: 'info' };
+
   private hudData() {
     const state = this.simulation!.state;
     const p = state.player;
-    const edgeLabel = classifyEdgeState(
-      p.grounded,
-      Math.hypot(p.velocity.x, p.velocity.z),
-      Math.abs(p.board.edgeAngleDeg),
-      p.board.slipAngleDeg,
-      p.board.skidRatio,
-    );
     return {
       fps: this.perf.fps,
       tick: state.tick,
@@ -256,8 +220,8 @@ export class GameApp {
       position: p.position,
       velocity: p.velocity,
       grounded: p.grounded,
-      edgeState: edgeLabel.label,
-      edgeStateTone: edgeLabel.tone,
+      edgeState: this.edgeLabel.label,
+      edgeStateTone: this.edgeLabel.tone,
       mode: this.controlMode,
     };
   }
@@ -280,13 +244,6 @@ export class GameApp {
     const speed = Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z);
     const fmtVec = (v: { x: number; y: number; z: number }) =>
       `${v.x.toFixed(2)}, ${v.y.toFixed(2)}, ${v.z.toFixed(2)}`;
-    const edgeLabel = classifyEdgeState(
-      p.grounded,
-      Math.hypot(p.velocity.x, p.velocity.z),
-      Math.abs(p.board.edgeAngleDeg),
-      p.board.slipAngleDeg,
-      p.board.skidRatio,
-    );
 
     return [
       { label: 'FPS', value: `${this.perf.fps}` },
@@ -302,7 +259,7 @@ export class GameApp {
         label: 'STEPS/FRAME',
         value: `${this.perf.lastSimSteps} (${this.perf.lastSimMs.toFixed(2)}ms)`,
       },
-      { label: 'EDGE STATE', value: edgeLabel.label, tone: edgeLabel.tone },
+      { label: 'EDGE STATE', value: this.edgeLabel.label, tone: this.edgeLabel.tone },
       {
         label: 'MODE',
         value: `${this.controlMode.toUpperCase()} · stab ${this.simulation!.assist.turnStabilization.toFixed(2)}`,

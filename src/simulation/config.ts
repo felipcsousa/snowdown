@@ -17,8 +17,6 @@ export const DOWN: Vec3 = { x: 0, y: -1, z: 0 };
 export const GROUND = {
   position: { x: 0, y: -0.5, z: 0 } as Vec3,
   halfExtents: { x: 150, y: 0.5, z: 150 } as Vec3,
-  /** Top surface height (position.y + halfExtents.y). */
-  topY: 0,
 };
 
 export const PLAYER_CAPSULE = {

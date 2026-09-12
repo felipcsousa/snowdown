@@ -5,21 +5,21 @@ import type { Vec3 } from '../simulation/state/Vec3';
 import type { Quat } from '../physics/PhysicsWorld';
 import { SceneManager } from './SceneManager';
 import { ChaseCamera } from './cameras/ChaseCamera';
-import { DebugGizmos, type DebugGizmoToggles } from './debug/DebugGizmos';
+import { DebugGizmos, type DebugGizmoData, type DebugGizmoToggles } from './debug/DebugGizmos';
 
-/** Per-frame visual extras: avatar lean hint + debug gizmo payload. */
-export interface DebugFrameData {
-  velocity: Vec3;
-  groundNormal: Vec3 | null;
-  forward: Vec3;
-  lateral: Vec3;
-  steering: Vec3 | null;
-}
+/** Optional debug visualization payload (gizmos read sim + input state). */
+export type DebugFrameData = Omit<DebugGizmoData, 'position'>;
 
 export interface FrameVisuals {
-  /** Visual banking hint from steering intent (radians). */
-  leanRad?: number;
   debug?: DebugFrameData;
+}
+
+/** Max lean = max edge angle (tuning); banking halves while airborne. */
+const MAX_BANK_RAD = 0.4;
+
+/** Visual banking hint derived from the board's edge state (render policy). */
+function bankingFromEdge(edgeAngleDeg: number, grounded: boolean): number {
+  return (edgeAngleDeg / 60) * MAX_BANK_RAD * (grounded ? 1 : 0.4);
 }
 
 /**
@@ -85,7 +85,7 @@ export class Renderer {
       player.boardLateral,
       player.boardUp,
       player.boardForward,
-      visuals?.leanRad ?? 0,
+      bankingFromEdge(player.board.edgeAngleDeg, player.grounded),
     );
     this.sceneManager.updateSun(this.interpolated);
     this.camera.update(frameDeltaSec, this.interpolated, player.yaw);

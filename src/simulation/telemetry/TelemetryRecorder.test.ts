@@ -39,7 +39,7 @@ function fakeState(
 }
 
 describe('TelemetryRecorder', () => {
-  it('registra o contrato v2 { tick, speed, edgeAngle, skidRatio, slopeAngle, grounded, slipAngle, grip, boardHeading }', () => {
+  it('registra o contrato v3 { …v2, x, z }', () => {
     const recorder = new TelemetryRecorder({ scenario: 'test', seed: 7 });
     recorder.record(fakeState(1));
     recorder.record(fakeState(2, { grounded: false, airtimeSec: 0.1 }));
@@ -56,6 +56,8 @@ describe('TelemetryRecorder', () => {
       slipAngle: 7,
       grip: 0.8,
       boardHeading: 10,
+      x: 0,
+      z: 0,
     });
     expect(b!.grounded).toBe(false);
   });
@@ -74,14 +76,14 @@ describe('TelemetryRecorder', () => {
     expect(recorder.getSamples()[4]!.tick).toBe(30);
   });
 
-  it('toJSON produz export v2 parseável com metadados', () => {
+  it('toJSON produz export v3 parseável com metadados', () => {
     const recorder = new TelemetryRecorder({ scenario: 'slope-test', seed: 42, hz: 60 });
     recorder.record(fakeState(1));
     const parsed = JSON.parse(recorder.toJSON()) as Record<string, unknown> & {
       samples: unknown[];
     };
     expect(parsed.format).toBe('snowdown-telemetry');
-    expect(parsed.version).toBe(2);
+    expect(parsed.version).toBe(3);
     expect(parsed.scenario).toBe('slope-test');
     expect(parsed.seed).toBe(42);
     expect(parsed.hz).toBe(60);

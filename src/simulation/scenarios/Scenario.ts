@@ -19,8 +19,12 @@ export interface ScenarioDefinition {
   seed: number;
   ticks: number;
   worldSetup: WorldSetup;
-  /** Authoritative input per tick. Must be deterministic. */
-  input(tick: number): InputSnapshot;
+  /**
+   * Authoritative input per tick. Receives the pre-step simulation state so
+   * scenarios can script reactive policies (line-keeping, chases…). Must be
+   * deterministic.
+   */
+  input(tick: number, state: Readonly<SimulationState>): InputSnapshot;
 }
 
 export interface ScenarioRunOptions {
@@ -57,7 +61,7 @@ export function runScenario(
   });
 
   for (let tick = 0; tick < definition.ticks; tick++) {
-    simulation.applyInput(definition.input(tick));
+    simulation.applyInput(definition.input(tick, simulation.state));
     simulation.step();
     options.recorder?.record(simulation.state);
   }
@@ -75,15 +79,11 @@ export function runScenario(
 export function constantInput(
   partial: Partial<InputSnapshot> = {},
 ): (tick: number) => InputSnapshot {
-  return () => {
-    const snapshot = createInputSnapshot();
-    return {
-      ...snapshot,
-      ...partial,
-      jump: partial.jump ?? false,
-      jumpPressed: partial.jump ?? false,
-    };
-  };
+  return () => ({
+    ...createInputSnapshot(),
+    ...partial,
+    jumpPressed: partial.jump ?? false,
+  });
 }
 
 /**

@@ -1,8 +1,8 @@
 import type { SimulationState } from '../state/SimulationState';
 
 /**
- * One telemetry sample — the investigation contract. v2 (ADR-012): added
- * slipAngle, grip and boardHeading for carve/skid mechanical analysis.
+ * One telemetry sample — the investigation contract. v3 (P3): added x/z for
+ * line analysis. v2 had added slipAngle/grip/boardHeading (ADR-012).
  */
 export interface TelemetrySample {
   tick: number;
@@ -21,6 +21,10 @@ export interface TelemetrySample {
   grip: number;
   /** Board heading (deg, 0 = −Z, + = right). */
   boardHeading: number;
+  /** Lateral position (m) — line analysis (drift, turn shape). */
+  x: number;
+  /** Downhill position (m). */
+  z: number;
 }
 
 export interface TelemetryRecorderOptions {
@@ -36,7 +40,7 @@ export interface TelemetryRecorderOptions {
 
 export interface TelemetryExport {
   format: 'snowdown-telemetry';
-  version: 2;
+  version: 3;
   scenario: string;
   seed: number;
   hz: number;
@@ -90,6 +94,8 @@ export class TelemetryRecorder {
       slipAngle: state.player.board.slipAngleDeg,
       grip: state.player.board.grip,
       boardHeading: state.player.board.boardHeadingDeg,
+      x: state.player.position.x,
+      z: state.player.position.z,
     });
 
     if (this.samples.length >= this.maxSamples) {
@@ -106,7 +112,7 @@ export class TelemetryRecorder {
   toJSON(pretty = false): string {
     const exporter: TelemetryExport = {
       format: 'snowdown-telemetry',
-      version: 2,
+      version: 3,
       scenario: this.scenario,
       seed: this.seed,
       hz: this.hz,

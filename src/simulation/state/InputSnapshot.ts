@@ -44,19 +44,6 @@ export function createInputSnapshot(seq = 0): InputSnapshot {
   };
 }
 
-/** True when the snapshot expresses any active intent. */
-export function isInputActive(input: InputSnapshot): boolean {
-  return (
-    Math.abs(input.moveForward) > 0.01 ||
-    Math.abs(input.moveRight) > 0.01 ||
-    input.heelPressure > 0.01 ||
-    input.toePressure > 0.01 ||
-    input.brake > 0.01 ||
-    input.tuck > 0.01 ||
-    input.jump
-  );
-}
-
 /**
  * Unit desired-direction vector in world space (Y=0) implied by the steering
  * axis, or null when there is no directional intent. Debug-gizmo helper.

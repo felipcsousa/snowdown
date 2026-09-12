@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { runScenario, constantInput } from './Scenario';
+import { createInputSnapshot } from '../state/InputSnapshot';
 import type { ScenarioDefinition } from './Scenario';
 import { grayboxTrackScenario, constantSlopeScenario } from './definitions';
 import { RapierPhysicsAdapter } from '../../physics/RapierPhysicsAdapter';
 import { GRAVITY } from '../config';
-import type { ResolvedControls } from '../controls/ControlTypes';
 import { SnowboardPhysicsSystem } from '../systems/SnowboardPhysicsSystem';
 import { StubPhysicsWorld } from '../../../tests/helpers/StubPhysicsWorld';
+import { createPlayerState } from '../../../tests/helpers/createPlayerState';
 import { TelemetryRecorder, type TelemetrySample } from '../telemetry/TelemetryRecorder';
+import type { ResolvedControls } from '../controls/ControlTypes';
 
 function resolved(partial: Partial<ResolvedControls>): ResolvedControls {
   return {
@@ -44,114 +46,60 @@ function headingAt(samples: readonly TelemetrySample[], targetAbsDeg: number): T
   return hit;
 }
 
+function makePhysicsSystem(world: StubPhysicsWorld): SnowboardPhysicsSystem {
+  const handle = world.createBody({
+    bodyType: 'dynamic',
+    shape: { kind: 'capsule', halfHeight: 0.5, radius: 0.3 },
+    position: { x: 0, y: 1, z: 0 },
+  });
+  return new SnowboardPhysicsSystem(world, handle);
+}
+
 describe('P3 — dois controladores, uma física', () => {
-  it('FÍSICA ÚNICA: mesma sequência de ResolvedControls → mesmos estados, qualquer modo', () => {
+  it('FÍSICA ÚNICA: mesma sequência de ResolvedControls → mesmos resultados', () => {
     const worldA = new StubPhysicsWorld();
     const worldB = new StubPhysicsWorld();
-    const snowboardA = new SnowboardPhysicsSystem(
-      worldA,
-      worldA.createBody({
-        bodyType: 'dynamic',
-        shape: { kind: 'capsule', halfHeight: 0.5, radius: 0.3 },
-        position: { x: 0, y: 1, z: 0 },
-      }),
-    );
-    const snowboardB = new SnowboardPhysicsSystem(
-      worldB,
-      worldB.createBody({
-        bodyType: 'dynamic',
-        shape: { kind: 'capsule', halfHeight: 0.5, radius: 0.3 },
-        position: { x: 0, y: 1, z: 0 },
-      }),
-    );
+    const systemA = makePhysicsSystem(worldA);
+    const systemB = makePhysicsSystem(worldB);
 
-    // ground fixo em A e B para o probe
-    void worldA;
-    void worldB;
-
-    const script: ResolvedControls[] = [];
+    // Curva variada: steering, edge, pressão, brake e estabilização ao longo do tempo.
     for (let t = 0; t < 120; t++) {
-      script.push(
-        resolved({
-          steerYaw: Math.sin(t / 20) * 0.8,
-          edgeTargetDeg: Math.sin(t / 20) * 40,
-          pressure01: 0.7,
-          brake01: t > 60 ? 0.5 : 0,
-          stabilization: t > 90 ? 0.2 : 0.6,
-        }),
-      );
-    }
-
-    for (let t = 0; t < script.length; t++) {
-      snowboardA.update(script[t]!, 1 / 60, {
-        yaw: 0,
-        grounded: false,
-        groundNormal: { x: 0, y: 1, z: 0 },
-        board: {
-          edgeSide: 'none',
-          edgeAngleDeg: 0,
-          edgePressure: 0,
-          grip: 0,
-          skidRatio: 0,
-          turnRadius: 0,
-          boardHeadingDeg: 0,
-          velocityHeadingDeg: 0,
-          slipAngleDeg: 0,
-        },
-        boardForward: { x: 0, y: 0, z: -1 },
-        boardLateral: { x: 1, y: 0, z: 0 },
-        boardUp: { x: 0, y: 1, z: 0 },
-        position: { x: 0, y: 1, z: 0 },
-        velocity: { x: 0, y: 0, z: -10 },
-        slopeAngleDeg: 0,
-        airtimeSec: 0,
-        groundPoint: { x: 0, y: 0, z: 0 },
-        distanceFromGround: 0,
-      } as Parameters<SnowboardPhysicsSystem['update']>[2]);
-      snowboardB.update(script[t]!, 1 / 60, {
-        yaw: 0,
-        grounded: false,
-        groundNormal: { x: 0, y: 1, z: 0 },
-        board: {
-          edgeSide: 'none',
-          edgeAngleDeg: 0,
-          edgePressure: 0,
-          grip: 0,
-          skidRatio: 0,
-          turnRadius: 0,
-          boardHeadingDeg: 0,
-          velocityHeadingDeg: 0,
-          slipAngleDeg: 0,
-        },
-        boardForward: { x: 0, y: 0, z: -1 },
-        boardLateral: { x: 1, y: 0, z: 0 },
-        boardUp: { x: 0, y: 1, z: 0 },
-        position: { x: 0, y: 1, z: 0 },
-        velocity: { x: 0, y: 0, z: -10 },
-        slopeAngleDeg: 0,
-        airtimeSec: 0,
-        groundPoint: { x: 0, y: 0, z: 0 },
-        distanceFromGround: 0,
-      } as Parameters<SnowboardPhysicsSystem['update']>[2]);
+      const controls = resolved({
+        steerYaw: Math.sin(t / 20) * 0.8,
+        edgeTargetDeg: Math.sin(t / 20) * 40,
+        pressure01: 0.7,
+        brake01: t > 60 ? 0.5 : 0,
+        stabilization: t > 90 ? 0.2 : 0.6,
+      });
+      systemA.update(controls, 1 / 60, createPlayerState());
+      systemB.update(controls, 1 / 60, createPlayerState());
     }
 
     expect(worldA.getLinvel(1)).toEqual(worldB.getLinvel(1));
   });
 
   it('critério 1 — iniciante termina a graybox em Simple com steering gentil', async () => {
-    // alterna steering suave a cada 2 s, como um iniciante segurando curvas
-    const gentle = constantInput();
+    // Iniciante olha a pista e corrige em direção ao centro (loop fechado,
+    // ganho baixo), alinha antes da rampa e desce a bacia de pouso.
     const definition: ScenarioDefinition = {
       ...grayboxTrackScenario({ ticks: 1800 }),
       name: 'simple-beginner',
-      input: (tick) =>
-        gentle({ ...constantInput(), moveRight: Math.sin((tick / 120) * Math.PI) * 0.4 } as never),
+      input: (tick, state) => {
+        const steer =
+          tick < 750 ? Math.max(-0.3, Math.min(0.3, -state.player.position.x * 0.15)) : 0;
+        return { ...createInputSnapshot(tick), moveRight: steer };
+      },
     };
+
     const recorder = await run(definition, 'simple');
     const samples = recorder.getSamples();
     const final = samples[samples.length - 1]!;
+
     expect(final.tick).toBe(1800);
-    expect(samples.filter((s) => s.grounded).length).toBeGreaterThan(1500);
+    // Curvou na encosta, pousou após a rampa e cavalgou a bacia final.
+    expect(samples.filter((s) => s.grounded && s.tick < 900).length).toBeGreaterThan(700);
+    expect(final.grounded).toBe(true);
+    expect(final.speed).toBeGreaterThan(0);
   }, 60000);
 
   it('critério 2 — Pro sem edge quase não vira; com edge vira de verdade', async () => {

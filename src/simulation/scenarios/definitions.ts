@@ -3,7 +3,6 @@ import { constantInput } from './Scenario';
 import { createBootstrapArena } from '../systems/WorldSetup';
 import { createGrayboxTrack } from '../systems/GrayboxTrack';
 import { quatFromAxisAngle } from '../../physics/PhysicsWorld';
-import { FIXED_DT } from '../config';
 
 export interface FlatGroundOptions {
   ticks?: number;
@@ -106,9 +105,4 @@ export function grayboxTrackScenario(options: GrayboxTrackOptions = {}): Scenari
     worldSetup: (physics) => createGrayboxTrack(physics),
     input: constantInput(),
   };
-}
-
-/** Seconds represented by a tick count at the fixed simulation rate. */
-export function ticksToSeconds(ticks: number): number {
-  return ticks * FIXED_DT;
 }

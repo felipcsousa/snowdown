@@ -142,7 +142,9 @@ export function resolveControls(
     steerYaw: steer,
     edgeTargetDeg: autoEdge ? steer * maxEdge : 0,
     frontBackWeight: ctx.assist.autoBalance ? steer * ASSIST_LIMITS.autoBalancePerSteer : 0,
-    pressure01: ctx.assist.autoPressure ? 0 : clamp01(intent.pressure),
+    // Player-expressed pressure (always 0 via live input today); the resolver
+    // maxes this with its laggy assist pressure.
+    pressure01: clamp01(intent.pressure),
     brake01: clamp01(intent.brake),
     tuck01: clamp01(intent.tuck),
     pop: intent.pop,
