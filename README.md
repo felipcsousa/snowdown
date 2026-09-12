@@ -15,36 +15,36 @@ npm run dev        # http://localhost:5173
 
 ## Scripts
 
-| Comando | Descrição |
-| --- | --- |
-| `npm run dev` | Servidor de desenvolvimento |
-| `npm run build` | Typecheck + build de produção (`dist/`) |
-| `npm run preview` | Sirve o build de produção |
-| `npm test` | Vitest (run única) |
-| `npm run test:watch` | Vitest em watch |
-| `npm run typecheck` | `tsc --noEmit` |
-| `npm run lint` | ESLint |
-| `npm run format` | Prettier (write) |
+| Comando              | Descrição                               |
+| -------------------- | --------------------------------------- |
+| `npm run dev`        | Servidor de desenvolvimento             |
+| `npm run build`      | Typecheck + build de produção (`dist/`) |
+| `npm run preview`    | Sirve o build de produção               |
+| `npm test`           | Vitest (run única)                      |
+| `npm run test:watch` | Vitest em watch                         |
+| `npm run typecheck`  | `tsc --noEmit`                          |
+| `npm run lint`       | ESLint                                  |
+| `npm run format`     | Prettier (write)                        |
 
-## Controles (bootstrap)
+## Controles
 
-| Ação | Teclado | Gamepad |
-| --- | --- | --- |
-| Mover | `WASD` / setas | stick esquerdo |
-| Pulo | `Espaço` | A / Cross |
-| Freio | `Shift` | X / Square |
-| Tuck | `Ctrl` / `C` | Y / Triangle |
-| Debug overlay | `F3` | — |
-| Gizmos de debug (layer) | `F4` | — |
-| Gizmos individuais | `1`–`8` (normal, velocidade, forward, lateral, ray, collider, COM, steering) | — |
-| Exportar telemetria (JSON) | `F9` | — |
+| Ação                       | Teclado                                                                      | Gamepad            |
+| -------------------------- | ---------------------------------------------------------------------------- | ------------------ |
+| Steering (virar)           | `A`/`D` ou `←`/`→`                                                           | stick esquerdo (X) |
+| Pulo (pop)                 | `Espaço`                                                                     | A / Cross          |
+| Freio (skid)               | `Shift`                                                                      | X / Square         |
+| Tuck (menos drag)          | `Ctrl` / `C`                                                                 | Y / Triangle       |
+| Debug overlay              | `F3`                                                                         | —                  |
+| Gizmos de debug (layer)    | `F4`                                                                         | —                  |
+| Gizmos individuais         | `1`–`8` (normal, velocidade, forward, lateral, ray, collider, COM, steering) | —                  |
+| Exportar telemetria (JSON) | `F9`                                                                         | —                  |
 
 ## Investigação (física)
 
 Ferramentas para tuning do snowboard (docs/DECISIONS.md ADR-009):
 
 - **Telemetria** — amostras por tick `{tick, speed, edgeAngle, skidRatio,
-  slopeAngle, grounded}` em ring buffer; `F9` baixa o JSON da sessão ao vivo.
+slopeAngle, grounded}` em ring buffer; `F9` baixa o JSON da sessão ao vivo.
 - **Cenários headless** — reproduzíveis sem navegador/renderer, com seed fixa:
 
 ```ts

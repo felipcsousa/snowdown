@@ -22,7 +22,7 @@ describe('Cenários headless (sem navegador/DOM/Three.js)', () => {
     expect(result.finalState.run.elapsedSec).toBeCloseTo(4, 5); // 240 / 60 Hz
   });
 
-  it('free-fall: integração gravitacional e airtime crescem sem contato', () => {
+  it('free-fall: integração gravitacional + drag quadrático e airtime crescem', () => {
     const ticks = 120;
     const spawnY = 10;
     const recorder = new TelemetryRecorder({ scenario: 'free-fall', seed: 3 });
@@ -33,8 +33,13 @@ describe('Cenários headless (sem navegador/DOM/Three.js)', () => {
 
     const p = result.finalState.player;
     expect(p.grounded).toBe(false);
-    expect(p.velocity.y).toBeCloseTo((-9.81 * ticks) / 60, 2);
-    expect(p.position.y).toBeLessThan(0); // caiu ~19.8 m em 2 s
+    // Solução analítica de dv/dt = −g + k·v²: v(t) = −vt·tanh(g·t/vt),
+    // vt = sqrt(g/k). Valida gravidade E drag de uma vez.
+    const g = 9.81;
+    const k = 0.006;
+    const vt = Math.sqrt(g / k);
+    expect(p.velocity.y).toBeCloseTo(-vt * Math.tanh((g * 2) / vt), 1);
+    expect(p.position.y).toBeLessThan(0); // caiu ~18 m em 2 s
     expect(p.airtimeSec).toBeCloseTo(2, 2);
 
     for (const sample of recorder.getSamples()) {

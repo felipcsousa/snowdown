@@ -6,6 +6,8 @@ export interface ArenaHandles {
   /** null when the arena has no ground (e.g. free-fall scenario). */
   ground: BodyHandle | null;
   player: BodyHandle;
+  /** Actual spawn used for the player's initial state. */
+  spawn: Vec3;
 }
 
 export interface ArenaOptions {
@@ -47,5 +49,5 @@ export function createBootstrapArena(
     restitution: 0,
   });
 
-  return { ground, player };
+  return { ground, player, spawn: options.playerSpawn ?? PLAYER_CAPSULE.spawn };
 }

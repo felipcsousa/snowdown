@@ -2,12 +2,25 @@ import * as THREE from 'three';
 import type { SimulationState } from '../simulation/state/SimulationState';
 import { lerpVec3 } from '../simulation/state/interpolation';
 import type { Vec3 } from '../simulation/state/Vec3';
+import type { Quat } from '../physics/PhysicsWorld';
 import { SceneManager } from './SceneManager';
 import { ChaseCamera } from './cameras/ChaseCamera';
-import { DebugGizmos, type DebugGizmoData, type DebugGizmoToggles } from './debug/DebugGizmos';
+import { DebugGizmos, type DebugGizmoToggles } from './debug/DebugGizmos';
 
-/** Per-frame debug visualization payload (position is computed by the renderer). */
-export type DebugFrameData = Omit<DebugGizmoData, 'position'>;
+/** Per-frame visual extras: avatar lean hint + debug gizmo payload. */
+export interface DebugFrameData {
+  velocity: Vec3;
+  groundNormal: Vec3 | null;
+  forward: Vec3;
+  lateral: Vec3;
+  steering: Vec3 | null;
+}
+
+export interface FrameVisuals {
+  /** Visual banking hint from steering intent (radians). */
+  leanRad?: number;
+  debug?: DebugFrameData;
+}
 
 /**
  * Render adapter. Reads interpolated simulation state and draws it; owns no
@@ -62,19 +75,31 @@ export class Renderer {
     current: Readonly<SimulationState>,
     alpha: number,
     frameDeltaSec: number,
-    debug?: DebugFrameData,
+    visuals?: FrameVisuals,
   ): void {
     lerpVec3(previous.player.position, current.player.position, alpha, this.interpolated);
 
-    this.sceneManager.avatar.setPosition(this.interpolated);
+    const player = current.player;
+    this.sceneManager.avatar.setPose(
+      this.interpolated,
+      player.boardLateral,
+      player.boardUp,
+      player.boardForward,
+      visuals?.leanRad ?? 0,
+    );
     this.sceneManager.updateSun(this.interpolated);
-    this.camera.update(frameDeltaSec, this.interpolated);
+    this.camera.update(frameDeltaSec, this.interpolated, player.yaw);
 
-    if (debug) {
-      this.debugGizmos.update({ position: this.interpolated, ...debug });
+    if (visuals?.debug) {
+      this.debugGizmos.update({ position: this.interpolated, ...visuals.debug });
     }
 
     this.gl.render(this.sceneManager.scene, this.camera.camera);
+  }
+
+  /** Adds a graybox track box matching a physics collider. */
+  addTrackSegment(center: Vec3, rotation: Quat, halfExtents: Vec3, alternate: boolean): void {
+    this.sceneManager.addTrackSegment(center, rotation, halfExtents, alternate);
   }
 
   /** Applies gizmo enable/toggle state (from DebugControls). */

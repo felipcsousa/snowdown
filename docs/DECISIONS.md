@@ -118,3 +118,23 @@ adicionadas no fim; não reescreva entradas antigas.
 - **Consequências:** comportamento físico previsível e sob nosso controle;
   cenários de encosta medem só gravidade + modelo. Se um dia precisarmos de
   atrito de contato do solver, será uma decisão de ADR separada.
+
+## ADR-011 — Corpo dinâmico com rotação travada + velocity shaping por tick
+
+- **Status:** aceita (2026-09-12)
+- **Contexto:** o primeiro snowboarder jogável precisa descer, virar, saltar e
+  pousar sem virar um personagem kinematico completo.
+- **Decisão:** o corpo físico continua uma cápsula dinâmica com
+  `lockRotations` (Rapier resolve gravidade/contatos); o modelo do snowboard é
+  **velocity shaping**: a cada tick, `SnowboardPhysicsSystem` lê a velocidade,
+  decompõe no board frame e reescreve `setLinvel` antes da integração. O yaw é
+  estado da simulação; a orientação visual vem do board frame, não do rigid
+  body.
+- **Alternativas descartadas:** (a) corpo kinemático + física 100% manual
+  (perde contatos/gravidade do Rapier, duplica trabalho); (b) aplicar forças
+  via `applyImpulse` (mais difícil de manter velocidade-alvo estável com
+  grip/friction exponenciais).
+- **Consequências:** tuning exponencial determinístico e testável headless;
+  ground detection é probe por raycast (3 raios) e não callbacks — autoritativo
+  e antecipa rampas. Alinhamento de velocidade age **só** na componente
+  para-dentro do plano (senão o pulo é apagado — peguei isso nos testes).

@@ -20,7 +20,7 @@ import { Simulation } from '../simulation/Simulation';
 import { SimulationClock } from '../simulation/SimulationClock';
 import { TelemetryRecorder } from '../simulation/telemetry/TelemetryRecorder';
 import { desiredDirection, type InputSnapshot } from '../simulation/state/InputSnapshot';
-import type { Vec3 } from '../simulation/state/Vec3';
+import { buildTrackSegments, createGrayboxTrack } from '../simulation/systems/GrayboxTrack';
 import { AssetManager } from '../assets/AssetManager';
 import { bootstrapManifest } from '../assets/AssetManifest';
 
@@ -73,7 +73,21 @@ export class GameApp {
     await assets.loadAll();
 
     await this.physics.init();
-    this.simulation = new Simulation({ physics: this.physics, seed: DEFAULT_SEED });
+    this.simulation = new Simulation({
+      physics: this.physics,
+      seed: DEFAULT_SEED,
+      worldSetup: createGrayboxTrack,
+    });
+
+    // Graybox visual: um box por segmento, alternando o tom para leitura.
+    buildTrackSegments().forEach((segment, i) => {
+      this.renderer!.addTrackSegment(
+        segment.center,
+        segment.rotation,
+        segment.halfExtents,
+        i % 2 === 1,
+      );
+    });
 
     this.input = new InputManager([new KeyboardInput(window), new GamepadInput(navigator)]);
 
@@ -128,7 +142,14 @@ export class GameApp {
       this.simulation.state,
       this.clock.alpha,
       frameDeltaSec,
-      this.debugControls.gizmosEnabled ? this.gizmoData() : undefined,
+      {
+        // Banking visual: inclinação com a intenção de steer (menor no ar).
+        leanRad:
+          (this.lastInput?.moveRight ?? 0) *
+          0.35 *
+          (this.simulation.state.player.grounded ? 1 : 0.4),
+        debug: this.debugControls.gizmosEnabled ? this.gizmoData() : undefined,
+      },
     );
     this.perf.reportRender(performance.now() - renderStart);
     this.perf.endFrame(frameDeltaSec * 1000);
@@ -171,7 +192,9 @@ export class GameApp {
     const p = state.player;
     const info = this.renderer!.renderInfo.render;
     const speed = Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z);
-    const fmtVec = (v: Vec3) => `${v.x.toFixed(2)}, ${v.y.toFixed(2)}, ${v.z.toFixed(2)}`;
+    const fmtVec = (v: { x: number; y: number; z: number }) =>
+      `${v.x.toFixed(2)}, ${v.y.toFixed(2)}, ${v.z.toFixed(2)}`;
+    const headingDeg = ((p.yaw * 180) / Math.PI).toFixed(0);
 
     return [
       { label: 'FPS', value: `${this.perf.fps}` },
@@ -189,11 +212,17 @@ export class GameApp {
       },
       { label: 'VEL (m/s)', value: fmtVec(p.velocity) },
       { label: 'SPEED', value: `${(speed * 3.6).toFixed(1)} km/h (${speed.toFixed(2)} m/s)` },
+      { label: 'HEADING', value: `${headingDeg}°` },
       { label: 'GROUNDED', value: p.grounded ? 'sim' : 'não' },
       { label: 'GND NORMAL', value: fmtVec(p.groundNormal) },
+      { label: 'GND POINT', value: fmtVec(p.groundPoint) },
+      {
+        label: 'DIST GND',
+        value: Number.isFinite(p.distanceFromGround) ? `${p.distanceFromGround.toFixed(2)} m` : '∞',
+      },
       { label: 'SLOPE', value: `${p.slopeAngleDeg.toFixed(1)}°` },
       { label: 'BOARD FWD', value: fmtVec(p.boardForward) },
-      { label: 'BOARD LATERAL', value: fmtVec(p.boardLateral) },
+      { label: 'BOARD UP', value: fmtVec(p.boardUp) },
       { label: 'EDGE ANGLE', value: `${p.board.edgeAngleDeg.toFixed(1)}°` },
       { label: 'GRIP', value: p.board.grip.toFixed(2) },
       { label: 'SKID RATIO', value: p.board.skidRatio.toFixed(2) },

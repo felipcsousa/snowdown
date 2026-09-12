@@ -33,7 +33,7 @@ Data da última atualização: 2026-09-12
 - [x] Placeholders estáveis de snowboard no schema (edge angle, grip,
       skid ratio, turn radius = 0) — overlay e telemetria já expõem.
 - [x] `TelemetryRecorder`: série por tick `{tick, speed, edgeAngle, skidRatio,
-    slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
+  slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
 - [x] Cenários headless reproduzíveis: `flat-ground`, `constant-slope`,
       `free-fall`, `landing` — seed fixa, sem renderer/DOM.
 - [x] DebugOverlay rico (F3): FPS, frame time, tick, steps/frame, velocidade,
@@ -47,13 +47,32 @@ Data da última atualização: 2026-09-12
 - [x] Testes: 58 no total — timestep fixo, queda gravitacional, contato,
       slope real (Rapier), determinismo cenário×2, telemetria, gizmos.
 
-### P2 — Modelo físico do snowboard ⬜ (próximo)
+### P2 — Primeiro snowboarder jogável ✅ (2026-09-12, parte 1)
+
+- [x] Pista graybox: início suave 8° → encosta 18° (120 m) → plano → rampa
+      20° → zona de pouso → run-out; segmentos = waypoints + cuboides
+      rotacionados (mesmos dados para física e render).
+- [x] Ground probing por raycast (3 raios): grounded, groundPoint,
+      groundNormal (média), slopeAngle, distanceFromGround, airtime.
+- [x] Board frame explícito: boardForward/Lateral/Up + surfaceNormal.
+- [x] Modelo rudimentar: gravidade (Rapier), alinhamento parcial ao solo
+      (só componente para-dentro), aceleração morro abaixo emergente,
+      friction longitudinal, lateral grip (carve emerge), drag, pop ao longo
+      de boardUp, pouso realinhando velocidade.
+- [x] Input temporário: A/D ou analógico = steering intent (sem Pro mode).
+- [x] Visual só primitivas: cápsula (corpo) + caixa fina (board), banking
+      visual; câmera orbita com o yaw.
+- [x] Cenário `graybox-track` (Rapier headless): desce ~42 m, >10 m/s, voo de
+      rampa > 0,4 s, pousa na bacia; determinismo 2× idêntico.
+- [x] PHYSICS.md documentado (ground detection, board frame, decomposição de
+      velocidade, onde a física é aplicada).
+
+#### P2 — restante (edge/pressão) ⬜
 
 - [ ] Edge angle + edge engagement contínuos.
-- [ ] Atrito anisotrópico (longitudinal vs lateral) → carve/skid emergente.
-- [ ] Sidecut → raio de curva.
-- [ ] Pressão longitudinal e pop.
-- [ ] `BoardState` deixando de ser stub.
+- [ ] Grip lateral dependente de edge/pressão (hoje constante quando grounded).
+- [ ] Sidecut → raio de curva modelado.
+- [ ] Pressão longitudinal e pop por pressão.
 
 ### P3 — Run/Score e conteúdo ⬜
 

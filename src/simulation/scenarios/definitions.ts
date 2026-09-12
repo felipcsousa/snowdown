@@ -1,6 +1,7 @@
 import type { ScenarioDefinition } from './Scenario';
 import { constantInput } from './Scenario';
 import { createBootstrapArena } from '../systems/WorldSetup';
+import { createGrayboxTrack } from '../systems/GrayboxTrack';
 import { quatFromAxisAngle } from '../../physics/PhysicsWorld';
 import { FIXED_DT } from '../config';
 
@@ -84,6 +85,25 @@ export function landingScenario(options: LandingOptions = {}): ScenarioDefinitio
       createBootstrapArena(physics, {
         playerSpawn: { x: 0, y: options.fallHeight ?? 8, z: 0 },
       }),
+    input: constantInput(),
+  };
+}
+
+export interface GrayboxTrackOptions {
+  ticks?: number;
+  seed?: number;
+}
+
+/**
+ * Full graybox descent: gentle start → long slope → flat → ramp → landing
+ * zone. Requires a rotation-aware backend (Rapier) — the stub can't tilt.
+ */
+export function grayboxTrackScenario(options: GrayboxTrackOptions = {}): ScenarioDefinition {
+  return {
+    name: 'graybox-track',
+    seed: options.seed ?? 5,
+    ticks: options.ticks ?? 1800,
+    worldSetup: (physics) => createGrayboxTrack(physics),
     input: constantInput(),
   };
 }

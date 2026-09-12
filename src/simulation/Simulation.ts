@@ -2,11 +2,12 @@ import type { ArenaHandles } from './systems/WorldSetup';
 import type { BodyHandle, PhysicsWorld } from '../physics/PhysicsWorld';
 import { createInputSnapshot, type InputSnapshot } from './state/InputSnapshot';
 import type { SimulationState } from './state/SimulationState';
-import { DEFAULT_SEED, FIXED_DT, PLAYER_CAPSULE } from './config';
-import { Rng } from './Rng';
-import { PlayerMovementSystem } from './systems/PlayerMovementSystem';
-import { BoardSensingSystem } from './systems/BoardSensingSystem';
+import type { Vec3 } from './state/Vec3';
 import { createBootstrapArena } from './systems/WorldSetup';
+import { DEFAULT_SEED, FIXED_DT } from './config';
+import { Rng } from './Rng';
+import { SnowboardPhysicsSystem } from './systems/SnowboardPhysicsSystem';
+import { GroundProbeSystem } from './systems/GroundProbeSystem';
 
 export type WorldSetup = (physics: PhysicsWorld) => ArenaHandles;
 
@@ -23,14 +24,17 @@ export interface SimulationOptions {
  * Deterministic, serializable gameplay simulation. Owns the authoritative game
  * state and depends only on the PhysicsWorld port — never on the DOM or on
  * Three.js (docs/ARCHITECTURE.md).
+ *
+ * Per tick: snowboard physics (velocity shaping) → Rapier integrate →
+ * ground probe → state readback. See docs/PHYSICS.md for the model.
  */
 export class Simulation {
   readonly fixedDt: number;
 
   private readonly physics: PhysicsWorld;
   private readonly playerHandle: BodyHandle;
-  private readonly movement: PlayerMovementSystem;
-  private readonly sensing: BoardSensingSystem;
+  private readonly snowboard: SnowboardPhysicsSystem;
+  private readonly probe: GroundProbeSystem;
   private readonly rng: Rng;
   /** Current authoritative state; mutated in place by step(). */
   private readonly curr: SimulationState;
@@ -45,11 +49,11 @@ export class Simulation {
 
     const arena = (options.worldSetup ?? createBootstrapArena)(this.physics);
     this.playerHandle = arena.player;
-    this.movement = new PlayerMovementSystem(this.physics, arena.player);
-    this.sensing = new BoardSensingSystem(this.physics, arena.player);
+    this.snowboard = new SnowboardPhysicsSystem(this.physics, arena.player);
+    this.probe = new GroundProbeSystem(this.physics, arena.player);
 
-    this.curr = this.makeInitialState();
-    this.prev = this.makeInitialState();
+    this.curr = this.makeInitialState(arena.spawn);
+    this.prev = this.makeInitialState(arena.spawn);
   }
 
   /** The authoritative current state. Read-only for consumers. */
@@ -79,7 +83,7 @@ export class Simulation {
     const { curr, prev } = this;
     copyState(prev, curr);
 
-    this.movement.update(this.currentInput, this.fixedDt, curr.player.grounded);
+    this.snowboard.update(this.currentInput, this.fixedDt, curr.player);
     this.physics.step(this.fixedDt);
 
     const pos = this.physics.getTranslation(this.playerHandle);
@@ -91,27 +95,30 @@ export class Simulation {
     curr.player.velocity.y = vel.y;
     curr.player.velocity.z = vel.z;
 
-    this.sensing.sense(curr.player.position, this.fixedDt, curr.player);
+    this.probe.sense(curr.player.position, this.fixedDt, curr.player);
 
     curr.tick = prev.tick + 1;
     curr.run.elapsedSec = prev.run.elapsedSec + this.fixedDt;
     curr.run.started = true;
   }
 
-  private makeInitialState(): SimulationState {
+  private makeInitialState(spawn: Vec3): SimulationState {
     return {
       tick: 0,
       player: {
-        position: { ...PLAYER_CAPSULE.spawn },
+        position: { ...spawn },
         velocity: { x: 0, y: 0, z: 0 },
         yaw: 0,
         grounded: false,
         board: { edge: 'none', edgeAngleDeg: 0, grip: 0, skidRatio: 0 },
         groundNormal: { x: 0, y: 1, z: 0 },
+        groundPoint: { ...spawn },
+        distanceFromGround: 0,
         slopeAngleDeg: 0,
         airtimeSec: 0,
         boardForward: { x: 0, y: 0, z: -1 },
         boardLateral: { x: 1, y: 0, z: 0 },
+        boardUp: { x: 0, y: 1, z: 0 },
         turnRadiusEstimate: 0,
       },
       run: { elapsedSec: 0, started: false },
@@ -139,6 +146,10 @@ function copyState(dst: SimulationState, src: SimulationState): void {
   d.groundNormal.x = p.groundNormal.x;
   d.groundNormal.y = p.groundNormal.y;
   d.groundNormal.z = p.groundNormal.z;
+  d.groundPoint.x = p.groundPoint.x;
+  d.groundPoint.y = p.groundPoint.y;
+  d.groundPoint.z = p.groundPoint.z;
+  d.distanceFromGround = p.distanceFromGround;
   d.slopeAngleDeg = p.slopeAngleDeg;
   d.airtimeSec = p.airtimeSec;
   d.boardForward.x = p.boardForward.x;
@@ -147,6 +158,9 @@ function copyState(dst: SimulationState, src: SimulationState): void {
   d.boardLateral.x = p.boardLateral.x;
   d.boardLateral.y = p.boardLateral.y;
   d.boardLateral.z = p.boardLateral.z;
+  d.boardUp.x = p.boardUp.x;
+  d.boardUp.y = p.boardUp.y;
+  d.boardUp.z = p.boardUp.z;
   d.turnRadiusEstimate = p.turnRadiusEstimate;
   dst.run.elapsedSec = src.run.elapsedSec;
   dst.run.started = src.run.started;
