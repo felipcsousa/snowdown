@@ -33,7 +33,7 @@ Data da última atualização: 2026-09-12
 - [x] Placeholders estáveis de snowboard no schema (edge angle, grip,
       skid ratio, turn radius = 0) — overlay e telemetria já expõem.
 - [x] `TelemetryRecorder`: série por tick `{tick, speed, edgeAngle, skidRatio,
-  slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
+slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
 - [x] Cenários headless reproduzíveis: `flat-ground`, `constant-slope`,
       `free-fall`, `landing` — seed fixa, sem renderer/DOM.
 - [x] DebugOverlay rico (F3): FPS, frame time, tick, steps/frame, velocidade,
