@@ -1,59 +1,53 @@
-# P2.5 — Qualidade mecânica: carve/skid legíveis e distinguíveis
+# P3 — Dois controladores, uma física (Simple / Pro)
 
-Reescrita do modelo de `SnowboardPhysicsSystem` de "damping lateral fixo" para **demanda vs. grip**: a rotação da velocidade segue o board enquanto houver grip disponível; o que exceder o grip vira slip/skid — carve, skid, brake, edge excessiva e perda de grip tornam-se **regimes emergentes** do mesmo modelo, cada um com assinatura numérica distinta.
-
-## 1. `SnowboardTuning` centralizado (`simulation/tuning/SnowboardTuning.ts`)
-
-Zero constantes nos sistemas. Constantes + curvas puras testadas:
+Pipeline novo (tudo dentro da simulação exceto dispositivos):
 
 ```
-availableLateralGrip = baseLateralGrip (13 m/s²)
-  × edgeGripFactor(θ)      # 0° → 0; pico 1.0 em ~42°; wash-out → 0.55 em 75° (excessive edge)
-  × slipGripFactor(slip)   # 1.0 até 8°; libera até 0.2 em 45° (carve→skid transition)
-  × speedGripFactor(v)     # morde a partir de 0.4 m/s, cheio em 4; leve queda > 22 m/s
-  × pressureGripFactor(p)  # 0.55..1 conforme carga do edge (força lateral cresce no carve)
-  × surface.gripMultiplier # packed 1.0 | ice 0.42 | powder 0.68 (+ kineticFriction)
+Keyboard/Gamepad (InputSource, com analógicos)
+  → InputSnapshot v2 (serializável, replay — mesma coisa de hoje + campos novos)
+  → ControlIntentMapper.resolve() [DENTRO da Simulation, determinístico]
+       (mode + AssistSettings + estado do board) → ResolvedControls
+  → SnowboardPhysicsSystem (FÍSICA ÚNICA — consome controles resolvidos)
 ```
 
-Superfícies como dados (`SURFACES.packed/ice/powder`). `classifyEdgeState()` → AIRBORNE / GLIDE / CLEAN CARVE / PARTIAL SKID / FULL SKID com tone (good/warn/bad/info).
+## 1. Camada de input
 
-## 2. Estado explícito do board (`BoardState` v2)
+- **InputSnapshot v2** (serializável; brake/tuck viram analógicos): `{seq, moveRight (steer/lean), moveForward (peso ns), heelPressure 0..1, toePressure 0..1, brake 0..1, tuck 0..1, jump, jumpPressed}`. `RawActions`/`InputMap`/`GamepadInput` estendidos: `GamepadLike.buttons` ganha `value?: number` (LT/RT analógicos = buttons 6/7).
+- **Teclado (bom para jogar, não só debug)**: `A/D` steer/lean · `W/S` peso nariz/cauda · **`Q` = heel, `E` = toe** (par natural perto de WASD; segurar = pressão 1) · `Shift` brake · `Espaço` pop · `C/Ctrl` tuck. Em Simple, Q/E/W/S são *sugestões* que o assist modula; em Pro mandam direto.
+- **Gamepad Simple** (como pedido): LX steering · A pop · X brake · Y tuck (+ LY peso).
+- **Gamepad Pro**: LX balance/lean · LY front-back · LT heel · RT toe (analógicos) · A pop · B brake/skid · X tuck.
 
-`edgeSide` (none/heel/toe), `edgeAngleDeg` (assinado, alvo = steer×60°, resposta 6/s; brake libera), `edgePressure` (0..1, suavizado), `grip` (0..1 = a_max/base), `skidRatio`, `turnRadius` (= v²/a aplicada), `boardHeadingDeg`, `velocityHeadingDeg`, `slipAngleDeg` (wrap de heading−boardHeading).
+## 2. Domínio de controles (`simulation/controls/`)
 
-## 3. Modelo mecânico (reescrita do SnowboardPhysicsSystem)
+- `SnowboardControlIntent` (interface do milestone, levemente melhorada: campos analógicos 0..1/−1..1, `pop: boolean`).
+- `AssistSettings`: `autoEdgeSelection`, `autoPressure`, `autoBalance` (bools) + `turnStabilization` (0..1). Presets: `SIMPLE_ASSIST` (todos on, stab 0,65) e `PRO_ASSIST` (todos **off**, stab 0,15 — reduz, não zera).
+- `ResolvedControls` (o que a física consome): `steerYaw` (−1..1 pré-autoridade), `edgeTargetDeg` (assinado), `frontBackWeight` (−1..1), `pressure01`, `brake01`, `tuck01`, `pop`, `stabilization`.
+- **Simple (assist decide)**: edge side = sinal do steering; target = |steer|×maxEdge (autoEdgeSelection); autoPressure leva a pressão ao necessário para a curva pedida **com teto 0,75 e resposta lenta (~2,5/s)** — acessível mas não ótimo (timing ruim = edge atrasada = skid); autoBalance transfere peso suavemente para dentro da curva; turnStabilization amortece yaw e slip.
+- **Pro (jogador decide)**: edgeTarget = (toe−heel)×maxEdge; pressão = max(heel,toe); lean X vira pequena contribuição direta de yaw (balance); W/S/LY peso direto; brake como modificador de skid.
 
-Por tick: steering → yaw → edge → frame → alinhamento para-dentro (mantido) → **rotação da velocidade**:
+## 3. Física única — mudanças mínimas no `SnowboardPhysicsSystem` (mesmas equações para os dois modos)
 
-```
-θ_v = sign(Δyaw) · min(|Δyaw|, a_max·dt/v)     # orçamento de rotação do grip
-skidRatio = 1 − θ_v/Δyaw                        # rotação não atendida = slip que cresce
-```
+1. **Autoridade de yaw escala com edge**: `yawRate = steerYaw × yawRateMax × yawSpeedFactor × (0,35 + 0,65×edgeGripFactor(|edge|))` — prancha plana pivota mal (skid turn fraco/escorregadio); com edge morde (carve). É o que torna "virar = colocar edge" em AMBOS os modos; o Simple só coloca edge por você.
+2. **Brake analógico**: plow μ = lerp(glide, plow, brake); slipGripFactor ganha redução proporcional a brake (quebra tração mais cedo — skid deliberado).
+3. **Tuck analógico**: drag factor lerp por tuck + leve perda de estabilização (tradeoff do enunciado).
+4. **Peso/pressão**: `frontBackWeight` e `pressure01` alimentam `pressureGripFactor` (peso no edge morde mais); peso na cauda dá pivô extra mas escruba mais (ineficiência).
+5. Nada disso cria segunda física: é a mesma função com entradas melhores.
 
-- **Carve limpo**: orçamento ≥ Δyaw → velocidade segue o board (slip ~0, raio = v/ω, perda = glide+drag apenas, pressão do edge cresce → grip cresce).
-- **Skid**: demanda excede grip → slip cresce exatamente pelo não-atendido; scrub cinético `μ_kin·g_n` (da superfície) escala com o slip → energia perdida. Skid controlado = ferramenta válida (frear derrapando).
-- **Slip angle** alimenta `slipGripFactor` — o edge literalmente solta quando a derrapagem passa do break.
-- **Brake** = plow `μ 0.3` no vLong (atrito de contato de neve, físico) + liberação do edge → frear com steering vira skid real. **Nenhum multiplicador de velocidade em lugar nenhum.**
-- **Edge excessiva** e **gelo** reduzem a_max pela mesma composição — perda de grip é regime, não caso especial.
-- **J-turn**: emergente (steer moderado sustentado carveia morro acima e a gravidade freia). Sem comando; apenas `analysis/JTurnDetector.ts` sobre a telemetria (corrida de heading mesmo-sinal ≥ 70°, grounded, perfil de velocidade).
-- Telemetria **v2**: + `slipAngleDeg`, `grip`, `boardHeadingDeg` (versão registrada no DECISIONS).
+## 4. Seleção de modo e bloqueio
 
-## 4. Cenários automatizados (Rapier, tuning injetável via `runScenario`)
+- Overlay pré-corrida (boot): seleção **Simple/Pro** (teclas 1/2 ou clique) + Enter/Run para começar; `R` reinicia e volta ao menu.
+- `Simulation` recebe `controlMode` + `AssistSettings` no construtor (fazem parte do estado determinístico → replay/cenários ok). `setMode` só existe pré-corrida; documentado que o futuro RunManager competitivo herdará o lock (nada de troca em corrida).
 
-- **straight**: 15° plano neutro — v(t=1/5/10) em bandas analíticas (drag+glide) e monotônicas.
-- **carve**: plano, v₀=10, steer 0.3 — slip < 12°, skidRatio médio < 0.25, raio 8–40 m, perda de velocidade baixa (≈ glide+drag).
-- **skid**: mesmo carve com `ice` (perda de grip) e/ou brake+steer — slip > 20°, desaceleração ≥ 2 m/s², skidRatio alto; comparação numérica direta carve vs skid.
-- **j-turn**: scriptado (reto 1,5 s → steer 0.45 sustentado) na encosta 18° — detector encontra ≥ 90° de mudança de heading grounded com perda de velocidade apontando morro acima.
-- Testes unitários das curvas (edge/slip/speed/pressure monotônicos) e do detector (amostras sintéticas).
+## 5. HUD/docs
 
-## 5. HUD (critério de aceitação)
+- Overlay: linha MODE + assist ativas; HUD principal ganha MODE. Docs: GAMEPLAY (tabelas de controles dos dois modos + critérios), ARCHITECTURE (pipeline de controles), DECISIONS ADR-013 (uma física, dois resolvedores; autoridade×edge; assist não-ótimo por teto+lag), PROGRESS, README.
 
-`DebugRow` ganha `tone` (cor). Overlay ganha **EDGE STATE** colorido (CLEAN CARVE verde / PARTIAL SKID amarelo / FULL SKID vermelho / GLIDE / AIRBORNE) + SLIP, EDGE PRESSURE, GRIP, VEL HEAD; HUD simples ganha a linha EDGE. Lean visual passa a seguir o edgeAngle (não o input cru).
+## 6. Testes/cenários (Rapier + stub)
 
-## 6. Integração
+- Mapper unit: Simple resolve edge pelo steering; Pro mapeia pressões direto; **teto/lag do autoPressure provado** (nunca chega a 1; atraso mensurável); presets de assist corretos.
+- Física: **mesma física** — Simple com assists desligados ≡ Pro com intents equivalentes (estados idênticos); flat base tem autoridade fraca, com edge tem forte.
+- Cenários: iniciante Simple desce a graybox inteira com steering simples (termina: critério 1); Pro sem edge quase não vira (mais difícil — critério 2); **Pro com edge limpa perde menos velocidade numa mudança de 90° que o Simple na mesma curva** (linhas mais eficientes — critério 3); teclado Q/E produz mesma trajetória do gamepad (equivalência).
 
-`SimulationOptions.tuning` e `runScenario(..., { tuning })` (defaults = DEFAULT_TUNING); `GroundProbeSystem` consome tuning (probe/boardAlign); `config.ts` perde `SNOWBOARD`; `Simulation.test` atualizado (curvas, campos novos).
+## 7. Verificação
 
-## 7. Docs e verificação
-
-PHYSICS.md (seção mecânica reescrita: composição do grip, orçamento de rotação, slip, brake), DECISIONS ADR-012, PROGRESS, README. Depois: typecheck + ~85 testes + lint + build; **ajuste fino das constantes usando os números medidos pelos cenários** (os testes fixam as classificações); validação no navegador (HUD mostra os três regimes ao vivo); commit.
+typecheck + suite (~100 testes) + lint + build; ajuste fino dos tetos do assist com os números medidos; validação ao vivo (overlay de modo, descer em Simple, carve em Pro com Q/E). Commit.

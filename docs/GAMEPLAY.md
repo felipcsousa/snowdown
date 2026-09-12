@@ -42,16 +42,48 @@ Apenas a fundação:
 **Nada de snowboard ainda** — edge, pressão, carving etc. são o próximo
 milestone (ver PROGRESS.md).
 
-## Controles atuais (desktop)
+## Dois controladores, uma física (P3)
 
-| Ação              | Teclado            | Gamepad                 |
-| ----------------- | ------------------ | ----------------------- |
-| Frente/trás       | `W`/`S` ou `↑`/`↓` | stick esquerdo (eixo Y) |
-| Esquerda/direita  | `A`/`D` ou `←`/`→` | stick esquerdo (eixo X) |
-| Pulo              | `Espaço`           | A / Cross               |
-| Freio (reservado) | `Shift`            | X / Square              |
-| Tuck (reservado)  | `Ctrl` ou `C`      | Y / Triangle            |
-| Debug overlay     | `F3`               | —                       |
+Os modos **Simple** e **Pro** produzem o mesmo `SnowboardControlIntent` e
+alimentam a mesma simulação (`docs/PHYSICS.md`); quem interpreta a intenção é
+o `ControlIntentResolver` com `AssistSettings` (ADR-013).
+
+### Simple (acessível — o assist joga junto)
+
+| Ação                    | Teclado                             | Gamepad          |
+| ----------------------- | ----------------------------------- | ---------------- |
+| Steering                | `A`/`D`                             | stick esquerdo X |
+| Freio (skid controlado) | `Shift`                             | B                |
+| Tuck                    | `C`/`Ctrl`                          | X                |
+| Pop                     | `Espaço`                            | A                |
+| Sugestões ao assist     | `Q`/`E` (heel/toe) · `W`/`S` (peso) | LT/RT · LY       |
+
+O assist decide: lado do edge (pelo steering), edge alvo, transferência de
+peso e pressão mínima. **Não é ótimo de propósito**: pressão automática tem
+teto 0,75 e rampa lenta (~2,5/s) — timing ruim ainda derrapa; estabilização
+(0,65) amortece, mas não cria grip que não existe.
+
+### Pro (expressivo — virar é colocar edge)
+
+| Ação                | Teclado    | Gamepad          |
+| ------------------- | ---------- | ---------------- |
+| Lean / balance      | `A`/`D`    | stick esquerdo X |
+| Peso nariz/cauda    | `W`/`S`    | stick esquerdo Y |
+| Heel edge           | `Q`        | LT               |
+| Toe edge            | `E`        | RT               |
+| Pop                 | `Espaço`   | A                |
+| Brake/skid modifier | `Shift`    | B                |
+| Tuck                | `C`/`Ctrl` | X                |
+
+A autoridade de yaw escala com o edge engajado (prancha plana pivota mal);
+lean tem contribuição direta reduzida (0,35). Assist reduzido (stab 0,15),
+autos desligados. Dominar = carves limpos, menos scrub, linhas mais rápidas.
+
+### Troca de modo
+
+Selecionada no menu pré-corrida (teclas 1/2 ou clique). A corrida nasce com o
+modo fixo na `Simulation` — **não existe troca durante a corrida**; `R` volta
+ao menu (estrutura herdada pelo futuro RunManager competitivo).
 
 ## Roadmap de gameplay (ordem de chegada prevista)
 

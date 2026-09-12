@@ -1,0 +1,138 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ASSIST_LIMITS,
+  ASSIST_BY_MODE,
+  PRO_ASSIST,
+  SIMPLE_ASSIST,
+  resolveControls,
+} from './ControlTypes';
+import { ControlIntentResolver } from './ControlIntentResolver';
+import type { SnowboardControlIntent } from './ControlTypes';
+
+const DT = 1 / 60;
+
+function intent(partial: Partial<SnowboardControlIntent> = {}): SnowboardControlIntent {
+  return {
+    steering: 0,
+    heelEdge: 0,
+    toeEdge: 0,
+    frontBackWeight: 0,
+    pressure: 0,
+    tuck: 0,
+    brake: 0,
+    pop: false,
+    ...partial,
+  };
+}
+
+describe('ControlTypes — resolveControls puro', () => {
+  it('presets: Simple liga tudo; Pro reduz (stabilization baixo, autos off)', () => {
+    expect(SIMPLE_ASSIST.autoEdgeSelection).toBe(true);
+    expect(SIMPLE_ASSIST.autoPressure).toBe(true);
+    expect(SIMPLE_ASSIST.autoBalance).toBe(true);
+    expect(SIMPLE_ASSIST.turnStabilization).toBeGreaterThan(0.5);
+
+    expect(PRO_ASSIST.autoEdgeSelection).toBe(false);
+    expect(PRO_ASSIST.autoPressure).toBe(false);
+    expect(PRO_ASSIST.autoBalance).toBe(false);
+    expect(PRO_ASSIST.turnStabilization).toBeLessThan(0.3);
+    expect(ASSIST_BY_MODE.simple).toBe(SIMPLE_ASSIST);
+    expect(ASSIST_BY_MODE.pro).toBe(PRO_ASSIST);
+  });
+
+  it('Simple: assist escolhe edge pelo steering; brake libera o edge', () => {
+    const right = resolveControls(intent({ steering: 0.5 }), {
+      mode: 'simple',
+      assist: SIMPLE_ASSIST,
+    });
+    expect(right.edgeTargetDeg).toBeCloseTo(30, 6); // 0.5 × 60°
+    expect(right.steerYaw).toBeCloseTo(0.5, 6);
+
+    const braking = resolveControls(intent({ steering: 0.5, brake: 1 }), {
+      mode: 'simple',
+      assist: SIMPLE_ASSIST,
+    });
+    expect(braking.edgeTargetDeg).toBe(0); // frear solta o edge
+  });
+
+  it('Pro: LT/RT mandam no edge; lean tem yaw reduzido; peso direto', () => {
+    const resolved = resolveControls(intent({ heelEdge: 0.8, frontBackWeight: 0.5, steering: 1 }), {
+      mode: 'pro',
+      assist: PRO_ASSIST,
+    });
+    expect(resolved.edgeTargetDeg).toBeCloseTo(-48, 6); // (0 − 0.8) × 60
+    expect(resolved.pressure01).toBeCloseTo(0.8, 6);
+    expect(resolved.frontBackWeight).toBeCloseTo(0.5, 6);
+    expect(resolved.steerYaw).toBeCloseTo(ASSIST_LIMITS.proLeanYawFactor, 6); // lean ≠ steering
+    expect(resolved.stabilization).toBeCloseTo(PRO_ASSIST.turnStabilization, 6);
+  });
+
+  it('toe vence heel quando maiores: edge positivo', () => {
+    const resolved = resolveControls(intent({ toeEdge: 0.6, heelEdge: 0.2 }), {
+      mode: 'pro',
+      assist: PRO_ASSIST,
+    });
+    expect(resolved.edgeTargetDeg).toBeCloseTo((0.6 - 0.2) * 60, 6);
+  });
+});
+
+describe('ControlIntentResolver — autoPressure com teto e lag (não-ótimo, ADR-013)', () => {
+  it('nunca passa do teto de autoPressure (commitment total é do jogador)', () => {
+    const resolver = new ControlIntentResolver();
+    let maxSeen = 0;
+    for (let tick = 0; tick < 600; tick++) {
+      const resolved = resolver.resolve(intent({ steering: 1 }), 'simple', SIMPLE_ASSIST, DT);
+      maxSeen = Math.max(maxSeen, resolved.pressure01);
+    }
+    expect(maxSeen).toBeCloseTo(ASSIST_LIMITS.maxAutoPressure, 3);
+    expect(maxSeen).toBeLessThan(1); // o assist não é ótimo
+  });
+
+  it('tem lag: leva ~0,5 s para atingir o teto (timing importa)', () => {
+    const resolver = new ControlIntentResolver();
+    const early = resolver.resolve(intent({ steering: 1 }), 'simple', SIMPLE_ASSIST, DT);
+    expect(early.pressure01).toBeLessThan(ASSIST_LIMITS.maxAutoPressure / 2); // 1 tick: pouco
+
+    // t = 0,25 s (15 ticks) ainda abaixo do teto
+    let resolved;
+    for (let tick = 1; tick < 15; tick++) {
+      resolved = resolver.resolve(intent({ steering: 1 }), 'simple', SIMPLE_ASSIST, DT);
+    }
+    expect(resolved!.pressure01).toBeLessThan(ASSIST_LIMITS.maxAutoPressure);
+  });
+
+  it('solta a pressão mais rápido do que constrói', () => {
+    const resolver = new ControlIntentResolver();
+    for (let tick = 0; tick < 300; tick++) {
+      resolver.resolve(intent({ steering: 1 }), 'simple', SIMPLE_ASSIST, DT);
+    }
+    let afterRelease = 0;
+    for (let tick = 0; tick < 40; tick++) {
+      afterRelease = resolver.resolve(
+        intent({ steering: 0 }),
+        'simple',
+        SIMPLE_ASSIST,
+        DT,
+      ).pressure01;
+    }
+    expect(afterRelease).toBeLessThan(0.05); // release decai bem mais rápido que o build
+  });
+
+  it('Pro ignora o auto pressure (estado não acumula)', () => {
+    const resolver = new ControlIntentResolver();
+    for (let tick = 0; tick < 300; tick++) {
+      const resolved = resolver.resolve(intent({ steering: 1 }), 'pro', PRO_ASSIST, DT);
+      expect(resolved.pressure01).toBe(0);
+    }
+  });
+
+  it('reset zera o estado (nova corrida, mesma instância)', () => {
+    const resolver = new ControlIntentResolver();
+    for (let tick = 0; tick < 300; tick++) {
+      resolver.resolve(intent({ steering: 1 }), 'simple', SIMPLE_ASSIST, DT);
+    }
+    resolver.reset();
+    const resolved = resolver.resolve(intent({ steering: 1 }), 'simple', SIMPLE_ASSIST, DT);
+    expect(resolved.pressure01).toBeLessThan(0.1);
+  });
+});

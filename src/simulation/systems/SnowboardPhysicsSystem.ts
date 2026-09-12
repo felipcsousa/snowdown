@@ -1,5 +1,4 @@
 import type { BodyHandle, PhysicsWorld } from '../../physics/PhysicsWorld';
-import type { InputSnapshot } from '../state/InputSnapshot';
 import type { PlayerState } from '../state/PlayerState';
 import {
   addVec,
@@ -15,26 +14,30 @@ import {
 } from '../physics/snowboardMath';
 import {
   availableLateralGrip,
+  edgeGripFactor,
   normalLoad,
   smoothstep01,
   yawSpeedFactor,
   DEFAULT_TUNING,
   type SnowboardTuning,
 } from '../tuning/SnowboardTuning';
+import type { ResolvedControls } from '../controls/ControlTypes';
 
 function wrapDeg(deg: number): number {
   return ((deg + 540) % 360) - 180;
 }
 
 /**
- * Snowboard model (P2.5 — demand vs. grip, docs/PHYSICS.md).
+ * Snowboard model (P3 — one physics for both controllers, docs/PHYSICS.md).
  *
- * Each tick: steering rotates the board's yaw; the edge can only rotate the
- * VELOCITY by what the available grip allows (θ_v = a_max·dt/v). Rotation the
- * grip cannot deliver becomes slip — the board is now skidding, kinetic snow
- * friction scrubs energy, and the slip angle feeds back into the grip curve
- * (the edge releases as it slides). Carve, skid, braking, excessive edge and
- * loss of grip are all regimes of this single loop — no special cases.
+ * Consumes ResolvedControls (the output of the mode/assist layer): steering
+ * rotates the board's yaw with authority that scales with EDGE ENGAGEMENT
+ * (a flat base pivots poorly — you turn a snowboard by edging it); the edge
+ * can only rotate the velocity by what the available grip allows
+ * (θ_v = a_max·dt/v). Unmet rotation becomes slip — kinetic snow friction
+ * scrubs energy and the slip angle releases the edge grip. Carve, skid,
+ * braking (plow + skid scrub), excessive edge and ice are regimes of this
+ * single loop.
  */
 export class SnowboardPhysicsSystem {
   constructor(
@@ -43,27 +46,34 @@ export class SnowboardPhysicsSystem {
     private readonly tuning: SnowboardTuning = DEFAULT_TUNING,
   ) {}
 
-  update(input: InputSnapshot, dtSec: number, player: PlayerState): void {
+  update(controls: ResolvedControls, dtSec: number, player: PlayerState): void {
     const velocity = this.physics.getLinvel(this.handle);
     const grounded = player.grounded;
     const normal = player.groundNormal;
     const speed = vecLength(velocity);
 
-    // --- 1. steering intent → yaw rate ---
-    const steer = Math.min(1, Math.max(-1, input.moveRight));
-    const authority =
-      yawSpeedFactor(speed, this.tuning) * (grounded ? 1 : this.tuning.airSteerFactor);
-    const yawRate = steer * this.tuning.yawRateMax * authority;
-    player.yaw += yawRate * dtSec;
-
-    // --- 2. edge angle: steering leans the board; braking releases it ---
-    const braking = input.brake;
-    const edgeTargetDeg = grounded && !braking ? steer * this.tuning.maxEdgeAngleDeg : 0;
+    // --- 1. edge angle tracks the resolved target (rate-limited) ---
+    const maxEdge = this.tuning.maxEdgeAngleDeg;
+    const edgeTargetDeg = Math.max(-maxEdge, Math.min(maxEdge, controls.edgeTargetDeg));
     const edgeBlend = rateBlend(this.tuning.edgeResponseRate, dtSec);
     player.board.edgeAngleDeg += (edgeTargetDeg - player.board.edgeAngleDeg) * edgeBlend;
     player.board.edgeSide =
       player.board.edgeAngleDeg > 2 ? 'toe' : player.board.edgeAngleDeg < -2 ? 'heel' : 'none';
     const edgeMagnitude = Math.abs(player.board.edgeAngleDeg);
+
+    // --- 2. steering → yaw: authority grows with speed AND edge engagement ---
+    const stabilization = controls.stabilization * (1 - 0.4 * controls.tuck01);
+    const slipMagnitude = Math.abs(player.board.slipAngleDeg);
+    const stabilityDamp = 1 - 0.4 * stabilization * Math.min(1, slipMagnitude / 30);
+    const edgeAuthority = 0.35 + 0.65 * edgeGripFactor(edgeMagnitude, this.tuning);
+    const tailness = Math.max(0, controls.frontBackWeight);
+    const authority =
+      yawSpeedFactor(speed, this.tuning) *
+      edgeAuthority *
+      (1 + 0.15 * tailness) *
+      (grounded ? 1 : this.tuning.airSteerFactor);
+    const yawRate = controls.steerYaw * this.tuning.yawRateMax * authority * stabilityDamp;
+    player.yaw += yawRate * dtSec;
 
     // --- 3. board frame from yaw + surface ---
     const forward = forwardOnSurface(player.yaw, normal);
@@ -93,16 +103,18 @@ export class SnowboardPhysicsSystem {
 
     // --- 6. grip budget: how much velocity rotation the edge can pay for ---
     const gN = normalLoad(normal.y);
+    // Nose weight bites a bit more; pressure commitment adds to edge load.
+    const nosiness = Math.max(0, -controls.frontBackWeight);
+    const pressure01 = Math.min(
+      1,
+      Math.max(controls.pressure01, player.board.edgePressure) + 0.08 * nosiness,
+    );
     const aMax = grounded
       ? availableLateralGrip(
-          {
-            edgeAngleDeg: edgeMagnitude,
-            slipAngleDeg,
-            speed: horizontalSpeed,
-            pressure01: player.board.edgePressure,
-          },
+          { edgeAngleDeg: edgeMagnitude, slipAngleDeg, speed: horizontalSpeed, pressure01 },
           this.tuning,
-        )
+        ) *
+        (1 - 0.45 * controls.brake01) // brake breaks traction earlier (skid tool)
       : 0;
 
     const deltaYaw = yawRate * dtSec;
@@ -116,8 +128,7 @@ export class SnowboardPhysicsSystem {
       const appliedYaw = Math.sign(deltaYaw) * Math.min(Math.abs(deltaYaw), budget);
       skidInstant = 1 - Math.abs(appliedYaw) / Math.abs(deltaYaw);
 
-      // Rotate the in-plane velocity by the paid rotation (Rodrigues around N;
-      // negative angle = right-hand turn matches positive yaw).
+      // Rotate the in-plane velocity by the paid rotation (Rodrigues around N).
       const rotAngle = -appliedYaw;
       const cosA = Math.cos(rotAngle);
       const sinA = Math.sin(rotAngle);
@@ -143,11 +154,16 @@ export class SnowboardPhysicsSystem {
       aApplied += killApplied / dtSec;
     }
 
-    // --- 8. longitudinal friction: glide, plow while braking, skid scrub ---
+    // --- 8. contact friction with the snow, by component ---
+    // Longitudinal: base glide, plowing toward the flat-base μ with brake.
+    // Lateral: kinetic scrub — sliding sideways over snow wastes energy.
+    // Tail weight scrubs more (loose, pivot-happy stance).
     if (grounded) {
       const now = decomposeVelocity(next, normal, forward, lateral);
       let longSpeed = now.longSpeed;
-      const mu = braking ? this.tuning.plowFriction : this.tuning.glideFriction;
+      const mu =
+        this.tuning.glideFriction +
+        (this.tuning.plowFriction - this.tuning.glideFriction) * controls.brake01;
       const frictionDelta = mu * gN * dtSec;
       if (Math.abs(longSpeed) <= frictionDelta) {
         longSpeed = 0;
@@ -155,29 +171,28 @@ export class SnowboardPhysicsSystem {
         longSpeed -= Math.sign(longSpeed) * frictionDelta;
       }
 
-      // Kinetic scrub: sliding sideways over snow wastes forward energy.
       const slideFactor = smoothstep01(
         Math.abs(slipAngleDeg),
         this.tuning.slipBreakDeg,
         2 * this.tuning.slipFullReleaseDeg,
       );
-      const scrubDecel = this.tuning.surface.kineticFriction * gN * slideFactor;
-      if (Math.abs(longSpeed) <= scrubDecel * dtSec) {
-        longSpeed = 0;
+      const scrubDecel =
+        this.tuning.surface.kineticFriction * gN * slideFactor * (1 + 0.25 * tailness);
+      const scrubDelta = scrubDecel * dtSec;
+      let latSpeed = now.latSpeed;
+      if (Math.abs(latSpeed) <= scrubDelta) {
+        latSpeed = 0;
       } else {
-        longSpeed -= Math.sign(longSpeed) * scrubDecel * dtSec;
+        latSpeed -= Math.sign(latSpeed) * scrubDelta;
       }
 
-      next = addVec(
-        addVec(now.normalV, scaleVec(forward, longSpeed)),
-        scaleVec(lateral, now.latSpeed),
-      );
+      next = addVec(addVec(now.normalV, scaleVec(forward, longSpeed)), scaleVec(lateral, latSpeed));
     }
 
-    // --- 9. drag + pop ---
-    const dragK = this.tuning.drag * (input.tuck ? this.tuning.tuckDragFactor : 1);
+    // --- 9. drag (tuck analog) + pop ---
+    const dragK = this.tuning.drag * (1 - (1 - this.tuning.tuckDragFactor) * controls.tuck01);
     next = scaleVec(next, Math.max(0, 1 - dragK * vecLength(next) * dtSec));
-    if (input.jumpPressed && grounded) {
+    if (controls.pop && grounded) {
       next = addVec(next, scaleVec(player.boardUp, this.tuning.jumpSpeed));
     }
 

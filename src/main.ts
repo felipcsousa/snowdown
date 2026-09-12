@@ -1,5 +1,6 @@
 import './style.css';
 import { GameApp } from './app/GameApp';
+import type { ControlMode } from './simulation/controls/ControlTypes';
 
 const container = document.getElementById('app');
 const boot = document.getElementById('boot');
@@ -7,8 +8,13 @@ const boot = document.getElementById('boot');
 if (!container) throw new Error('Elemento #app não encontrado');
 
 const app = new GameApp(container);
-app
-  .start()
+
+// Modo pré-selecionado via hash (#simple / #pro) pula o menu.
+const hashMode = /^#(simple|pro)$/.exec(location.hash)?.[1] as ControlMode | undefined;
+
+const run = hashMode ? app.beginRun(hashMode) : Promise.resolve(app.showModeMenu());
+
+run
   .then(() => {
     boot?.remove();
   })

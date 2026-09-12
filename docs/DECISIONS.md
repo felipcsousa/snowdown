@@ -167,3 +167,25 @@ adicionadas no fim; não reescreva entradas antigas.
   HUD deriva do skidRatio (critério de aceitação); cenários headless medem e
   fixam os números de cada regime (straight t=1/5/10, carve, skid/gelo,
   brake, J-turn ≥90° com perda morro acima).
+
+## ADR-013 — Dois controladores, uma física (Simple/Pro)
+
+- **Status:** aceita (2026-09-12)
+- **Decisão:**
+  1. Dispositivos produzem `InputSnapshot` v3 analógico (heel/toe, brake/tuck
+     0..1, peso ns); um layout de teclado e um de gamepad servem os dois modos.
+  2. `ControlIntentResolver` (dentro da simulação, determinístico) converte
+     intenção → `ResolvedControls` conforme `ControlMode` + `AssistSettings`.
+     A física consome apenas `ResolvedControls` — **modo não chega à física**.
+  3. Única mudança mecânica: autoridade de yaw escala com `edgeGripFactor`
+     (0,35 base + 0,65×edge) — prancha plana pivota mal; é o que torna
+     "virar = colocar edge" verdade nos dois modos e cria o gradiente de
+     habilidade do Pro.
+  4. Não-otimidade do assist: autoPressure teto 0,75 + rampa 2,5/s (release
+     4/s); estabilização damp, não grip.
+  5. Modo fixo por corrida (construtor da `Simulation`); menu pré-corrida;
+     `R` reinicia. Lock herdado pelo RunManager competitivo futuro.
+- **Consequências:** testes provam: mesma sequência de ResolvedControls →
+  mesmos estados (uma física); Pro sem edge vira <35° vs com edge >2×;
+  carve Pro preserva mais velocidade que Simple na mesma mudança de 90°;
+  Simple com steering gentil completa a graybox.

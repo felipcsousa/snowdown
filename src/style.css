@@ -147,3 +147,79 @@ body {
 .hud-value.tone-info {
   color: #a5d8ff;
 }
+
+/* --- Mode menu (pre-run) --- */
+.mode-menu {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  background: radial-gradient(ellipse at center, rgba(12, 20, 32, 0.92), rgba(8, 13, 20, 0.98));
+  color: #dfe9f5;
+  z-index: 30;
+  user-select: none;
+}
+
+.mode-menu h1 {
+  margin: 0;
+  font-size: 44px;
+  letter-spacing: 10px;
+  font-weight: 800;
+}
+
+.mode-menu > p {
+  margin: 0;
+  color: #8fa8c2;
+  font-size: 14px;
+}
+
+.mode-options {
+  display: flex;
+  gap: 20px;
+}
+
+.mode-options button {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 260px;
+  padding: 20px 22px;
+  border-radius: 12px;
+  border: 1px solid rgba(160, 190, 220, 0.25);
+  background: rgba(20, 30, 44, 0.85);
+  color: #dfe9f5;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    transform 120ms ease;
+}
+
+.mode-options button:hover {
+  border-color: #ffd43b;
+  transform: translateY(-2px);
+}
+
+.mode-options strong {
+  font-size: 20px;
+  letter-spacing: 4px;
+}
+
+.mode-options button[data-mode='pro'] strong {
+  color: #ffd43b;
+}
+
+.mode-options button[data-mode='simple'] strong {
+  color: #8ce99a;
+}
+
+.mode-hint {
+  color: #66809c;
+  font-size: 12px;
+}

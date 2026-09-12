@@ -3,12 +3,15 @@ import type { BodyHandle, PhysicsWorld } from '../physics/PhysicsWorld';
 import { createInputSnapshot, type InputSnapshot } from './state/InputSnapshot';
 import type { SimulationState } from './state/SimulationState';
 import type { Vec3 } from './state/Vec3';
+import type { SnowboardControlIntent } from './controls/ControlTypes';
 import { createBootstrapArena } from './systems/WorldSetup';
 import { DEFAULT_SEED, FIXED_DT } from './config';
 import { Rng } from './Rng';
 import { SnowboardPhysicsSystem } from './systems/SnowboardPhysicsSystem';
 import { GroundProbeSystem } from './systems/GroundProbeSystem';
 import { DEFAULT_TUNING, type SnowboardTuning } from './tuning/SnowboardTuning';
+import { ASSIST_BY_MODE, type AssistSettings, type ControlMode } from './controls/ControlTypes';
+import { ControlIntentResolver } from './controls/ControlIntentResolver';
 
 export type WorldSetup = (physics: PhysicsWorld) => ArenaHandles;
 
@@ -21,6 +24,10 @@ export interface SimulationOptions {
   worldSetup?: WorldSetup;
   /** Mechanical tuning; scenarios override (ice, edge curves…). */
   tuning?: SnowboardTuning;
+  /** Controller mode. Fixed for the run's lifetime (no mid-run switching). */
+  controlMode?: ControlMode;
+  /** Assist overrides; defaults come from the mode preset. */
+  assist?: AssistSettings;
 }
 
 /**
@@ -38,6 +45,9 @@ export class Simulation {
   private readonly playerHandle: BodyHandle;
   private readonly snowboard: SnowboardPhysicsSystem;
   private readonly probe: GroundProbeSystem;
+  private readonly resolver = new ControlIntentResolver();
+  readonly controlMode: ControlMode;
+  readonly assist: AssistSettings;
   private readonly rng: Rng;
   /** Current authoritative state; mutated in place by step(). */
   private readonly curr: SimulationState;
@@ -50,6 +60,8 @@ export class Simulation {
     this.physics = options.physics;
     this.rng = new Rng(options.seed ?? DEFAULT_SEED);
     const tuning = options.tuning ?? DEFAULT_TUNING;
+    this.controlMode = options.controlMode ?? 'simple';
+    this.assist = options.assist ?? ASSIST_BY_MODE[this.controlMode];
 
     const arena = (options.worldSetup ?? createBootstrapArena)(this.physics);
     this.playerHandle = arena.player;
@@ -74,12 +86,24 @@ export class Simulation {
     return this.curr.tick;
   }
 
-  /**
-   * Supplies the input for the upcoming steps. Called once per rendered frame
-   * before the step loop; the ordered snapshot stream is the replay record.
-   */
+  /** Supplies the input for the upcoming steps (the replay record stream). */
   applyInput(input: InputSnapshot): void {
     this.currentInput = input;
+  }
+
+  /** Maps the raw snapshot to the mode-independent control intent. */
+  private intentFromInput(): SnowboardControlIntent {
+    const i = this.currentInput;
+    return {
+      steering: i.moveRight,
+      heelEdge: i.heelPressure,
+      toeEdge: i.toePressure,
+      frontBackWeight: i.moveForward,
+      pressure: 0,
+      tuck: i.tuck,
+      brake: i.brake,
+      pop: i.jumpPressed,
+    };
   }
 
   /** Advances exactly one fixed tick. */
@@ -87,7 +111,13 @@ export class Simulation {
     const { curr, prev } = this;
     copyState(prev, curr);
 
-    this.snowboard.update(this.currentInput, this.fixedDt, curr.player);
+    const controls = this.resolver.resolve(
+      this.intentFromInput(),
+      this.controlMode,
+      this.assist,
+      this.fixedDt,
+    );
+    this.snowboard.update(controls, this.fixedDt, curr.player);
     this.physics.step(this.fixedDt);
 
     const pos = this.physics.getTranslation(this.playerHandle);

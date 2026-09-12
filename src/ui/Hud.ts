@@ -15,6 +15,8 @@ export interface HudData {
   /** e.g. CLEAN CARVE / PARTIAL SKID / FULL SKID. */
   edgeState: string;
   edgeStateTone: 'good' | 'warn' | 'bad' | 'info';
+  /** Current controller mode: SIMPLE or PRO. */
+  mode: string;
 }
 
 export class Hud {
@@ -26,6 +28,7 @@ export class Hud {
   private readonly velEl: HTMLSpanElement;
   private readonly groundedEl: HTMLSpanElement;
   private readonly edgeEl: HTMLSpanElement;
+  private readonly modeEl: HTMLSpanElement;
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement('div');
@@ -42,6 +45,7 @@ export class Hud {
     this.velEl = row(bottomLeft, 'VEL');
     this.groundedEl = row(bottomLeft, 'GND');
     this.edgeEl = row(bottomLeft, 'EDGE');
+    this.modeEl = row(topLeft, 'MODE');
 
     this.root.append(topLeft, topRight, bottomLeft);
     parent.appendChild(this.root);
@@ -62,6 +66,7 @@ export class Hud {
     this.groundedEl.style.color = data.grounded ? '#9fe6a0' : '#f2c98a';
     this.edgeEl.textContent = data.edgeState;
     this.edgeEl.className = `hud-value tone-${data.edgeStateTone}`;
+    this.modeEl.textContent = data.mode.toUpperCase();
   }
 
   dispose(): void {

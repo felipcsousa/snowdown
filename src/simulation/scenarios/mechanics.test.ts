@@ -137,7 +137,7 @@ describe('Mecânica — straight / carve / skid / J-turn', () => {
       seed: 13,
       ticks: 240,
       worldSetup: flatWithSpeed(12),
-      input: constantInput({ brake: true, moveRight: 0.5 }),
+      input: constantInput({ brake: 1, moveRight: 0.5 }),
     });
     const samples = recorder.getSamples();
     const tail = samples.slice(60);

@@ -84,6 +84,19 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
 - [x] HUD/overlay: EDGE STATE colorido (critério de aceitação) + SLIP, EDGE,
       GRIP, TURN RADIUS, headings.
 
+#### P3 — Dois controladores, uma física ✅ (2026-09-12)
+
+- [x] `SnowboardControlIntent` + `AssistSettings` (autoEdge/autoPressure/
+      autoBalance/turnStabilization) + `ResolvedControls`.
+- [x] Simple: assist decide edge/peso/pressão com teto e lag (não-ótimo).
+- [x] Pro: LT/RT (ou Q/E) mandam no edge; lean reduzido; assist reduzido.
+- [x] Física única: autoridade de yaw × edge engagement; brake/tuck analógicos;
+      scrub cinético movido para o componente lateral (correção física).
+- [x] Menu pré-corrida + lock de modo por corrida + R para reiniciar.
+- [x] Critérios testados: Simple completa a graybox; Pro sem edge vira <35°
+      (com edge >2×); carve Pro preserva mais velocidade que Simple a 90°;
+      mesma sequência de controles → mesmos estados nos dois modos.
+
 #### P2 — restante (edge/pressão) ⬜
 
 - [ ] Edge angle + edge engagement contínuos.

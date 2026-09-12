@@ -1,12 +1,15 @@
 /**
- * Raw actions read from one device, before merging. Analog values in [-1, 1].
+ * Raw actions read from one device, before merging. Analog where the device
+ * allows it; keyboard produces 0/1 values.
  */
 export interface RawActions {
   moveForward: number;
   moveRight: number;
+  heelPressure: number;
+  toePressure: number;
+  brake: number;
+  tuck: number;
   jump: boolean;
-  brake: boolean;
-  tuck: boolean;
 }
 
 export interface InputSource {
@@ -16,15 +19,25 @@ export interface InputSource {
 }
 
 export function zeroActions(): RawActions {
-  return { moveForward: 0, moveRight: 0, jump: false, brake: false, tuck: false };
+  return {
+    moveForward: 0,
+    moveRight: 0,
+    heelPressure: 0,
+    toePressure: 0,
+    brake: 0,
+    tuck: 0,
+    jump: false,
+  };
 }
 
 export function isActionsActive(actions: RawActions): boolean {
   return (
     Math.abs(actions.moveForward) > 0.01 ||
     Math.abs(actions.moveRight) > 0.01 ||
-    actions.jump ||
-    actions.brake ||
-    actions.tuck
+    actions.heelPressure > 0.01 ||
+    actions.toePressure > 0.01 ||
+    actions.brake > 0.01 ||
+    actions.tuck > 0.01 ||
+    actions.jump
   );
 }

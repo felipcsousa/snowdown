@@ -22,6 +22,7 @@ import { TelemetryRecorder } from '../simulation/telemetry/TelemetryRecorder';
 import { desiredDirection, type InputSnapshot } from '../simulation/state/InputSnapshot';
 import { buildTrackSegments, createGrayboxTrack } from '../simulation/systems/GrayboxTrack';
 import { classifyEdgeState } from '../simulation/tuning/SnowboardTuning';
+import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
 import { AssetManager } from '../assets/AssetManager';
 import { bootstrapManifest } from '../assets/AssetManifest';
 
@@ -45,7 +46,7 @@ export class GameApp {
     hz: SIMULATION_HZ,
   });
 
-  private readonly physics = new RapierPhysicsAdapter(GRAVITY);
+  private physics: RapierPhysicsAdapter | null = null;
   private readonly clock = new SimulationClock({
     fixedDt: FIXED_DT,
     maxSubSteps: MAX_SUBSTEPS,
@@ -54,6 +55,7 @@ export class GameApp {
 
   private simulation: Simulation | null = null;
   private renderer: Renderer | null = null;
+  private controlMode: ControlMode = 'simple';
   private input: InputManager | null = null;
   private lastInput: InputSnapshot | null = null;
 
@@ -61,13 +63,77 @@ export class GameApp {
   private lastFrameMs = 0;
   private disposed = false;
 
+  private modeMenu: HTMLDivElement | null = null;
+  private runStarted = false;
+  private restartListener: (() => void) | null = null;
+  private readonly onRestartKey = (e: KeyboardEvent): void => {
+    if (e.code === 'KeyR' && this.runStarted) {
+      // Troca de modo só entre corridas: R volta ao menu (recarga limpa).
+      location.hash = '';
+      location.reload();
+    }
+  };
+
   constructor(private readonly container: HTMLElement) {
     this.hud = new Hud(container);
     this.debugOverlay = new DebugOverlay(container);
     this.debugControls.onExportTelemetry = () => downloadTelemetryJson(this.recorder);
+    window.addEventListener('keydown', this.onRestartKey);
   }
 
-  async start(): Promise<void> {
+  /** Pre-run mode selection. The lock is structural: the run's Simulation is
+   *  built with the chosen mode and nothing can change it mid-run. */
+  showModeMenu(): void {
+    const menu = document.createElement('div');
+    menu.className = 'mode-menu';
+    menu.innerHTML = `
+      <h1>SNOWDOWN</h1>
+      <p>escolha o controle da corrida</p>
+      <div class="mode-options">
+        <button type="button" data-mode="simple">
+          <strong>SIMPLE</strong>
+          <span>A/D steer · Shift freio · C tuck · Espaço pop</span>
+          <span>o assist coloca edge, peso e pressão</span>
+        </button>
+        <button type="button" data-mode="pro">
+          <strong>PRO</strong>
+          <span>A/D lean · W/S peso · Q/E heel·toe · Shift skid</span>
+          <span>virar é colocar edge — sem atalhos</span>
+        </button>
+      </div>
+      <p class="mode-hint">teclas 1 / 2 · R durante a corrida volta aqui</p>`;
+    menu.querySelectorAll<HTMLButtonElement>('button[data-mode]').forEach((button) => {
+      button.addEventListener('click', () => {
+        void this.beginRun(button.dataset.mode as ControlMode);
+      });
+    });
+    const onMenuKey = (e: KeyboardEvent): void => {
+      if (e.code === 'Digit1') void this.beginRun('simple');
+      if (e.code === 'Digit2') void this.beginRun('pro');
+    };
+    window.addEventListener('keydown', onMenuKey, { once: false });
+    this.menuKeyHandler = onMenuKey;
+    this.container.appendChild(menu);
+    this.modeMenu = menu;
+  }
+
+  private menuKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+
+  async beginRun(mode: ControlMode): Promise<void> {
+    const menuKeyHandler = this.menuKeyHandler;
+    if (this.modeMenu) {
+      if (menuKeyHandler) window.removeEventListener('keydown', menuKeyHandler);
+      this.menuKeyHandler = null;
+      this.modeMenu.remove();
+      this.modeMenu = null;
+    }
+    if (this.runStarted) return;
+    this.runStarted = true;
+    await this.start(mode);
+  }
+
+  async start(mode: ControlMode = 'simple'): Promise<void> {
+    this.physics = new RapierPhysicsAdapter(GRAVITY);
     this.renderer = new Renderer(this.container);
 
     const assets = new AssetManager(bootstrapManifest);
@@ -78,7 +144,10 @@ export class GameApp {
       physics: this.physics,
       seed: DEFAULT_SEED,
       worldSetup: createGrayboxTrack,
+      controlMode: mode,
+      assist: ASSIST_BY_MODE[mode],
     });
+    this.controlMode = mode;
 
     // Graybox visual: um box por segmento, alternando o tom para leitura.
     buildTrackSegments().forEach((segment, i) => {
@@ -100,12 +169,17 @@ export class GameApp {
     if (this.disposed) return;
     this.disposed = true;
     cancelAnimationFrame(this.rafHandle);
+    window.removeEventListener('keydown', this.onRestartKey);
+    if (this.menuKeyHandler) {
+      window.removeEventListener('keydown', this.menuKeyHandler);
+      this.menuKeyHandler = null;
+    }
     this.debugControls.dispose();
     this.input?.dispose();
     this.renderer?.dispose();
     this.hud.dispose();
     this.debugOverlay.dispose();
-    this.physics.dispose();
+    this.physics?.dispose();
   }
 
   private readonly frame = (nowMs: number): void => {
@@ -184,6 +258,7 @@ export class GameApp {
       grounded: p.grounded,
       edgeState: edgeLabel.label,
       edgeStateTone: edgeLabel.tone,
+      mode: this.controlMode,
     };
   }
 
@@ -228,6 +303,10 @@ export class GameApp {
         value: `${this.perf.lastSimSteps} (${this.perf.lastSimMs.toFixed(2)}ms)`,
       },
       { label: 'EDGE STATE', value: edgeLabel.label, tone: edgeLabel.tone },
+      {
+        label: 'MODE',
+        value: `${this.controlMode.toUpperCase()} · stab ${this.simulation!.assist.turnStabilization.toFixed(2)}`,
+      },
       { label: 'VEL (m/s)', value: fmtVec(p.velocity) },
       { label: 'SPEED', value: `${(speed * 3.6).toFixed(1)} km/h (${speed.toFixed(2)} m/s)` },
       {
@@ -262,7 +341,7 @@ export class GameApp {
       { label: 'GIZMOS', value: `F4 · ${this.debugControls.describe()}` },
       {
         label: 'RENDER',
-        value: `${info.calls} calls · ${info.triangles} tris · ${this.physics.name}`,
+        value: `${info.calls} calls · ${info.triangles} tris · ${this.physics?.name ?? '—'}`,
       },
     ];
   }

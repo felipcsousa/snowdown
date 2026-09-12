@@ -28,16 +28,23 @@ npm run dev        # http://localhost:5173
 
 ## Controles
 
-| Ação                       | Teclado                                                                      | Gamepad            |
-| -------------------------- | ---------------------------------------------------------------------------- | ------------------ |
-| Steering (virar)           | `A`/`D` ou `←`/`→`                                                           | stick esquerdo (X) |
-| Pulo (pop)                 | `Espaço`                                                                     | A / Cross          |
-| Freio (skid)               | `Shift`                                                                      | X / Square         |
-| Tuck (menos drag)          | `Ctrl` / `C`                                                                 | Y / Triangle       |
-| Debug overlay              | `F3`                                                                         | —                  |
-| Gizmos de debug (layer)    | `F4`                                                                         | —                  |
-| Gizmos individuais         | `1`–`8` (normal, velocidade, forward, lateral, ray, collider, COM, steering) | —                  |
-| Exportar telemetria (JSON) | `F9`                                                                         | —                  |
+Dois controladores, **a mesma física** (docs/GAMEPLAY.md, ADR-013). O modo é
+escolhido no menu antes da corrida (teclas `1`/`2`) e fica fixo até `R`
+reiniciar.
+
+| Ação                                | Simple                   | Pro                | Gamepad |
+| ----------------------------------- | ------------------------ | ------------------ | ------- |
+| Steering / lean                     | `A`/`D`                  | `A`/`D` (reduzido) | stick X |
+| Peso nariz/cauda                    | sugestão ao assist       | `W`/`S`            | stick Y |
+| Heel / toe edge                     | sugestão (`Q`/`E`)       | `Q` / `E` direto   | LT / RT |
+| Pop                                 | `Espaço`                 | `Espaço`           | A       |
+| Brake / skid                        | `Shift`                  | `Shift`            | B       |
+| Tuck                                | `C`/`Ctrl`               | `C`/`Ctrl`         | X       |
+| Debug overlay / gizmos / telemetria | `F3` / `F4`+`1–8` / `F9` | idem               | —       |
+
+Simple: o assist coloca edge, transfere peso e segura pressão (com teto —
+timing ruim ainda derrapa). Pro: virar é colocar edge; carves limpos preservam
+velocidade.
 
 ## Investigação (física)
 

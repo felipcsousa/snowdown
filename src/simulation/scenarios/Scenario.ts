@@ -6,6 +6,7 @@ import type { PhysicsWorld } from '../../physics/PhysicsWorld';
 import type { WorldSetup } from '../Simulation';
 import type { TelemetryRecorder } from '../telemetry/TelemetryRecorder';
 import type { SnowboardTuning } from '../tuning/SnowboardTuning';
+import type { AssistSettings, ControlMode } from '../controls/ControlTypes';
 import { Rng } from '../Rng';
 
 /**
@@ -27,6 +28,10 @@ export interface ScenarioRunOptions {
   recorder?: TelemetryRecorder;
   /** Mechanical tuning override (ice, stiffer edge curves…). */
   tuning?: SnowboardTuning;
+  /** Controller mode under test (default: simple). */
+  controlMode?: ControlMode;
+  /** Assist override (default: mode preset). */
+  assist?: AssistSettings;
 }
 
 export interface ScenarioResult {
@@ -47,6 +52,8 @@ export function runScenario(
     seed: definition.seed,
     worldSetup: definition.worldSetup,
     tuning: options.tuning,
+    controlMode: options.controlMode,
+    assist: options.assist,
   });
 
   for (let tick = 0; tick < definition.ticks; tick++) {
@@ -70,7 +77,12 @@ export function constantInput(
 ): (tick: number) => InputSnapshot {
   return () => {
     const snapshot = createInputSnapshot();
-    return { ...snapshot, ...partial, jumpPressed: partial.jump ?? false };
+    return {
+      ...snapshot,
+      ...partial,
+      jump: partial.jump ?? false,
+      jumpPressed: partial.jump ?? false,
+    };
   };
 }
 
@@ -87,10 +99,12 @@ export function randomInput(seed: number, jumpChance = 0.1): (tick: number) => I
       seq: 0,
       moveForward: rng.range(-1, 1),
       moveRight: rng.range(-1, 1),
+      heelPressure: 0,
+      toePressure: 0,
       jump,
       jumpPressed: jump && !previousJump,
-      brake: false,
-      tuck: false,
+      brake: 0,
+      tuck: 0,
     };
     previousJump = jump;
     return snapshot;

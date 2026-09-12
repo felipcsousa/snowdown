@@ -15,10 +15,12 @@ function neutralInput(seq = 0): InputSnapshot {
     seq,
     moveForward: 0,
     moveRight: 0,
+    heelPressure: 0,
+    toePressure: 0,
     jump: false,
     jumpPressed: false,
-    brake: false,
-    tuck: false,
+    brake: 0,
+    tuck: 0,
   };
 }
 
@@ -32,10 +34,12 @@ function scriptedInputs(count: number, seed: number): InputSnapshot[] {
       seq: i,
       moveForward: rng.range(-1, 1),
       moveRight: rng.range(-1, 1),
+      heelPressure: 0,
+      toePressure: 0,
       jump,
       jumpPressed: jump && !previousJump,
-      brake: false,
-      tuck: false,
+      brake: 0,
+      tuck: 0,
     });
     previousJump = jump;
   }

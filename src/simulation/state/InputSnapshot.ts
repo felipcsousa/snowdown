@@ -2,22 +2,32 @@
  * Intent expressed by the player for one sample, in game terms (no device
  * concepts). Fully serializable: the ordered stream of snapshots is the
  * authoritative input for replay and future networking.
+ *
+ * v3 (P3): analog controls for the two-controller layout. Brake/tuck are
+ * amounts in 0..1; heel/toe pressures 0..1; moveForward is the front/back
+ * weight axis (−1 nose … +1 tail); moveRight is steering/lean (−1..1).
  */
 import type { Vec3 } from './Vec3';
 
 export interface InputSnapshot {
   /** Monotonic sequence number, incremented per sample. */
   seq: number;
-  /** Analog intent: forward = +1 … backward = -1. */
-  moveForward: number;
-  /** Analog intent: right = +1 … left = -1. */
+  /** Steering (Simple) or lean/balance (Pro) axis. */
   moveRight: number;
+  /** Front/back weight axis: −1 = nose, +1 = tail. */
+  moveForward: number;
+  /** Heel edge pressure (Pro direct; Simple hints the assist). */
+  heelPressure: number;
+  /** Toe edge pressure (Pro direct; Simple hints the assist). */
+  toePressure: number;
+  /** Brake / skid modifier amount. */
+  brake: number;
+  /** Tuck amount. */
+  tuck: number;
   /** Jump held during this sample. */
   jump: boolean;
   /** Edge-detected press: true only on the transition to pressed. */
   jumpPressed: boolean;
-  brake: boolean;
-  tuck: boolean;
 }
 
 export function createInputSnapshot(seq = 0): InputSnapshot {
@@ -25,34 +35,47 @@ export function createInputSnapshot(seq = 0): InputSnapshot {
     seq,
     moveForward: 0,
     moveRight: 0,
+    heelPressure: 0,
+    toePressure: 0,
+    brake: 0,
+    tuck: 0,
     jump: false,
     jumpPressed: false,
-    brake: false,
-    tuck: false,
   };
 }
 
-/** True when the snapshot expresses any active intent (used to pick input sources). */
+/** True when the snapshot expresses any active intent. */
 export function isInputActive(input: InputSnapshot): boolean {
   return (
     Math.abs(input.moveForward) > 0.01 ||
     Math.abs(input.moveRight) > 0.01 ||
-    input.jump ||
-    input.brake ||
-    input.tuck
+    input.heelPressure > 0.01 ||
+    input.toePressure > 0.01 ||
+    input.brake > 0.01 ||
+    input.tuck > 0.01 ||
+    input.jump
   );
 }
 
 /**
- * Unit desired-direction vector in world space (Y=0) implied by the analog
- * intent, or null when there is no directional intent. Used by debug gizmos
- * (desired steering vector) and later by steering systems.
+ * Unit desired-direction vector in world space (Y=0) implied by the steering
+ * axis, or null when there is no directional intent. Debug-gizmo helper.
  */
 export function desiredDirection(input: InputSnapshot): Vec3 | null {
   const x = input.moveRight;
   const forward = input.moveForward;
-  const z = forward === 0 ? 0 : -forward; // evita -0 na serialização
+  const z = forward === 0 ? 0 : -forward; // evita −0 na serialização
   const len = Math.hypot(x, z);
   if (len < 1e-4) return null;
   return { x: x / len, y: 0, z: z / len };
+}
+
+export function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+/** Clamps to [−1, 1], normalizing −0 to 0. */
+export function clampAxis(v: number): number {
+  const c = v < -1 ? -1 : v > 1 ? 1 : v;
+  return c === 0 ? 0 : c;
 }

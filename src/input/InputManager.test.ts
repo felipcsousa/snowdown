@@ -29,7 +29,17 @@ describe('InputManager', () => {
     const roundTrip = JSON.parse(JSON.stringify(snapshot)) as InputSnapshot;
     expect(roundTrip.seq).toBe(snapshot.seq);
     expect(Object.keys(roundTrip).sort()).toEqual(
-      ['brake', 'jump', 'jumpPressed', 'moveForward', 'moveRight', 'seq', 'tuck'].sort(),
+      [
+        'brake',
+        'heelPressure',
+        'jump',
+        'jumpPressed',
+        'moveForward',
+        'moveRight',
+        'seq',
+        'toePressure',
+        'tuck',
+      ].sort(),
     );
   });
 
