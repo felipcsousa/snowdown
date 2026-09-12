@@ -31,7 +31,4 @@ export interface PlayerState {
   boardLateral: Vec3;
   /** Board up axis: aligns to surfaceNormal when grounded, freezes in air. */
   boardUp: Vec3;
-
-  /** Estimated turn radius in meters (0 when not turning). */
-  turnRadiusEstimate: number;
 }

@@ -1,17 +1,28 @@
-export type EdgeKind = 'none' | 'heel' | 'toe';
+export type EdgeSide = 'none' | 'heel' | 'toe';
 
 /**
- * State of the snowboard itself. Grip/skidRatio/edge are investigation
- * placeholders (always zero) until the edge/pressure model lands
- * (docs/PHYSICS.md) — the debug overlay and telemetry already expose them so
- * tuning infrastructure exists before the physics does.
+ * Explicit snowboard state (P2.5). Every field is produced inside the
+ * simulation tick by SnowboardPhysicsSystem and consumed by telemetry, HUD
+ * and scenarios. Angles in degrees; headings follow the yaw convention
+ * (0 = −Z, positive = right).
  */
 export interface BoardState {
-  edge: EdgeKind;
-  /** Signed edge angle in degrees. Positive = toe side, negative = heel side. */
+  /** Which edge is engaged. */
+  edgeSide: EdgeSide;
+  /** Signed edge angle: positive = toe (right side down), negative = heel. */
   edgeAngleDeg: number;
-  /** Grip level in [0, 1]. Placeholder: 0. */
+  /** Edge load in 0..1 — how hard the edge is working (smoothed). */
+  edgePressure: number;
+  /** Available lateral grip normalized to baseLateralGrip (0..1). */
   grip: number;
-  /** Skid ratio in [0, 1] (0 = pure carve, 1 = full skid). Placeholder: 0. */
+  /** Fraction of lateral demand the grip could not meet (0 = carve, 1 = slide). */
   skidRatio: number;
+  /** Instantaneous turn radius (m); 0 when not turning. */
+  turnRadius: number;
+  /** Board direction (== yaw, mirrored here for the frame contract). */
+  boardHeadingDeg: number;
+  /** Direction of travel (horizontal velocity). */
+  velocityHeadingDeg: number;
+  /** velocityHeading − boardHeading, wrapped to [−180, 180]. */
+  slipAngleDeg: number;
 }

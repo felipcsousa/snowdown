@@ -2,27 +2,18 @@ import type { BodyHandle, PhysicsWorld } from '../../physics/PhysicsWorld';
 import type { PlayerState } from '../state/PlayerState';
 import type { Vec3 } from '../state/Vec3';
 import { DOWN, PLAYER_HALF_EXTENT } from '../config';
-import { SNOWBOARD } from '../config';
 import {
-  addVec,
-  forwardOnSurface,
-  lateralFromForwardNormal,
-  normalizeVec,
   rateBlend,
   scaleVec,
+  addVec,
+  normalizeVec,
   vecLength,
   WORLD_UP,
   yawToForward,
+  forwardOnSurface,
+  lateralFromForwardNormal,
 } from '../physics/snowboardMath';
-
-export interface ProbeConfig {
-  /** Margin beyond the capsule extent for grounded (m). */
-  groundCheckMargin: number;
-  /** Fore/aft probe offsets from the center (m). */
-  probeSpread: number;
-  /** 1/s — boardUp alignment to the surface normal. */
-  boardAlignRate: number;
-}
+import { DEFAULT_TUNING, type SnowboardTuning } from '../tuning/SnowboardTuning';
 
 export interface GroundHit {
   distance: number;
@@ -39,17 +30,17 @@ export class GroundProbeSystem {
   constructor(
     private readonly physics: PhysicsWorld,
     private readonly handle: BodyHandle,
-    private readonly config: ProbeConfig = SNOWBOARD,
+    private readonly tuning: SnowboardTuning = DEFAULT_TUNING,
   ) {}
 
   sense(position: Vec3, dtSec: number, player: PlayerState): void {
     const forward = yawToForward(player.yaw);
-    const maxDist = PLAYER_HALF_EXTENT + this.config.groundCheckMargin;
+    const maxDist = PLAYER_HALF_EXTENT + this.tuning.groundCheckMargin;
 
     const offsets: Vec3[] = [
       { x: 0, y: 0, z: 0 },
-      scaleVec(forward, this.config.probeSpread),
-      scaleVec(forward, -this.config.probeSpread),
+      scaleVec(forward, this.tuning.probeSpread),
+      scaleVec(forward, -this.tuning.probeSpread),
     ];
 
     let normalSum = { x: 0, y: 0, z: 0 };
@@ -103,7 +94,7 @@ export class GroundProbeSystem {
     player.boardLateral.y = lateral.y;
     player.boardLateral.z = lateral.z;
 
-    const blend = player.grounded ? rateBlend(this.config.boardAlignRate, dtSec) : 0;
+    const blend = player.grounded ? rateBlend(this.tuning.boardAlignRate, dtSec) : 0;
     player.boardUp.x += (player.groundNormal.x - player.boardUp.x) * blend;
     player.boardUp.y += (player.groundNormal.y - player.boardUp.y) * blend;
     player.boardUp.z += (player.groundNormal.z - player.boardUp.z) * blend;

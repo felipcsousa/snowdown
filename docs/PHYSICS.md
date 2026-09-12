@@ -69,30 +69,73 @@ v_long = (v_t·F)F          # longitudinal: ao longo do board (glide)
 v_lat  = v_t − v_long      # lateral: atravessando o board (o que o grip combate)
 ```
 
-Pipeline por tick (antes do `physics.step`), em `SnowboardPhysicsSystem`:
+### 3.1 Estado explícito do board (`BoardState`, P2.5)
 
-1. **Steering**: `yaw += moveRight · steerRate(2,2 rad/s) · authority · dt`,
-   com `authority = (0,25 + 0,75·min(1, speed/2)) · (grounded ? 1 : 0,3)`.
-2. **Alinhamento parcial**: se `grounded` **e** `v·N < 0` (indo PARA dentro do
-   solo), lerp exponencial `v → v_t` com taxa `alignRate` (10/s). Velocidade
-   de saída (pulo, cresting) **não** é tocada — sem isso o pulo morria.
-3. **Atrito longitudinal** (neve): `μ_long = 0,05` (`0,9` com freio);
-   `Δv = μ·g·cosθ` contra o sinal de `v_long`, sem inverter o sinal.
-4. **Lateral grip**: `v_lat ← v_lat·(1 − rateBlend(grip, dt))` com
-   `grip = 8/s` (carve), `1,5/s` (freando = skid), `0,2/s` no ar. **É daqui
-   que o carve emerge**: girar o yaw com grip alto converte a velocidade para
-   a nova direção do board sem comando especial de "curva".
-5. **Drag quadrático**: `v ← v·(1 − k·|v|·dt)`, `k = 0,006` (0,55× com tuck).
-   Limita a descida de 18° a ~75 km/h.
-6. **Pop**: `jumpPressed && grounded → v += U·jumpSpeed (4,5 m/s)`.
+`edgeSide` (none/heel/toe) · `edgeAngleDeg` (assinado; alvo = steer×60°,
+resposta 6/s; **brake libera o edge**) · `edgePressure` (0..1, carga suavizada
+do edge) · `grip` (0..1 = a_max/base) · `skidRatio` (0..1) · `turnRadius`
+(v²/a aplicada) · `boardHeadingDeg` (= yaw) · `velocityHeadingDeg`
+(atan2(vx, −vz)) · `slipAngleDeg` (wrap de velocity − board).
 
-A gravidade morro abaixo **emerge** da decomposição: o contato cancela `v_n`
-da gravidade e sobra a componente tangencial — nenhum código especial de
-"acelerar morro abaixo".
+### 3.2 Composição do grip (`SnowboardTuning` — ADR-012, zero constantes soltas)
 
-Observáveis derivados (entram no estado → telemetria/overlay):
-`skidRatio = |v_lat|/(|v_lat|+|v_long|)`, `turnRadiusEstimate = speed/|yawRate|`
-quando girando, `grip = gripRate/latGrip`.
+```
+availableLateralGrip = baseLateralGrip (13 m/s²)
+  × edgeGripFactor(θ)      # mordida rápida 1,5°→12°, platô, wash-out 46°→75° (0,55)
+  × slipGripFactor(slip)   # 1.0 até 8°; libera até 0,2 em 45° (edge solta ao derrapar)
+  × speedGripFactor(v)     # 0,4→4 m/s morde; leve queda após 22 m/s
+  × pressureGripFactor(p)  # 0,55..1 conforme edgePressure (força lateral cresce)
+  × surface.gripMultiplier # packed 1,0 · ice 0,42 · powder 0,68
+```
+
+Curvas são `smoothstep01` puros, testados um a um; superfícies são dados
+(`SURFACES`), não ifs.
+
+### 3.3 O loop mecânico: demanda vs. grip (carve/skid emergem)
+
+Pipeline por tick em `SnowboardPhysicsSystem` (antes do `physics.step`):
+
+1. **Steering → yaw**: `yawRate = steer · 2,4 rad/s · yawSpeedFactor(v) ·
+(grounded ? 1 : 0,35)`.
+2. **Alinhamento parcial**: só a componente PARA DENTRO do plano é
+   realinhada (`alignRate` 10/s); velocidade de saída (pulo, cresting) passa
+   intacta.
+3. **Orçamento de rotação** (o coração do modelo):
+   `θ_v = min(|Δyaw|, a_max·dt/|v_t|)` — a velocidade tangencial gira
+   exatamente o que o grip pagar (Rodrigues ao redor de N). O não-pago é o
+   **skid**: `skidRatio = 1 − θ_v/|Δyaw|`, e o slip cresce tick a tick por
+   esse resíduo.
+   - **Clean carve**: orçamento sobra → velocidade segue o board (slip ~0,
+     raio = v/ω, sobra de grip mata v_lat residual).
+   - **Partial/Full skid**: demanda excede grip → slip cresce,
+     `slipGripFactor` solta o edge (feedback), e o **scrub cinético**
+     `μ_kin(superfície)·g_n` (escalonado pelo slip acima do break) esfola
+     energia longitudinal — derrapar custa velocidade.
+4. **Longitudinal por contato de neve** (nunca multiplicador de velocidade):
+   glide `μ 0,035`; **brake = plow `μ 0,30`** com base plana + edge liberado
+   — frear com steering vira skid de verdade (plow + scrub), não "velocity ×= 0,9".
+5. **Drag quadrático** `k 0,006` (0,55× com tuck) · **Pop** `v += U·4,5`
+   (jumpPressed && grounded).
+
+A gravidade morro abaixo **emerge** (contato cancela v_n da gravidade).
+Apontar morro acima desacelera **naturalmente** — é assim que o J-turn existe
+sem comando: steer moderado sustentado carveia atravessado → morro acima, e a
+gravidade + scrub fazem o resto. `JTurnDetector` apenas reconhece o padrão na
+telemetria (corrida de heading mesmo-sinal ≥ limiar, grounded, com perda de
+velocidade no fim).
+
+Regimes (HUD, `classifyEdgeState`): AIRBORNE · GLIDE · **CLEAN CARVE**
+(skid < 0,2) · **PARTIAL SKID** (0,2–0,65) · **FULL SKID** (> 0,65).
+
+### 3.4 Medidas de referência (cenários headless, Rapier)
+
+| Cenário                            | Medidas                                                           |
+| ---------------------------------- | ----------------------------------------------------------------- |
+| straight (15°)                     | v(1s)≈2,1 · v(5s)≈9,9 · v(10s)≈15,5 m/s; slip < 4°                |
+| carve (v₀=10, steer 0,18)          | slip < 12°, skid médio < 0,25, raio ≈ 20–25 m, perda ≈ glide+drag |
+| skid (mesmo carve no gelo)         | skid/slip muito maiores; perda > packed + 0,5 m/s                 |
+| brake+steer (v₀=12)                | slip > 40°, 12 → <4 m/s em 4 s (plow + scrub ≥ 2 m/s²)            |
+| j-turn (steer 0,45 na encosta 18°) | arco ≥ 90° grounded, v cai do pico apontando morro acima          |
 
 ## 4. Onde a física customizada é aplicada
 
@@ -112,34 +155,29 @@ Arquivos:
 | Arquivo                                        | Papel                                                             |
 | ---------------------------------------------- | ----------------------------------------------------------------- |
 | `simulation/physics/snowboardMath.ts`          | matemática pura (dot/cross/projeções/decomposição) — 100% testada |
-| `simulation/systems/SnowboardPhysicsSystem.ts` | o modelo (steering, alinhamento, friction, grip, drag, pop)       |
+| `simulation/tuning/SnowboardTuning.ts`         | TODAS as constantes e curvas + superfícies + classificação        |
+| `simulation/systems/SnowboardPhysicsSystem.ts` | o modelo (steering, edge, orçamento de rotação, fricções, pop)    |
 | `simulation/systems/GroundProbeSystem.ts`      | probing + board frame                                             |
 | `simulation/systems/GrayboxTrack.ts`           | pista graybox (dados → colliders/meshes)                          |
-| `simulation/config.ts` (`SNOWBOARD`)           | constantes de tuning                                              |
+| `simulation/analysis/JTurnDetector.ts`         | reconhecimento de J-turn na telemetria                            |
 
-Constantes de tuning (tabela viva em `SNOWBOARD`, config.ts):
-`steerRate 2,2` · `alignRate 10` · `longFriction 0,05` · `brakeFriction 0,9` ·
-`latGrip 8` · `latGripBrake 1,5` · `airLatGrip 0,2` · `drag 0,006` ·
-`jumpSpeed 4,5` · `groundCheckMargin 0,25` · `probeSpread 0,5` ·
-`boardAlignRate 12`.
-
-Regras: **nenhuma** dessas constantes vive em meshes/Three.js; ADR-010 mantém
-`friction: 0` nos colliders (o grip é nosso). Cenários (`graybox-track`)
-validam a descida completa com Rapier headless.
+Regras: **nenhuma** constante mecânica vive fora de `SnowboardTuning`; **nenhum**
+desses valores vive em meshes/Three.js; ADR-010 mantém `friction: 0` nos
+colliders (o grip é nosso). Cenários (`graybox-track`, `mechanics.*`) validam
+tudo headless com Rapier.
 
 ---
 
 ## Modelo alvo (P3+ — evolução sobre esta base)
 
-1. **Edge angle** — ângulo do board em relação à neve, derivado da inclinação
-   do jogador (roll) e da inclinação do terreno. Hoje: 0 (sem Pro mode).
-2. **Edge engagement** — função contínua de edge angle + pressão normal;
-   abaixo de um limiar o board desliza (skid), acima ele morde (carve).
-   Hoje o grip lateral é constante quando grounded.
-3. **Sidecut** — raio de curva pela geometria (hoje: `speed/|yawRate|`
-   observado, não imposto).
-4. **Pressão** — distribuição longitudinal (nariz/cauda) → engagement, pop.
-5. **Snow conditions** — multiplicadores de grip/atrito por condição.
+1. **Edge angle por input do jogador** (Pro mode) — hoje o edge vem do
+   steering (Simple); a estrutura já expõe edgeAngle/pressão/grip.
+2. **Pressão** — distribuição longitudinal (nariz/cauda) → engagement, pop
+   por pressão acumulada.
+3. **Sidecut** — raio pela geometria (hoje: resultado v/ω observável).
+4. **Snow conditions dinâmicas** — superfícies já são dados; falta variação
+   espacial na pista.
+5. **Trail/spray** reagindo a skid (skidRatio/slip já saem no estado).
 
 ## Determinismo
 

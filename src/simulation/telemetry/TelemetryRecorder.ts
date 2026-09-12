@@ -1,17 +1,26 @@
 import type { SimulationState } from '../state/SimulationState';
 
-/** One telemetry sample — the investigation contract defined in the milestone. */
+/**
+ * One telemetry sample — the investigation contract. v2 (ADR-012): added
+ * slipAngle, grip and boardHeading for carve/skid mechanical analysis.
+ */
 export interface TelemetrySample {
   tick: number;
   /** |velocity| in m/s. */
   speed: number;
-  /** Board edge angle, degrees (placeholder until the snowboard model). */
+  /** |edge angle| in degrees. */
   edgeAngle: number;
-  /** 0 = pure carve, 1 = full skid (placeholder until the snowboard model). */
+  /** 0 = pure carve, 1 = full slide. */
   skidRatio: number;
   /** Angle between ground normal and world up, degrees. */
   slopeAngle: number;
   grounded: boolean;
+  /** velocityHeading − boardHeading, wrapped (deg). */
+  slipAngle: number;
+  /** Available lateral grip normalized to base (0..1). */
+  grip: number;
+  /** Board heading (deg, 0 = −Z, + = right). */
+  boardHeading: number;
 }
 
 export interface TelemetryRecorderOptions {
@@ -27,7 +36,7 @@ export interface TelemetryRecorderOptions {
 
 export interface TelemetryExport {
   format: 'snowdown-telemetry';
-  version: 1;
+  version: 2;
   scenario: string;
   seed: number;
   hz: number;
@@ -74,10 +83,13 @@ export class TelemetryRecorder {
     this.samples.push({
       tick: state.tick,
       speed: Math.hypot(v.x, v.y, v.z),
-      edgeAngle: state.player.board.edgeAngleDeg,
+      edgeAngle: Math.abs(state.player.board.edgeAngleDeg),
       skidRatio: state.player.board.skidRatio,
       slopeAngle: state.player.slopeAngleDeg,
       grounded: state.player.grounded,
+      slipAngle: state.player.board.slipAngleDeg,
+      grip: state.player.board.grip,
+      boardHeading: state.player.board.boardHeadingDeg,
     });
 
     if (this.samples.length >= this.maxSamples) {
@@ -94,7 +106,7 @@ export class TelemetryRecorder {
   toJSON(pretty = false): string {
     const exporter: TelemetryExport = {
       format: 'snowdown-telemetry',
-      version: 1,
+      version: 2,
       scenario: this.scenario,
       seed: this.seed,
       hz: this.hz,

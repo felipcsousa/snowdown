@@ -2,10 +2,21 @@
  * Debug overlay (F3): rich diagnostics panel for physics tuning sessions.
  * GameApp assembles the rows; this class only renders and toggles.
  */
+export type DebugRowTone = 'good' | 'warn' | 'bad' | 'info';
+
 export interface DebugRow {
   label: string;
   value: string;
+  /** Optional semantic color (EDGE STATE classification etc.). */
+  tone?: DebugRowTone;
 }
+
+const TONE_CLASS: Record<DebugRowTone, string> = {
+  good: 'tone-good',
+  warn: 'tone-warn',
+  bad: 'tone-bad',
+  info: 'tone-info',
+};
 
 export class DebugOverlay {
   readonly element: HTMLDivElement;
@@ -51,7 +62,10 @@ export class DebugOverlay {
     rows.forEach((row, i) => {
       const rowEl = this.rows[i]!;
       (rowEl.children[0] as HTMLElement).textContent = row.label;
-      (rowEl.children[1] as HTMLElement).textContent = row.value;
+      const valueEl = rowEl.children[1] as HTMLElement;
+      valueEl.textContent = row.value;
+      const className = 'debug-value' + (row.tone ? ` ${TONE_CLASS[row.tone]}` : '');
+      if (valueEl.className !== className) valueEl.className = className;
     });
   }
 

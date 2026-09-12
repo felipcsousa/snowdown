@@ -8,6 +8,7 @@ import { DEFAULT_SEED, FIXED_DT } from './config';
 import { Rng } from './Rng';
 import { SnowboardPhysicsSystem } from './systems/SnowboardPhysicsSystem';
 import { GroundProbeSystem } from './systems/GroundProbeSystem';
+import { DEFAULT_TUNING, type SnowboardTuning } from './tuning/SnowboardTuning';
 
 export type WorldSetup = (physics: PhysicsWorld) => ArenaHandles;
 
@@ -18,6 +19,8 @@ export interface SimulationOptions {
   fixedDt?: number;
   /** Arena builder — swap for scenario terrain (slopes, drops, no ground…). */
   worldSetup?: WorldSetup;
+  /** Mechanical tuning; scenarios override (ice, edge curves…). */
+  tuning?: SnowboardTuning;
 }
 
 /**
@@ -46,11 +49,12 @@ export class Simulation {
     this.fixedDt = options.fixedDt ?? FIXED_DT;
     this.physics = options.physics;
     this.rng = new Rng(options.seed ?? DEFAULT_SEED);
+    const tuning = options.tuning ?? DEFAULT_TUNING;
 
     const arena = (options.worldSetup ?? createBootstrapArena)(this.physics);
     this.playerHandle = arena.player;
-    this.snowboard = new SnowboardPhysicsSystem(this.physics, arena.player);
-    this.probe = new GroundProbeSystem(this.physics, arena.player);
+    this.snowboard = new SnowboardPhysicsSystem(this.physics, arena.player, tuning);
+    this.probe = new GroundProbeSystem(this.physics, arena.player, tuning);
 
     this.curr = this.makeInitialState(arena.spawn);
     this.prev = this.makeInitialState(arena.spawn);
@@ -110,7 +114,17 @@ export class Simulation {
         velocity: { x: 0, y: 0, z: 0 },
         yaw: 0,
         grounded: false,
-        board: { edge: 'none', edgeAngleDeg: 0, grip: 0, skidRatio: 0 },
+        board: {
+          edgeSide: 'none',
+          edgeAngleDeg: 0,
+          edgePressure: 0,
+          grip: 0,
+          skidRatio: 0,
+          turnRadius: 0,
+          boardHeadingDeg: 0,
+          velocityHeadingDeg: 0,
+          slipAngleDeg: 0,
+        },
         groundNormal: { x: 0, y: 1, z: 0 },
         groundPoint: { ...spawn },
         distanceFromGround: 0,
@@ -119,7 +133,6 @@ export class Simulation {
         boardForward: { x: 0, y: 0, z: -1 },
         boardLateral: { x: 1, y: 0, z: 0 },
         boardUp: { x: 0, y: 1, z: 0 },
-        turnRadiusEstimate: 0,
       },
       run: { elapsedSec: 0, started: false },
     };
@@ -139,10 +152,15 @@ function copyState(dst: SimulationState, src: SimulationState): void {
   d.velocity.z = p.velocity.z;
   d.yaw = p.yaw;
   d.grounded = p.grounded;
-  d.board.edge = p.board.edge;
+  d.board.edgeSide = p.board.edgeSide;
   d.board.edgeAngleDeg = p.board.edgeAngleDeg;
+  d.board.edgePressure = p.board.edgePressure;
   d.board.grip = p.board.grip;
   d.board.skidRatio = p.board.skidRatio;
+  d.board.turnRadius = p.board.turnRadius;
+  d.board.boardHeadingDeg = p.board.boardHeadingDeg;
+  d.board.velocityHeadingDeg = p.board.velocityHeadingDeg;
+  d.board.slipAngleDeg = p.board.slipAngleDeg;
   d.groundNormal.x = p.groundNormal.x;
   d.groundNormal.y = p.groundNormal.y;
   d.groundNormal.z = p.groundNormal.z;
@@ -161,7 +179,6 @@ function copyState(dst: SimulationState, src: SimulationState): void {
   d.boardUp.x = p.boardUp.x;
   d.boardUp.y = p.boardUp.y;
   d.boardUp.z = p.boardUp.z;
-  d.turnRadiusEstimate = p.turnRadiusEstimate;
   dst.run.elapsedSec = src.run.elapsedSec;
   dst.run.started = src.run.started;
 }

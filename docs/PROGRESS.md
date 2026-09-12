@@ -67,6 +67,23 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
 - [x] PHYSICS.md documentado (ground detection, board frame, decomposição de
       velocidade, onde a física é aplicada).
 
+#### P2.5 — Qualidade mecânica ✅ (2026-09-12)
+
+- [x] Regimes distinguíveis: straight / CLEAN CARVE / PARTIAL SKID / FULL SKID
+      / brake / excessive edge / perda de grip (gelo) — um único modelo
+      demanda-vs-grip, sem casos especiais.
+- [x] Estado explícito do board: edgeSide, edgeAngle, edgePressure, grip,
+      skidRatio, turnRadius, boardHeading, velocityHeading, slipAngle.
+- [x] `SnowboardTuning` centralizado (curvas smoothstep testadas + superfícies
+      packed/ice/powder) — zero constantes em sistemas.
+- [x] Slip angle como componente do skid (feedback: slip solta o edge).
+- [x] Brake = plow de contato + edge liberado (sem multiplicador de velocidade).
+- [x] J-turn emergente da física + `JTurnDetector` (padrão na telemetria).
+- [x] Cenários medidos: straight v(1/5/10), carve (raio/slip/perda), skid
+      (gelo × packed; brake), J-turn scriptado ≥90° com perda morro acima.
+- [x] HUD/overlay: EDGE STATE colorido (critério de aceitação) + SLIP, EDGE,
+      GRIP, TURN RADIUS, headings.
+
 #### P2 — restante (edge/pressão) ⬜
 
 - [ ] Edge angle + edge engagement contínuos.

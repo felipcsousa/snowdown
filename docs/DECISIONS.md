@@ -138,3 +138,32 @@ adicionadas no fim; não reescreva entradas antigas.
   ground detection é probe por raycast (3 raios) e não callbacks — autoritativo
   e antecipa rampas. Alinhamento de velocidade age **só** na componente
   para-dentro do plano (senão o pulo é apagado — peguei isso nos testes).
+
+## ADR-012 — Modelo mecânico demanda-vs-grip + tuning centralizado + telemetria v2
+
+- **Status:** aceita (2026-09-12)
+- **Contexto:** o milestone de qualidade mecânica exige regimes claramente
+  distinguíveis (straight / clean carve / skid / brake / excessive edge / loss
+  of grip) sem constantes espalhadas e sem "freio multiplicador".
+- **Decisão:**
+  1. **Orçamento de rotação**: o grip só pode girar a velocidade tangencial
+     até `θ_v = a_max·dt/|v_t|`; o não-atendido é o skid
+     (`skidRatio = 1 − θ_v/|Δyaw|`) e vira slip cumulativo + scrub cinético
+     por superfície. Carve, skid, brake (plow + edge liberado), excessive
+     edge e gelo são regimes da mesma composição
+     `base × edgeFactor × slipFactor × speedFactor × pressureFactor × snowFactor`.
+  2. **SnowboardTuning**: todas as constantes/curvas em um módulo
+     (`simulation/tuning/`), curvas = smoothstep puros testados; superfícies
+     são dados. Proibido número mágico em sistema.
+  3. **Brake** = atrito de plow de contato (μ 0,3 no vLong) + liberação do
+     edge; frear com steering produz skid real (slip + scrub). Nenhum
+     multiplicador de velocidade.
+  4. **J-turn** é executado pela física (carve sustentado morro acima) e
+     apenas RECONHECIDO offline por `JTurnDetector` sobre a telemetria — não
+     existe comando.
+  5. **Telemetria v2** (versão 1 → 2): amostras ganham `slipAngle`, `grip`,
+     `boardHeading` para análise mecânica.
+- **Consequências:** classificação CLEAN CARVE / PARTIAL SKID / FULL SKID no
+  HUD deriva do skidRatio (critério de aceitação); cenários headless medem e
+  fixam os números de cada regime (straight t=1/5/10, carve, skid/gelo,
+  brake, J-turn ≥90° com perda morro acima).

@@ -127,3 +127,23 @@ body {
   text-align: right;
   white-space: nowrap;
 }
+
+.debug-value.tone-good,
+.hud-value.tone-good {
+  color: #8ce99a;
+}
+
+.debug-value.tone-warn,
+.hud-value.tone-warn {
+  color: #ffd43b;
+}
+
+.debug-value.tone-bad,
+.hud-value.tone-bad {
+  color: #ff8787;
+}
+
+.debug-value.tone-info,
+.hud-value.tone-info {
+  color: #a5d8ff;
+}

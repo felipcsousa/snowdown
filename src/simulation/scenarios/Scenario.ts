@@ -5,6 +5,7 @@ import { createInputSnapshot } from '../state/InputSnapshot';
 import type { PhysicsWorld } from '../../physics/PhysicsWorld';
 import type { WorldSetup } from '../Simulation';
 import type { TelemetryRecorder } from '../telemetry/TelemetryRecorder';
+import type { SnowboardTuning } from '../tuning/SnowboardTuning';
 import { Rng } from '../Rng';
 
 /**
@@ -24,6 +25,8 @@ export interface ScenarioDefinition {
 export interface ScenarioRunOptions {
   physics: PhysicsWorld;
   recorder?: TelemetryRecorder;
+  /** Mechanical tuning override (ice, stiffer edge curves…). */
+  tuning?: SnowboardTuning;
 }
 
 export interface ScenarioResult {
@@ -43,6 +46,7 @@ export function runScenario(
     physics: options.physics,
     seed: definition.seed,
     worldSetup: definition.worldSetup,
+    tuning: options.tuning,
   });
 
   for (let tick = 0; tick < definition.ticks; tick++) {

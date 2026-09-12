@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Simulation } from './Simulation';
 import { StubPhysicsWorld } from '../../tests/helpers/StubPhysicsWorld';
-import { FIXED_DT, PLAYER_HALF_EXTENT, SNOWBOARD } from './config';
+import { FIXED_DT, PLAYER_HALF_EXTENT } from './config';
+import { DEFAULT_TUNING } from './tuning/SnowboardTuning';
 import { Rng } from './Rng';
 import type { InputSnapshot } from './state/InputSnapshot';
 
@@ -134,12 +135,13 @@ describe('Simulation', () => {
     const roundTrip = JSON.parse(JSON.stringify(sim.state)) as typeof sim.state;
     expect(roundTrip.tick).toBe(sim.state.tick);
     expect(roundTrip.player.position).toEqual(sim.state.player.position);
-    expect(roundTrip.player.board.edge).toBe('none');
+    expect(roundTrip.player.board.edgeSide).toBe('none');
     expect(roundTrip.player.boardUp).toEqual({ x: 0, y: 1, z: 0 });
+    expect(roundTrip.player.board.slipAngleDeg).toBe(0);
   });
 
-  it('constantes do modelo snowboard existem (tuning documentado)', () => {
-    expect(SNOWBOARD.latGrip).toBeGreaterThan(SNOWBOARD.latGripBrake);
-    expect(SNOWBOARD.longFriction).toBeLessThan(SNOWBOARD.brakeFriction);
+  it('tuning centralizado: glide < plow, curvas de edge presentes', () => {
+    expect(DEFAULT_TUNING.glideFriction).toBeLessThan(DEFAULT_TUNING.plowFriction);
+    expect(DEFAULT_TUNING.baseLateralGrip).toBeGreaterThan(0);
   });
 });

@@ -73,7 +73,8 @@ describe('Cenários headless (sem navegador/DOM/Three.js)', () => {
     await physics.init();
     try {
       const recorder = new TelemetryRecorder({ scenario: 'constant-slope-15', seed: 2 });
-      const result = runScenario(constantSlopeScenario({ angleDeg: 15, ticks: 240 }), {
+      // −15°: downhill em direção a −Z = forward do board (yaw 0) → slip ~0.
+      const result = runScenario(constantSlopeScenario({ angleDeg: -15, ticks: 240 }), {
         physics,
         recorder,
       });
@@ -83,10 +84,11 @@ describe('Cenários headless (sem navegador/DOM/Three.js)', () => {
       expect(p.slopeAngleDeg).toBeGreaterThan(13.5);
       expect(p.slopeAngleDeg).toBeLessThan(16.5);
       expect(p.groundNormal.y).toBeCloseTo(Math.cos((15 * Math.PI) / 180), 2);
-      expect(p.groundNormal.z).toBeCloseTo(Math.sin((15 * Math.PI) / 180), 2);
-      // downhill = +Z: deslizou mesmo sem input
-      expect(p.velocity.z).toBeGreaterThan(0.1);
-      expect(p.position.z).toBeGreaterThan(0.1);
+      expect(p.groundNormal.z).toBeCloseTo(-Math.sin((15 * Math.PI) / 180), 2);
+      // downhill = −Z: acelera na direção do board (slip baixo, carve em linha reta)
+      expect(p.velocity.z).toBeLessThan(-0.5);
+      expect(p.position.z).toBeLessThan(-0.5);
+      expect(Math.abs(p.board.slipAngleDeg)).toBeLessThan(5);
     } finally {
       physics.dispose();
     }

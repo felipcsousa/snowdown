@@ -1,59 +1,59 @@
-# P2 — Primeiro snowboarder jogável (graybox, só primitivas)
+# P2.5 — Qualidade mecânica: carve/skid legíveis e distinguíveis
 
-Sem personagem 3D, sem animação, sem arte. Corpo físico continua a cápsula atual (representação física ≠ visual); o visual passa a ser cápsula (corpo) + caixa fina (board), ambos primitivas.
+Reescrita do modelo de `SnowboardPhysicsSystem` de "damping lateral fixo" para **demanda vs. grip**: a rotação da velocidade segue o board enquanto houver grip disponível; o que exceder o grip vira slip/skid — carve, skid, brake, edge excessiva e perda de grip tornam-se **regimes emergentes** do mesmo modelo, cada um com assinatura numérica distinta.
 
-## 1. Mundo — pista graybox (`simulation/systems/GrayboxTrack.ts`)
+## 1. `SnowboardTuning` centralizado (`simulation/tuning/SnowboardTuning.ts`)
 
-Trilha definida como **dados** (`GRAYBOX_TRACK`: waypoints + largura), consumida por simulação (colliders) e render (meshes). Segmentos = cuboides fixos rotacionados com top face passando exatamente pelos waypoints (superfície C0 contínua; quebras de inclinação nos nós são desejáveis para testar o probe). Layout (1u = 1m, descendo para −Z):
+Zero constantes nos sistemas. Constantes + curvas puras testadas:
 
-| Trecho | Geometria |
-|---|---|
-| Início suave | 8°, 40 m (y 10 → 4.38) |
-| Encosta longa | 18°, 120 m (y 4.38 → −34.6) |
-| Plano | 30 m |
-| Rampa | +20°, 8 m (lança o jogador) |
-| Zona de pouso | 42 m planos (necessária para "pousar") |
+```
+availableLateralGrip = baseLateralGrip (13 m/s²)
+  × edgeGripFactor(θ)      # 0° → 0; pico 1.0 em ~42°; wash-out → 0.55 em 75° (excessive edge)
+  × slipGripFactor(slip)   # 1.0 até 8°; libera até 0.2 em 45° (carve→skid transition)
+  × speedGripFactor(v)     # morde a partir de 0.4 m/s, cheio em 4; leve queda > 22 m/s
+  × pressureGripFactor(p)  # 0.55..1 conforme carga do edge (força lateral cresce no carve)
+  × surface.gripMultiplier # packed 1.0 | ice 0.42 | powder 0.68 (+ kineticFriction)
+```
 
-`createGrayboxTrack(physics)` vira o `worldSetup` do jogo (cenários continuam com a arena bootstrap). Spawn ~z=−2.
+Superfícies como dados (`SURFACES.packed/ice/powder`). `classifyEdgeState()` → AIRBORNE / GLIDE / CLEAN CARVE / PARTIAL SKID / FULL SKID com tone (good/warn/bad/info).
 
-## 2. Ground probing (`GroundProbeSystem`, substitui BoardSensingSystem)
+## 2. Estado explícito do board (`BoardState` v2)
 
-- **3 raycasts paralelos** (−worldUp) do centro do corpo: centro + ±0.5 m ao longo de boardForward. Não dependemos de callbacks de colisão (o probe é autoritativo e antecipa rampas).
-- Produz: `grounded` (hit central dentro de margem 0.25 m além da cápsula), `groundPoint`, `groundNormal` (média dos hits, normalizada — suaviza seams), `slopeAngle`, `distanceFromGround` (hit − meia-altura da cápsula).
-- Unit-testável com stub no plano; encosta/pista via cenário Rapier.
+`edgeSide` (none/heel/toe), `edgeAngleDeg` (assinado, alvo = steer×60°, resposta 6/s; brake libera), `edgePressure` (0..1, suavizado), `grip` (0..1 = a_max/base), `skidRatio`, `turnRadius` (= v²/a aplicada), `boardHeadingDeg`, `velocityHeadingDeg`, `slipAngleDeg` (wrap de heading−boardHeading).
 
-## 3. Board frame + modelo de física (`SnowboardPhysicsSystem` + `simulation/physics/snowboardMath.ts`)
+## 3. Modelo mecânico (reescrita do SnowboardPhysicsSystem)
 
-Matemática pura (testável) + sistema que aplica via `PhysicsWorld`:
+Por tick: steering → yaw → edge → frame → alinhamento para-dentro (mantido) → **rotação da velocidade**:
 
-- **Frame**: yaw é estado; `F = (sin yaw, 0, −cos yaw)` projetado no plano da superfície; `R = F × N`; `boardUp` = lerp exponencial para `surfaceNormal` quando grounded (taxa ~12/s), congela no ar ("alinhamento parcial ao solo" também redireciona a **velocidade** para o plano da superfície, taxa ~10/s — é isso que faz a transição de inclinações ser suave).
-- **Decomposição**: `v_n = (v·N)N`, `v_t = v − v_n`, depois `v_long` (·F) e `v_lat` (·R).
-- **Forças por tick** (ordem: shape velocity → `physics.step` (gravidade+contato) → readback → probe): gravidade fica no Rapier; nossa camada aplica μ_long ≈ 0.05 (snow friction), **lateral grip** ~8/s (decai `v_lat` — é o que faz curvas "morderem"; carve emerge), drag quadrático k≈0.006 (v máx ~75 km/h na encosta), brake multiplica atrito longitudinal e reduz grip (skid), pulo = impulso ao longo de `boardUp` (Space, já mapeado), steering A/D gira yaw com autoridade ∝ velocidade (reduzida no ar).
-- **Pouso**: a transição ar→solo realinha a velocidade ao novo plano (v_n some ao longo de ~0.1 s), sem teleporte.
-- Observáveis de graça: `skidRatio = |v_lat|/(|v_lat|+|v_long|)`, `turnRadiusEstimate = speed/|yawRate|`, `grip` = grip atual normalizado — alimentam telemetria/overlay. `edgeAngle` continua 0 (sem Pro mode).
-- PlayerState ganha `groundPoint`, `distanceFromGround`, `boardUp`.
-- Delete: `PlayerMovementSystem.ts`, `BoardSensingSystem.ts` (substituídos; registrado em DECISIONS).
+```
+θ_v = sign(Δyaw) · min(|Δyaw|, a_max·dt/v)     # orçamento de rotação do grip
+skidRatio = 1 − θ_v/Δyaw                        # rotação não atendida = slip que cresce
+```
 
-## 4. Render (primitivas)
+- **Carve limpo**: orçamento ≥ Δyaw → velocidade segue o board (slip ~0, raio = v/ω, perda = glide+drag apenas, pressão do edge cresce → grip cresce).
+- **Skid**: demanda excede grip → slip cresce exatamente pelo não-atendido; scrub cinético `μ_kin·g_n` (da superfície) escala com o slip → energia perdida. Skid controlado = ferramenta válida (frear derrapando).
+- **Slip angle** alimenta `slipGripFactor` — o edge literalmente solta quando a derrapagem passa do break.
+- **Brake** = plow `μ 0.3` no vLong (atrito de contato de neve, físico) + liberação do edge → frear com steering vira skid real. **Nenhum multiplicador de velocidade em lugar nenhum.**
+- **Edge excessiva** e **gelo** reduzem a_max pela mesma composição — perda de grip é regime, não caso especial.
+- **J-turn**: emergente (steer moderado sustentado carveia morro acima e a gravidade freia). Sem comando; apenas `analysis/JTurnDetector.ts` sobre a telemetria (corrida de heading mesmo-sinal ≥ 70°, grounded, perfil de velocidade).
+- Telemetria **v2**: + `slipAngleDeg`, `grip`, `boardHeadingDeg` (versão registrada no DECISIONS).
 
-- `SnowboarderAvatar`: cápsula (corpo) + BoxGeometry fina 1.5×0.04×0.28 m (board), orientados por base ortonormal (R, U, −F); banking visual leve com steering. Substitui PlayerAvatar.
-- `SceneManager`: remove plano/grid infinitos; recebe os segmentos da pista como dados e cria boxes cinza (duas tonalidades alternadas só para leitura da graybox). Sombras mantidas.
-- `ChaseCamera`: offset girado pelo yaw suavizado do board (segue as curvas), mesma suavização exponencial.
-- `GameApp`: usa `createGrayboxTestTrack`, linhas novas no overlay (ground point, distância ao solo, board up, heading). Gizmos atuais já mostram normal/velocidade/forward/lateral.
+## 4. Cenários automatizados (Rapier, tuning injetável via `runScenario`)
 
-## 5. Cenários e testes
+- **straight**: 15° plano neutro — v(t=1/5/10) em bandas analíticas (drag+glide) e monotônicas.
+- **carve**: plano, v₀=10, steer 0.3 — slip < 12°, skidRatio médio < 0.25, raio 8–40 m, perda de velocidade baixa (≈ glide+drag).
+- **skid**: mesmo carve com `ice` (perda de grip) e/ou brake+steer — slip > 20°, desaceleração ≥ 2 m/s², skidRatio alto; comparação numérica direta carve vs skid.
+- **j-turn**: scriptado (reto 1,5 s → steer 0.45 sustentado) na encosta 18° — detector encontra ≥ 90° de mudança de heading grounded com perda de velocidade apontando morro acima.
+- Testes unitários das curvas (edge/slip/speed/pressure monotônicos) e do detector (amostras sintéticas).
 
-- Novo cenário `graybox-track` (Rapier): desce a pista inteira (~1500 ticks); asserts: y desce ~45 m, velocidade máx > 10 m/s, airtime > 0.4 s na rampa, `grounded` true ao final (pousou), determinismo rodando 2× com steering pseudo-aleatório seeded.
-- `snowboardMath.test.ts`: projeção no plano, decomposição de velocidade, ROtação de yaw.
-- Atualizar `Simulation.test.ts` à nova semântica: A/D agora gira (yaw muda), não desliza lateralmente; jump/pouso/determinismo continuam.
-- Critério mantido: simulação roda headless (stub ou Rapier), sem DOM/Three.
+## 5. HUD (critério de aceitação)
 
-## 6. Docs (critério de aceitação)
+`DebugRow` ganha `tone` (cor). Overlay ganha **EDGE STATE** colorido (CLEAN CARVE verde / PARTIAL SKID amarelo / FULL SKID vermelho / GLIDE / AIRBORNE) + SLIP, EDGE PRESSURE, GRIP, VEL HEAD; HUD simples ganha a linha EDGE. Lean visual passa a seguir o edgeAngle (não o input cru).
 
-- **PHYSICS.md**: seção "Modelo rudimentar do snowboard (P2)" documentando (a) como o ground detection funciona, (b) como o board frame é calculado, (c) como a velocidade é decomposta, (d) onde a física customizada é aplicada (ordem por tick + arquivos + tabela de constantes de tuning).
-- DECISIONS: ADR-011 (corpo dinâmico com rotação travada + velocity shaping por tick; por que raycasts e não callbacks).
-- PROGRESS (P2 parcial), README (controles: A/D steer, Space pop, Shift freio).
+## 6. Integração
 
-## Verificação
+`SimulationOptions.tuning` e `runScenario(..., { tuning })` (defaults = DEFAULT_TUNING); `GroundProbeSystem` consome tuning (probe/boardAlign); `config.ts` perde `SNOWBOARD`; `Simulation.test` atualizado (curvas, campos novos).
 
-typecheck + 70+ testes + lint + build; validação no navegador (descer a pista, curvar, saltar da rampa, pousar; overlay F3 e gizmos F4 conferindo normal/velocidade/heading). Commit ao final.
+## 7. Docs e verificação
+
+PHYSICS.md (seção mecânica reescrita: composição do grip, orçamento de rotação, slip, brake), DECISIONS ADR-012, PROGRESS, README. Depois: typecheck + ~85 testes + lint + build; **ajuste fino das constantes usando os números medidos pelos cenários** (os testes fixam as classificações); validação no navegador (HUD mostra os três regimes ao vivo); commit.

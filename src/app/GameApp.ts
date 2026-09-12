@@ -21,6 +21,7 @@ import { SimulationClock } from '../simulation/SimulationClock';
 import { TelemetryRecorder } from '../simulation/telemetry/TelemetryRecorder';
 import { desiredDirection, type InputSnapshot } from '../simulation/state/InputSnapshot';
 import { buildTrackSegments, createGrayboxTrack } from '../simulation/systems/GrayboxTrack';
+import { classifyEdgeState } from '../simulation/tuning/SnowboardTuning';
 import { AssetManager } from '../assets/AssetManager';
 import { bootstrapManifest } from '../assets/AssetManifest';
 
@@ -143,10 +144,10 @@ export class GameApp {
       this.clock.alpha,
       frameDeltaSec,
       {
-        // Banking visual: inclinação com a intenção de steer (menor no ar).
+        // Banking visual: segue o edge do modelo (menor no ar).
         leanRad:
-          (this.lastInput?.moveRight ?? 0) *
-          0.35 *
+          (this.simulation.state.player.board.edgeAngleDeg / 60) *
+          0.4 *
           (this.simulation.state.player.grounded ? 1 : 0.4),
         debug: this.debugControls.gizmosEnabled ? this.gizmoData() : undefined,
       },
@@ -163,6 +164,14 @@ export class GameApp {
 
   private hudData() {
     const state = this.simulation!.state;
+    const p = state.player;
+    const edgeLabel = classifyEdgeState(
+      p.grounded,
+      Math.hypot(p.velocity.x, p.velocity.z),
+      Math.abs(p.board.edgeAngleDeg),
+      p.board.slipAngleDeg,
+      p.board.skidRatio,
+    );
     return {
       fps: this.perf.fps,
       tick: state.tick,
@@ -170,9 +179,11 @@ export class GameApp {
       fixedDtMs: FIXED_DT * 1000,
       accumulatorMs: this.clock.accumulatorSec * 1000,
       alpha: this.clock.alpha,
-      position: state.player.position,
-      velocity: state.player.velocity,
-      grounded: state.player.grounded,
+      position: p.position,
+      velocity: p.velocity,
+      grounded: p.grounded,
+      edgeState: edgeLabel.label,
+      edgeStateTone: edgeLabel.tone,
     };
   }
 
@@ -194,7 +205,13 @@ export class GameApp {
     const speed = Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z);
     const fmtVec = (v: { x: number; y: number; z: number }) =>
       `${v.x.toFixed(2)}, ${v.y.toFixed(2)}, ${v.z.toFixed(2)}`;
-    const headingDeg = ((p.yaw * 180) / Math.PI).toFixed(0);
+    const edgeLabel = classifyEdgeState(
+      p.grounded,
+      Math.hypot(p.velocity.x, p.velocity.z),
+      Math.abs(p.board.edgeAngleDeg),
+      p.board.slipAngleDeg,
+      p.board.skidRatio,
+    );
 
     return [
       { label: 'FPS', value: `${this.perf.fps}` },
@@ -210,9 +227,18 @@ export class GameApp {
         label: 'STEPS/FRAME',
         value: `${this.perf.lastSimSteps} (${this.perf.lastSimMs.toFixed(2)}ms)`,
       },
+      { label: 'EDGE STATE', value: edgeLabel.label, tone: edgeLabel.tone },
       { label: 'VEL (m/s)', value: fmtVec(p.velocity) },
       { label: 'SPEED', value: `${(speed * 3.6).toFixed(1)} km/h (${speed.toFixed(2)} m/s)` },
-      { label: 'HEADING', value: `${headingDeg}°` },
+      {
+        label: 'BOARD HEAD',
+        value: `${p.board.boardHeadingDeg.toFixed(0)}°`,
+      },
+      {
+        label: 'VEL HEAD',
+        value: `${p.board.velocityHeadingDeg.toFixed(0)}°`,
+      },
+      { label: 'SLIP', value: `${p.board.slipAngleDeg.toFixed(1)}°` },
       { label: 'GROUNDED', value: p.grounded ? 'sim' : 'não' },
       { label: 'GND NORMAL', value: fmtVec(p.groundNormal) },
       { label: 'GND POINT', value: fmtVec(p.groundPoint) },
@@ -221,14 +247,15 @@ export class GameApp {
         value: Number.isFinite(p.distanceFromGround) ? `${p.distanceFromGround.toFixed(2)} m` : '∞',
       },
       { label: 'SLOPE', value: `${p.slopeAngleDeg.toFixed(1)}°` },
-      { label: 'BOARD FWD', value: fmtVec(p.boardForward) },
-      { label: 'BOARD UP', value: fmtVec(p.boardUp) },
-      { label: 'EDGE ANGLE', value: `${p.board.edgeAngleDeg.toFixed(1)}°` },
-      { label: 'GRIP', value: p.board.grip.toFixed(2) },
+      {
+        label: 'EDGE',
+        value: `${p.board.edgeSide} ${p.board.edgeAngleDeg.toFixed(1)}° · pressão ${p.board.edgePressure.toFixed(2)}`,
+      },
+      { label: 'GRIP', value: `${p.board.grip.toFixed(2)}` },
       { label: 'SKID RATIO', value: p.board.skidRatio.toFixed(2) },
       {
         label: 'TURN RADIUS',
-        value: p.turnRadiusEstimate > 0 ? `${p.turnRadiusEstimate.toFixed(1)} m` : '—',
+        value: p.board.turnRadius > 0 ? `${p.board.turnRadius.toFixed(1)} m` : '—',
       },
       { label: 'AIRTIME', value: `${p.airtimeSec.toFixed(2)} s` },
       { label: 'TELEMETRY', value: `${this.recorder.length} amostras · F9 exporta JSON` },

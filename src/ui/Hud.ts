@@ -1,6 +1,6 @@
 /**
- * Gameplay HUD: FPS, simulation tick, position, velocity, grounded state and
- * the simulation clock. Dumb DOM view — GameApp assembles the values.
+ * Gameplay HUD: FPS, simulation tick, position, velocity, grounded state,
+ * edge regime and the simulation clock. Dumb DOM view — GameApp assembles.
  */
 export interface HudData {
   fps: number;
@@ -12,6 +12,9 @@ export interface HudData {
   position: { x: number; y: number; z: number };
   velocity: { x: number; y: number; z: number };
   grounded: boolean;
+  /** e.g. CLEAN CARVE / PARTIAL SKID / FULL SKID. */
+  edgeState: string;
+  edgeStateTone: 'good' | 'warn' | 'bad' | 'info';
 }
 
 export class Hud {
@@ -22,6 +25,7 @@ export class Hud {
   private readonly posEl: HTMLSpanElement;
   private readonly velEl: HTMLSpanElement;
   private readonly groundedEl: HTMLSpanElement;
+  private readonly edgeEl: HTMLSpanElement;
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement('div');
@@ -37,6 +41,7 @@ export class Hud {
     this.posEl = row(bottomLeft, 'POS');
     this.velEl = row(bottomLeft, 'VEL');
     this.groundedEl = row(bottomLeft, 'GND');
+    this.edgeEl = row(bottomLeft, 'EDGE');
 
     this.root.append(topLeft, topRight, bottomLeft);
     parent.appendChild(this.root);
@@ -55,6 +60,8 @@ export class Hud {
       `${data.velocity.z.toFixed(2)} (${speed.toFixed(2)} m/s)`;
     this.groundedEl.textContent = data.grounded ? 'sim' : 'não';
     this.groundedEl.style.color = data.grounded ? '#9fe6a0' : '#f2c98a';
+    this.edgeEl.textContent = data.edgeState;
+    this.edgeEl.className = `hud-value tone-${data.edgeStateTone}`;
   }
 
   dispose(): void {

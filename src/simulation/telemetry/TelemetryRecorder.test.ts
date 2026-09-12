@@ -13,7 +13,17 @@ function fakeState(
       velocity: { x: 1, y: 0, z: 2 },
       yaw: 0,
       grounded: true,
-      board: { edge: 'none', edgeAngleDeg: 5, grip: 0, skidRatio: 0.25 },
+      board: {
+        edgeSide: 'toe',
+        edgeAngleDeg: 5,
+        edgePressure: 0.4,
+        grip: 0.8,
+        skidRatio: 0.25,
+        turnRadius: 12,
+        boardHeadingDeg: 10,
+        velocityHeadingDeg: 17,
+        slipAngleDeg: 7,
+      },
       groundNormal: { x: 0, y: 1, z: 0 },
       groundPoint: { x: 0, y: 0, z: 0 },
       distanceFromGround: 0,
@@ -22,7 +32,6 @@ function fakeState(
       boardForward: { x: 0, y: 0, z: -1 },
       boardLateral: { x: 1, y: 0, z: 0 },
       boardUp: { x: 0, y: 1, z: 0 },
-      turnRadiusEstimate: 0,
       ...overrides,
     },
     run: { elapsedSec: tick / 60, started: true },
@@ -30,7 +39,7 @@ function fakeState(
 }
 
 describe('TelemetryRecorder', () => {
-  it('registra o contrato de amostras { tick, speed, edgeAngle, skidRatio, slopeAngle, grounded }', () => {
+  it('registra o contrato v2 { tick, speed, edgeAngle, skidRatio, slopeAngle, grounded, slipAngle, grip, boardHeading }', () => {
     const recorder = new TelemetryRecorder({ scenario: 'test', seed: 7 });
     recorder.record(fakeState(1));
     recorder.record(fakeState(2, { grounded: false, airtimeSec: 0.1 }));
@@ -44,6 +53,9 @@ describe('TelemetryRecorder', () => {
       skidRatio: 0.25,
       slopeAngle: 10,
       grounded: true,
+      slipAngle: 7,
+      grip: 0.8,
+      boardHeading: 10,
     });
     expect(b!.grounded).toBe(false);
   });
@@ -62,14 +74,14 @@ describe('TelemetryRecorder', () => {
     expect(recorder.getSamples()[4]!.tick).toBe(30);
   });
 
-  it('toJSON produz export parseável com metadados', () => {
+  it('toJSON produz export v2 parseável com metadados', () => {
     const recorder = new TelemetryRecorder({ scenario: 'slope-test', seed: 42, hz: 60 });
     recorder.record(fakeState(1));
     const parsed = JSON.parse(recorder.toJSON()) as Record<string, unknown> & {
       samples: unknown[];
     };
     expect(parsed.format).toBe('snowdown-telemetry');
-    expect(parsed.version).toBe(1);
+    expect(parsed.version).toBe(2);
     expect(parsed.scenario).toBe('slope-test');
     expect(parsed.seed).toBe(42);
     expect(parsed.hz).toBe(60);
