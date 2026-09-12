@@ -1,0 +1,98 @@
+# Arquitetura
+
+Visão geral das fronteiras do Snowdown e das regras que mantêm o projeto saudável
+conforme ele cresce.
+
+## Fluxo de dados (uma direção)
+
+```
+Input (teclado/gamepad)
+  ↓
+Input Mapping (InputManager → InputSnapshot serializável)
+  ↓
+Snowboard Controller / Systems (intenção → forças/velocidades)
+  ↓
+Game Simulation (Simulation, estado autoritativo, tick fixo)
+  ↓
+Physics Adapter (port PhysicsWorld) → Rapier (gravidade, colisão, integração)
+  ↓
+Game State (SimulationState prev/curr, serializável)
+  ↓
+Renderer Adapter (interpolação por alpha)
+  ↓
+Three.js (apenas visualização)
+```
+
+## Regras invioláveis
+
+1. **Three.js não é fonte da verdade para gameplay.** Objetos Three.js não
+   armazenam score, regras, velocidade autoritativa, checkpoints ou progressão.
+   Eles apenas desenham o estado interpolado da simulação.
+2. **A simulação não depende de DOM nem de Three.js.** `src/simulation/**` só
+   conhece tipos puros e a port `PhysicsWorld`. Isso permite testes headless,
+   replay e multiplayer futuro.
+3. **Timestep fixo.** Gameplay roda a `SIMULATION_HZ = 60` (`dt = 1/60`),
+   independente do FPS de render. O render interpola entre `previousState` e
+   `state` usando `alpha = accumulator / fixedDt`.
+4. **Inputs e estado são serializáveis.** `InputSnapshot` e `SimulationState`
+   são dados puros (JSON-safe). Random sempre via `Rng(seed)` — nunca
+   `Math.random()`. Timestamps de gameplay são ticks, não relógio de parede.
+5. **Composição sobre herança/monólitos.** Sistemas pequenos
+   (`PlayerMovementSystem`), sem ECS completo até haver benefício claro.
+6. **Evitar abstração especulativa.** Interfaces pequenas e reais:
+   `InputSnapshot`, `SimulationState`, `PlayerState`, `BoardState`, `RunState`,
+   `PhysicsWorld`, (futuro) `RendererAdapter`.
+
+## Mapa de módulos
+
+| Caminho | Responsabilidade |
+| --- | --- |
+| `src/app/GameApp.ts` | Composição e main loop (accumulator, steps, alpha, UI). Sem regras de gameplay. |
+| `src/simulation/Simulation.ts` | Estado autoritativo; `step()` avança um tick fixo. |
+| `src/simulation/SimulationClock.ts` | Accumulator de timestep fixo + proteção contra spiral of death. |
+| `src/simulation/state/*` | Tipos puros serializáveis (`SimulationState`, `PlayerState`, `BoardState`, `RunState`, `InputSnapshot`, `Vec3`, interpolação). |
+| `src/simulation/systems/*` | Sistemas de gameplay (locomoção, setup do mundo). |
+| `src/simulation/Rng.ts` | PRNG determinístico (mulberry32) com seed. |
+| `src/simulation/config.ts` | Constantes de simulação (Hz, limites, tuning). |
+| `src/physics/PhysicsWorld.ts` | Port da engine de física (interface). |
+| `src/physics/RapierPhysicsAdapter.ts` | Único arquivo que conhece Rapier. |
+| `src/input/*` | Dispositivos → `InputSnapshot`. Bordas de eventos (edges) calculadas na amostragem. |
+| `src/render/*` | Three.js: cena, luzes, avatar, terreno, câmera chase, interpolação visual. |
+| `src/ui/Hud.ts` | HUD DOM (dumb view; GameApp monta os valores). |
+| `src/diagnostics/*` | FPS/frame times, overlay de debug (F3). |
+| `src/assets/*` | Manifest + carregador (GLB/texturas). |
+
+## Main loop (GameApp)
+
+```ts
+const frameDeltaSec = clamp((now - lastNow) / 1000, 0, MAX_FRAME_DELTA);
+this.clock.accumulate(frameDeltaSec);           // clampa delta e acumulador
+while (this.clock.hasPendingSteps()) {          // 0..MAX_SUBSTEPS passos
+  this.simulation.step();                        // um tick fixo (1/60 s)
+  this.clock.consumeStep();
+}
+const alpha = this.clock.alpha;                  // [0,1)
+this.renderer.render(sim.previousState, sim.state, alpha, frameDeltaSec);
+```
+
+Proteção contra spiral of death (`SimulationClock`):
+
+- `frameDelta` clampado em `MAX_FRAME_DELTA = 0.25 s`;
+- acumulador teto de `MAX_SUBSTEPS * fixedDt = 5/60 s`;
+- sob sobrecarga sustentada, a simulação desacelera (no máximo 5 ticks/frame)
+  em vez de explodir o número de passos.
+
+## Determinismo e multiplayer (preparação, ainda sem rede)
+
+- Mesma seed + mesmo stream de `InputSnapshot` ⇒ mesmo estado final
+  (testado com o stub de física em `tests/helpers/StubPhysicsWorld.ts`).
+- Edges de botões (ex.: `jumpPressed`) são calculadas **na amostragem** do
+  input, de modo que o stream serializado seja autocontido.
+- Quando a rede entrar, o replay é: `seed + inputs[] → estados`.
+
+## Interpolação visual
+
+A simulação mantém dois estados pré-alocados (`prev`/`curr`) e copia campos
+entre eles por tick (sem GC no caminho quente). O render lê ambos e aplica
+`lerpVec3(prev, curr, alpha)` antes de posicionar meshes — a física nunca é
+atrelada ao FPS.

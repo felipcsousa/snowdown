@@ -1,0 +1,93 @@
+import * as THREE from 'three';
+import type { SimulationState } from '../simulation/state/SimulationState';
+import { lerpVec3 } from '../simulation/state/interpolation';
+import type { Vec3 } from '../simulation/state/Vec3';
+import { SceneManager } from './SceneManager';
+import { ChaseCamera } from './cameras/ChaseCamera';
+
+/**
+ * Render adapter. Reads interpolated simulation state and draws it; owns no
+ * authoritative gameplay data (docs/ARCHITECTURE.md).
+ */
+export class Renderer {
+  private readonly gl: THREE.WebGLRenderer;
+  private readonly sceneManager = new SceneManager();
+  private readonly camera: ChaseCamera;
+  private readonly interpolated: Vec3 = { x: 0, y: 0, z: 0 };
+  private readonly resizeObserver: ResizeObserver;
+  private containerSize = { width: 1, height: 1 };
+
+  constructor(private readonly container: HTMLElement) {
+    try {
+      this.gl = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: 'high-performance',
+      });
+    } catch (error) {
+      throw new Error('Falha ao criar contexto WebGL2. Verifique a aceleração de hardware.', {
+        cause: error,
+      });
+    }
+
+    this.gl.shadowMap.enabled = true;
+    this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.gl.toneMapping = THREE.ACESFilmicToneMapping;
+
+    this.gl.domElement.style.display = 'block';
+    this.gl.domElement.style.width = '100%';
+    this.gl.domElement.style.height = '100%';
+    container.appendChild(this.gl.domElement);
+
+    this.camera = new ChaseCamera(1);
+
+    this.readContainerSize();
+    this.applySize();
+
+    this.resizeObserver = new ResizeObserver(() => {
+      this.readContainerSize();
+      this.applySize();
+    });
+    this.resizeObserver.observe(container);
+  }
+
+  /** Draw one visual frame between the previous and current sim states. */
+  render(
+    previous: Readonly<SimulationState>,
+    current: Readonly<SimulationState>,
+    alpha: number,
+    frameDeltaSec: number,
+  ): void {
+    lerpVec3(previous.player.position, current.player.position, alpha, this.interpolated);
+
+    this.sceneManager.avatar.setPosition(this.interpolated);
+    this.sceneManager.updateSun(this.interpolated);
+    this.camera.update(frameDeltaSec, this.interpolated);
+
+    this.gl.render(this.sceneManager.scene, this.camera.camera);
+  }
+
+  /** Per-frame render statistics for diagnostics (read-only info struct). */
+  get renderInfo(): THREE.WebGLInfo {
+    return this.gl.info;
+  }
+
+  dispose(): void {
+    this.resizeObserver.disconnect();
+    this.sceneManager.dispose();
+    this.gl.dispose();
+    this.gl.domElement.remove();
+  }
+
+  private readContainerSize(): void {
+    this.containerSize = {
+      width: Math.max(1, this.container.clientWidth),
+      height: Math.max(1, this.container.clientHeight),
+    };
+  }
+
+  private applySize(): void {
+    this.gl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.gl.setSize(this.containerSize.width, this.containerSize.height, false);
+    this.camera.setAspect(this.containerSize.width / this.containerSize.height);
+  }
+}

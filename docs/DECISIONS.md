@@ -1,0 +1,85 @@
+# Decisões
+
+Registro de decisões de arquitetura (formato ADR curto). Decisões novas são
+adicionadas no fim; não reescreva entradas antigas.
+
+---
+
+## ADR-001 — Rapier via `@dimforge/rapier3d-compat`
+
+- **Status:** aceita (2026-09-12)
+- **Contexto:** o stack exige Rapier 3D via WASM. O pacote `@dimforge/rapier3d`
+  entrega o `.wasm` como arquivo separado e exige plugin/config de bundler;
+  `@dimforge/rapier3d-compat` embute o WASM em base64 e carrega com
+  `await RAPIER.init()`.
+- **Decisão:** usar `rapier3d-compat`. Custo: bundle maior (~3,4 MB minificado,
+  ~1,26 MB gzip — dominado pelo WASM inline). Benefícios: zero configuração de
+  bundler, funciona igual em dev/build/Vitest (Node) e simplifica code-split
+  futuro (carregar a física sob demanda).
+- **Consequências:** acompanhar o budget em PERFORMANCE.md; se necessário,
+  migrar para `@dimforge/rapier3d` + plugin WASM — a fronteira
+  `PhysicsWorld` isola essa troca no adapter.
+
+## ADR-002 — Timestep fixo com accumulator e limites
+
+- **Status:** aceita (2026-09-12)
+- **Decisão:** simulação a 60 Hz (`dt = 1/60`) desacoplada do render. Frame
+  delta clampado a 0,25 s e acumulador teto de 5 substeps/frame. Sob overload,
+  a simulação desacelera em vez de spiral-of-death. Render interpola com
+  `alpha`.
+- **Consequências:** 60/120/144 Hz de display produzem a mesma simulação
+  (coberto por testes). Hitchs longos fazem o mundo "pular" até 83 ms de
+  tempo de simulação.
+
+## ADR-003 — Física atrás de uma port (`PhysicsWorld`)
+
+- **Status:** aceita (2026-09-12)
+- **Decisão:** a simulação só conhece a interface `PhysicsWorld` (bodies,
+  velocidades, raycast). `RapierPhysicsAdapter` é o único arquivo que importa
+  Rapier. Testes usam `StubPhysicsWorld` (Euler determinístico).
+- **Consequências:** testes rápidos/offline; troca de engine documentada em um
+  único ponto; pequeno custo de indireção no hot path (aceitável).
+
+## ADR-004 — Sem ECS completo nesta fase
+
+- **Status:** aceita (2026-09-12)
+- **Decisão:** composição com sistemas pequenos e estado central serializável
+  (`SimulationState`). ECS só se o número de entidades dinâmicas justificar.
+
+## ADR-005 — Edges de input calculadas na amostragem
+
+- **Status:** aceita (2026-09-12)
+- **Decisão:** `InputManager` gera `InputSnapshot` por frame renderizado, com
+  edges (ex.: `jumpPressed`) já resolvidos no snapshot. O stream de snapshots é
+  autocontido e é o registro de replay.
+- **Nota:** um frame pode alimentar 0..N ticks da simulação; hoje todos os
+  ticks do frame usam o último snapshot. Quando o replay por tick for exigido
+  (netcode), migrar para snapshots indexados por tick — a serialização já
+  suporta.
+
+## ADR-006 — Estado prev/curr pré-alocado para interpolação
+
+- **Status:** aceita (2026-09-12)
+- **Decisão:** `Simulation` mantém dois estados mutáveis pré-alocados e copia
+  campos por tick. O render lê os dois e interpola. Sem alocação por tick.
+- **Consequências:** consumidores não devem guardar referências ao objeto
+  retornado por `state` além do frame atual.
+
+## ADR-007 — Tooling: ESLint flat + Prettier + Vitest com testes co-localizados
+
+- **Status:** aceita (2026-09-12)
+- **Decisão:** TypeScript strict (`noUncheckedIndexedAccess`, `verbatimModuleSyntax`),
+  ESLint flat config com `typescript-eslint`, Prettier, Vitest em ambiente
+  Node com testes ao lado do código (`*.test.ts`) e helpers em `tests/`.
+- **Consequências:** feedback rápido; integração com WASM do Rapier testável
+  em CI sem browser.
+
+## ADR-008 — Locomoção bootstrap = placeholder consciente
+
+- **Status:** aceita (2026-09-12)
+- **Contexto:** o milestone 1 não inclui snowboard; algo precisa mover o
+  jogador no plano.
+- **Decisão:** `PlayerMovementSystem` aproxima a velocidade da intenção do
+  jogador (lerp com taxa ground/air) + pulo. Documentado como placeholder —
+  será substituído pelo modelo de edge/pressão (PHYSICS.md). Não construir
+  regras de gameplay sobre ele.

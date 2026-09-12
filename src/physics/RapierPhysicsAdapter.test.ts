@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'vitest';
+import { RapierPhysicsAdapter } from './RapierPhysicsAdapter';
+import { DOWN, GRAVITY, GROUND, PLAYER_CAPSULE, PLAYER_HALF_EXTENT } from '../simulation/config';
+
+const GROUND_MARGIN = 0.2;
+
+describe('RapierPhysicsAdapter (integração WASM)', () => {
+  it('inicializa e simula queda até repousar no chão com grounded', async () => {
+    const adapter = new RapierPhysicsAdapter(GRAVITY);
+    await adapter.init();
+
+    adapter.createBody({
+      bodyType: 'fixed',
+      shape: { kind: 'cuboid', halfExtents: GROUND.halfExtents },
+      position: GROUND.position,
+      friction: 1,
+    });
+    const player = adapter.createBody({
+      bodyType: 'dynamic',
+      shape: {
+        kind: 'capsule',
+        halfHeight: PLAYER_CAPSULE.halfHeight,
+        radius: PLAYER_CAPSULE.radius,
+      },
+      position: PLAYER_CAPSULE.spawn,
+      lockRotations: true,
+    });
+
+    let grounded = false;
+    for (let i = 0; i < 180; i++) {
+      adapter.step(1 / 60);
+      const pos = adapter.getTranslation(player);
+      grounded = adapter.raycast(pos, DOWN, PLAYER_HALF_EXTENT + GROUND_MARGIN, player) !== null;
+    }
+
+    const pos = adapter.getTranslation(player);
+    expect(pos.y).toBeGreaterThan(0.7);
+    expect(pos.y).toBeLessThan(0.95);
+    expect(grounded).toBe(true);
+
+    adapter.dispose();
+  });
+
+  it('raycast detecta o chão a partir do ar com normal apontando para cima', async () => {
+    const adapter = new RapierPhysicsAdapter(GRAVITY);
+    await adapter.init();
+    adapter.createBody({
+      bodyType: 'fixed',
+      shape: { kind: 'cuboid', halfExtents: GROUND.halfExtents },
+      position: GROUND.position,
+    });
+    // O broad-phase só é reconstruído em step(); consultas antes disso não enxergam os colliders.
+    adapter.step(1 / 60);
+
+    const hit = adapter.raycast({ x: 0, y: 5, z: 0 }, DOWN, 10);
+    expect(hit).not.toBeNull();
+    expect(hit!.distance).toBeCloseTo(5, 2);
+    expect(hit!.normal.y).toBeCloseTo(1, 2);
+
+    adapter.dispose();
+  });
+
+  it('setLinvel desloca o corpo dinâmico', async () => {
+    const adapter = new RapierPhysicsAdapter(GRAVITY);
+    await adapter.init();
+    adapter.createBody({
+      bodyType: 'fixed',
+      shape: { kind: 'cuboid', halfExtents: GROUND.halfExtents },
+      position: GROUND.position,
+    });
+    const player = adapter.createBody({
+      bodyType: 'dynamic',
+      shape: {
+        kind: 'capsule',
+        halfHeight: PLAYER_CAPSULE.halfHeight,
+        radius: PLAYER_CAPSULE.radius,
+      },
+      position: PLAYER_CAPSULE.spawn,
+      lockRotations: true,
+      friction: 0,
+    });
+
+    for (let i = 0; i < 120; i++) adapter.step(1 / 60); // assentar
+    adapter.setLinvel(player, { x: 2, y: 0, z: 0 });
+    for (let i = 0; i < 30; i++) adapter.step(1 / 60);
+
+    expect(adapter.getTranslation(player).x).toBeGreaterThan(0.5);
+    adapter.dispose();
+  });
+
+  it('createBody sem init() lança erro claro', () => {
+    const adapter = new RapierPhysicsAdapter(GRAVITY);
+    expect(() =>
+      adapter.createBody({
+        bodyType: 'fixed',
+        shape: { kind: 'cuboid', halfExtents: { x: 1, y: 1, z: 1 } },
+        position: { x: 0, y: 0, z: 0 },
+      }),
+    ).toThrow(/init/);
+  });
+});
