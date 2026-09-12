@@ -45,33 +45,34 @@ Three.js (apenas visualização)
 
 ## Mapa de módulos
 
-| Caminho | Responsabilidade |
-| --- | --- |
-| `src/app/GameApp.ts` | Composição e main loop (accumulator, steps, alpha, UI). Sem regras de gameplay. |
-| `src/simulation/Simulation.ts` | Estado autoritativo; `step()` avança um tick fixo. |
-| `src/simulation/SimulationClock.ts` | Accumulator de timestep fixo + proteção contra spiral of death. |
-| `src/simulation/state/*` | Tipos puros serializáveis (`SimulationState`, `PlayerState`, `BoardState`, `RunState`, `InputSnapshot`, `Vec3`, interpolação). |
-| `src/simulation/systems/*` | Sistemas de gameplay (locomoção, setup do mundo). |
-| `src/simulation/Rng.ts` | PRNG determinístico (mulberry32) com seed. |
-| `src/simulation/config.ts` | Constantes de simulação (Hz, limites, tuning). |
-| `src/physics/PhysicsWorld.ts` | Port da engine de física (interface). |
-| `src/physics/RapierPhysicsAdapter.ts` | Único arquivo que conhece Rapier. |
-| `src/input/*` | Dispositivos → `InputSnapshot`. Bordas de eventos (edges) calculadas na amostragem. |
-| `src/render/*` | Three.js: cena, luzes, avatar, terreno, câmera chase, interpolação visual. |
-| `src/ui/Hud.ts` | HUD DOM (dumb view; GameApp monta os valores). |
-| `src/diagnostics/*` | FPS/frame times, overlay de debug (F3). |
-| `src/assets/*` | Manifest + carregador (GLB/texturas). |
+| Caminho                               | Responsabilidade                                                                                                               |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `src/app/GameApp.ts`                  | Composição e main loop (accumulator, steps, alpha, UI). Sem regras de gameplay.                                                |
+| `src/simulation/Simulation.ts`        | Estado autoritativo; `step()` avança um tick fixo.                                                                             |
+| `src/simulation/SimulationClock.ts`   | Accumulator de timestep fixo + proteção contra spiral of death.                                                                |
+| `src/simulation/state/*`              | Tipos puros serializáveis (`SimulationState`, `PlayerState`, `BoardState`, `RunState`, `InputSnapshot`, `Vec3`, interpolação). |
+| `src/simulation/systems/*`            | Sistemas de gameplay (locomoção, setup do mundo).                                                                              |
+| `src/simulation/Rng.ts`               | PRNG determinístico (mulberry32) com seed.                                                                                     |
+| `src/simulation/config.ts`            | Constantes de simulação (Hz, limites, tuning).                                                                                 |
+| `src/physics/PhysicsWorld.ts`         | Port da engine de física (interface).                                                                                          |
+| `src/physics/RapierPhysicsAdapter.ts` | Único arquivo que conhece Rapier.                                                                                              |
+| `src/input/*`                         | Dispositivos → `InputSnapshot`. Bordas de eventos (edges) calculadas na amostragem.                                            |
+| `src/render/*`                        | Three.js: cena, luzes, avatar, terreno, câmera chase, interpolação visual.                                                     |
+| `src/ui/Hud.ts`                       | HUD DOM (dumb view; GameApp monta os valores).                                                                                 |
+| `src/diagnostics/*`                   | FPS/frame times, overlay de debug (F3).                                                                                        |
+| `src/assets/*`                        | Manifest + carregador (GLB/texturas).                                                                                          |
 
 ## Main loop (GameApp)
 
 ```ts
 const frameDeltaSec = clamp((now - lastNow) / 1000, 0, MAX_FRAME_DELTA);
-this.clock.accumulate(frameDeltaSec);           // clampa delta e acumulador
-while (this.clock.hasPendingSteps()) {          // 0..MAX_SUBSTEPS passos
-  this.simulation.step();                        // um tick fixo (1/60 s)
+this.clock.accumulate(frameDeltaSec); // clampa delta e acumulador
+while (this.clock.hasPendingSteps()) {
+  // 0..MAX_SUBSTEPS passos
+  this.simulation.step(); // um tick fixo (1/60 s)
   this.clock.consumeStep();
 }
-const alpha = this.clock.alpha;                  // [0,1)
+const alpha = this.clock.alpha; // [0,1)
 this.renderer.render(sim.previousState, sim.state, alpha, frameDeltaSec);
 ```
 

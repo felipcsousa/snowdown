@@ -35,6 +35,32 @@ npm run dev        # http://localhost:5173
 | Freio | `Shift` | X / Square |
 | Tuck | `Ctrl` / `C` | Y / Triangle |
 | Debug overlay | `F3` | — |
+| Gizmos de debug (layer) | `F4` | — |
+| Gizmos individuais | `1`–`8` (normal, velocidade, forward, lateral, ray, collider, COM, steering) | — |
+| Exportar telemetria (JSON) | `F9` | — |
+
+## Investigação (física)
+
+Ferramentas para tuning do snowboard (docs/DECISIONS.md ADR-009):
+
+- **Telemetria** — amostras por tick `{tick, speed, edgeAngle, skidRatio,
+  slopeAngle, grounded}` em ring buffer; `F9` baixa o JSON da sessão ao vivo.
+- **Cenários headless** — reproduzíveis sem navegador/renderer, com seed fixa:
+
+```ts
+import { runScenario } from './src/simulation/scenarios/Scenario';
+import { constantSlopeScenario } from './src/simulation/scenarios/definitions';
+import { StubPhysicsWorld } from './tests/helpers/StubPhysicsWorld';
+
+const result = runScenario(constantSlopeScenario({ angleDeg: 15 }), {
+  physics: new StubPhysicsWorld(),
+});
+result.finalState; // estado final serializável
+```
+
+- **Observáveis no estado** — ground normal, slope angle, airtime e eixos do
+  board fazem parte do `PlayerState`; edge/grip/skid/turn radius já existem no
+  schema como placeholders zerados até o modelo físico chegar (P2).
 
 ## Estrutura
 

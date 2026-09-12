@@ -4,9 +4,12 @@ import { KeyboardInput } from '../input/KeyboardInput';
 import { RapierPhysicsAdapter } from '../physics/RapierPhysicsAdapter';
 import { Renderer } from '../render/Renderer';
 import { PerformanceMonitor } from '../diagnostics/PerformanceMonitor';
-import { DebugOverlay } from '../diagnostics/DebugOverlay';
+import { DebugOverlay, type DebugRow } from '../diagnostics/DebugOverlay';
+import { DebugControls } from '../diagnostics/DebugControls';
+import { downloadTelemetryJson } from '../diagnostics/telemetryDownload';
 import { Hud } from '../ui/Hud';
 import {
+  DEFAULT_SEED,
   FIXED_DT,
   GRAVITY,
   MAX_FRAME_DELTA,
@@ -15,6 +18,9 @@ import {
 } from '../simulation/config';
 import { Simulation } from '../simulation/Simulation';
 import { SimulationClock } from '../simulation/SimulationClock';
+import { TelemetryRecorder } from '../simulation/telemetry/TelemetryRecorder';
+import { desiredDirection, type InputSnapshot } from '../simulation/state/InputSnapshot';
+import type { Vec3 } from '../simulation/state/Vec3';
 import { AssetManager } from '../assets/AssetManager';
 import { bootstrapManifest } from '../assets/AssetManifest';
 
@@ -22,7 +28,7 @@ import { bootstrapManifest } from '../assets/AssetManifest';
  * Wires all layers and runs the main loop:
  *
  *   frameDelta → SimulationClock.accumulate()
- *   while pending: Simulation.step(fixedDt)
+ *   while pending: Simulation.step(fixedDt) → telemetry
  *   alpha = accumulator / fixedDt → Renderer.render(prev, curr, alpha)
  *
  * The GameApp owns composition; it contains no gameplay rules itself.
@@ -30,7 +36,13 @@ import { bootstrapManifest } from '../assets/AssetManifest';
 export class GameApp {
   private readonly hud: Hud;
   private readonly debugOverlay: DebugOverlay;
+  private readonly debugControls = new DebugControls();
   private readonly perf = new PerformanceMonitor();
+  private readonly recorder = new TelemetryRecorder({
+    scenario: 'live',
+    seed: DEFAULT_SEED,
+    hz: SIMULATION_HZ,
+  });
 
   private readonly physics = new RapierPhysicsAdapter(GRAVITY);
   private readonly clock = new SimulationClock({
@@ -42,6 +54,7 @@ export class GameApp {
   private simulation: Simulation | null = null;
   private renderer: Renderer | null = null;
   private input: InputManager | null = null;
+  private lastInput: InputSnapshot | null = null;
 
   private rafHandle = 0;
   private lastFrameMs = 0;
@@ -50,6 +63,7 @@ export class GameApp {
   constructor(private readonly container: HTMLElement) {
     this.hud = new Hud(container);
     this.debugOverlay = new DebugOverlay(container);
+    this.debugControls.onExportTelemetry = () => downloadTelemetryJson(this.recorder);
   }
 
   async start(): Promise<void> {
@@ -59,7 +73,7 @@ export class GameApp {
     await assets.loadAll();
 
     await this.physics.init();
-    this.simulation = new Simulation({ physics: this.physics, seed: 0x5e3d007 });
+    this.simulation = new Simulation({ physics: this.physics, seed: DEFAULT_SEED });
 
     this.input = new InputManager([new KeyboardInput(window), new GamepadInput(navigator)]);
 
@@ -71,6 +85,7 @@ export class GameApp {
     if (this.disposed) return;
     this.disposed = true;
     cancelAnimationFrame(this.rafHandle);
+    this.debugControls.dispose();
     this.input?.dispose();
     this.renderer?.dispose();
     this.hud.dispose();
@@ -89,24 +104,31 @@ export class GameApp {
     // --- Simulation (fixed timestep) ---
     const simStart = performance.now();
     const inputSnapshot = this.input.sample();
+    this.lastInput = inputSnapshot;
     this.simulation.applyInput(inputSnapshot);
 
     this.clock.accumulate(frameDeltaSec);
     let steps = 0;
     while (this.clock.hasPendingSteps()) {
       this.simulation.step();
+      this.recorder.record(this.simulation.state);
       this.clock.consumeStep();
       steps += 1;
     }
     this.perf.reportSim(performance.now() - simStart, steps);
 
-    // --- Render (interpolated) ---
+    // --- Render (interpolated + optional debug gizmos) ---
     const renderStart = performance.now();
+    this.renderer.setDebugGizmoState(
+      this.debugControls.gizmosEnabled,
+      this.debugControls.gizmoToggles,
+    );
     this.renderer.render(
       this.simulation.previousState,
       this.simulation.state,
       this.clock.alpha,
       frameDeltaSec,
+      this.debugControls.gizmosEnabled ? this.gizmoData() : undefined,
     );
     this.perf.reportRender(performance.now() - renderStart);
     this.perf.endFrame(frameDeltaSec * 1000);
@@ -114,7 +136,7 @@ export class GameApp {
     // --- UI ---
     this.hud.update(this.hudData());
     if (this.debugOverlay.isVisible) {
-      this.debugOverlay.update(this.debugLines());
+      this.debugOverlay.update(this.debugRows());
     }
   };
 
@@ -133,16 +155,59 @@ export class GameApp {
     };
   }
 
-  private debugLines(): string[] {
+  private gizmoData() {
+    const player = this.simulation!.state.player;
+    return {
+      velocity: player.velocity,
+      groundNormal: player.grounded ? player.groundNormal : null,
+      forward: player.boardForward,
+      lateral: player.boardLateral,
+      steering: this.lastInput ? desiredDirection(this.lastInput) : null,
+    };
+  }
+
+  private debugRows(): DebugRow[] {
     const state = this.simulation!.state;
+    const p = state.player;
     const info = this.renderer!.renderInfo.render;
+    const speed = Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z);
+    const fmtVec = (v: Vec3) => `${v.x.toFixed(2)}, ${v.y.toFixed(2)}, ${v.z.toFixed(2)}`;
+
     return [
-      `adapter: ${this.physics.name} | hz: ${SIMULATION_HZ}`,
-      `frame: avg ${this.perf.frameMsAvg.toFixed(2)}ms / max ${this.perf.frameMsMax.toFixed(2)}ms | fps ${this.perf.fps}`,
-      `sim: ${this.perf.lastSimSteps} steps, ${this.perf.lastSimMs.toFixed(2)}ms | render: ${this.perf.lastRenderMs.toFixed(2)}ms`,
-      `clock: acc ${this.clock.accumulatorSec.toFixed(4)}s | α ${this.clock.alpha.toFixed(3)}`,
-      `tick: ${state.tick} | pos ${state.player.position.x.toFixed(2)} ${state.player.position.y.toFixed(2)} ${state.player.position.z.toFixed(2)}`,
-      `draw calls: ${info.calls} | triangles: ${info.triangles}`,
+      { label: 'FPS', value: `${this.perf.fps}` },
+      {
+        label: 'FRAME TIME',
+        value: `avg ${this.perf.frameMsAvg.toFixed(2)}ms / max ${this.perf.frameMsMax.toFixed(2)}ms`,
+      },
+      {
+        label: 'TICK',
+        value: `${state.tick} @ ${SIMULATION_HZ} Hz (${state.run.elapsedSec.toFixed(2)}s)`,
+      },
+      {
+        label: 'STEPS/FRAME',
+        value: `${this.perf.lastSimSteps} (${this.perf.lastSimMs.toFixed(2)}ms)`,
+      },
+      { label: 'VEL (m/s)', value: fmtVec(p.velocity) },
+      { label: 'SPEED', value: `${(speed * 3.6).toFixed(1)} km/h (${speed.toFixed(2)} m/s)` },
+      { label: 'GROUNDED', value: p.grounded ? 'sim' : 'não' },
+      { label: 'GND NORMAL', value: fmtVec(p.groundNormal) },
+      { label: 'SLOPE', value: `${p.slopeAngleDeg.toFixed(1)}°` },
+      { label: 'BOARD FWD', value: fmtVec(p.boardForward) },
+      { label: 'BOARD LATERAL', value: fmtVec(p.boardLateral) },
+      { label: 'EDGE ANGLE', value: `${p.board.edgeAngleDeg.toFixed(1)}°` },
+      { label: 'GRIP', value: p.board.grip.toFixed(2) },
+      { label: 'SKID RATIO', value: p.board.skidRatio.toFixed(2) },
+      {
+        label: 'TURN RADIUS',
+        value: p.turnRadiusEstimate > 0 ? `${p.turnRadiusEstimate.toFixed(1)} m` : '—',
+      },
+      { label: 'AIRTIME', value: `${p.airtimeSec.toFixed(2)} s` },
+      { label: 'TELEMETRY', value: `${this.recorder.length} amostras · F9 exporta JSON` },
+      { label: 'GIZMOS', value: `F4 · ${this.debugControls.describe()}` },
+      {
+        label: 'RENDER',
+        value: `${info.calls} calls · ${info.triangles} tris · ${this.physics.name}`,
+      },
     ];
   }
 }

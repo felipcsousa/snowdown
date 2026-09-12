@@ -83,3 +83,38 @@ adicionadas no fim; não reescreva entradas antigas.
   jogador (lerp com taxa ground/air) + pulo. Documentado como placeholder —
   será substituído pelo modelo de edge/pressão (PHYSICS.md). Não construir
   regras de gameplay sobre ele.
+
+## ADR-009 — Infraestrutura de investigação antes do modelo do board
+
+- **Status:** aceita (2026-09-12)
+- **Contexto:** a física do snowboard exigirá dezenas/centenas de iterações de
+  tuning; precisamos medir comportamento, comparar versões e detectar
+  regressões antes de escrever o modelo.
+- **Decisão:** três instrumentos, todos independentes de renderer/DOM:
+  1. **Observáveis no estado da simulação** (`BoardSensingSystem`): ground
+     normal, slope angle, airtime, eixos do board + placeholders estáveis
+     (edge angle, grip, skid ratio, turn radius = 0) para que o schema de
+     debug/telemetria já seja final.
+  2. **Telemetria** (`TelemetryRecorder`): série temporal por tick com
+     contrato fixo `{ tick, speed, edgeAngle, skidRatio, slopeAngle, grounded }`,
+     ring buffer com cap, export JSON (F9 no jogo; `toJSON()` headless).
+  3. **Cenários headless** (`runScenario` + `definitions.ts`): flat-ground,
+     constant-slope, free-fall, landing — seed fixa, inputs por tick
+     determinísticos, executáveis com Stub (rápido) ou Rapier (contato real).
+- **Consequências:** o schema de telemetria muda apenas com decisão explícita;
+  regressões físicas viram diffs de JSON/telemetria comparáveis.
+
+## ADR-010 — Atrito (friction) pertence à nossa camada, não aos materiais do Rapier
+
+- **Status:** aceita (2026-09-12)
+- **Contexto:** descoberto no cenário constant-slope: o combine rule padrão do
+  Rapier é **Average**, então chão com `friction: 1` + player com `friction: 0`
+  cria μ efetivo 0,5 — o suficiente para segurar uma cápsula numa encosta de
+  15° (tan 15° ≈ 0,27), mascarando a gravidade tangente que o modelo do
+  snowboard precisa observar.
+- **Decisão:** todos os colliders da arena nascem com `friction: 0`
+  (e `restitution: 0`); qualquer grip/dissipação será modelado explicitamente
+  na nossa camada de física do board.
+- **Consequências:** comportamento físico previsível e sob nosso controle;
+  cenários de encosta medem só gravidade + modelo. Se um dia precisarmos de
+  atrito de contato do solver, será uma decisão de ADR separada.

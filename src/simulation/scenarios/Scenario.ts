@@ -1,0 +1,94 @@
+import { Simulation } from '../Simulation';
+import type { SimulationState } from '../state/SimulationState';
+import type { InputSnapshot } from '../state/InputSnapshot';
+import { createInputSnapshot } from '../state/InputSnapshot';
+import type { PhysicsWorld } from '../../physics/PhysicsWorld';
+import type { WorldSetup } from '../Simulation';
+import type { TelemetryRecorder } from '../telemetry/TelemetryRecorder';
+import { Rng } from '../Rng';
+
+/**
+ * Headless, reproducible simulation scenarios (docs/PROGRESS.md — P1.5).
+ * A scenario is pure data + a builder; the caller picks the physics backend
+ * (StubPhysicsWorld for fast determinism tests, Rapier for contact realism).
+ */
+export interface ScenarioDefinition {
+  name: string;
+  seed: number;
+  ticks: number;
+  worldSetup: WorldSetup;
+  /** Authoritative input per tick. Must be deterministic. */
+  input(tick: number): InputSnapshot;
+}
+
+export interface ScenarioRunOptions {
+  physics: PhysicsWorld;
+  recorder?: TelemetryRecorder;
+}
+
+export interface ScenarioResult {
+  name: string;
+  seed: number;
+  ticks: number;
+  /** Deep copy (JSON round-trip) — safe to store/compare. */
+  finalState: SimulationState;
+  recorder?: TelemetryRecorder;
+}
+
+export function runScenario(
+  definition: ScenarioDefinition,
+  options: ScenarioRunOptions,
+): ScenarioResult {
+  const simulation = new Simulation({
+    physics: options.physics,
+    seed: definition.seed,
+    worldSetup: definition.worldSetup,
+  });
+
+  for (let tick = 0; tick < definition.ticks; tick++) {
+    simulation.applyInput(definition.input(tick));
+    simulation.step();
+    options.recorder?.record(simulation.state);
+  }
+
+  return {
+    name: definition.name,
+    seed: definition.seed,
+    ticks: definition.ticks,
+    finalState: JSON.parse(JSON.stringify(simulation.state)) as SimulationState,
+    recorder: options.recorder,
+  };
+}
+
+/** Constant (usually neutral) input for every tick. */
+export function constantInput(
+  partial: Partial<InputSnapshot> = {},
+): (tick: number) => InputSnapshot {
+  return () => {
+    const snapshot = createInputSnapshot();
+    return { ...snapshot, ...partial, jumpPressed: partial.jump ?? false };
+  };
+}
+
+/**
+ * Deterministic pseudo-random intent stream (fixed seed), including correct
+ * jumpPressed edges. Use whenever a scenario needs "arbitrary" input.
+ */
+export function randomInput(seed: number, jumpChance = 0.1): (tick: number) => InputSnapshot {
+  const rng = new Rng(seed);
+  let previousJump = false;
+  return () => {
+    const jump = rng.next() < jumpChance;
+    const snapshot: InputSnapshot = {
+      seq: 0,
+      moveForward: rng.range(-1, 1),
+      moveRight: rng.range(-1, 1),
+      jump,
+      jumpPressed: jump && !previousJump,
+      brake: false,
+      tuck: false,
+    };
+    previousJump = jump;
+    return snapshot;
+  };
+}

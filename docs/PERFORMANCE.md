@@ -9,12 +9,12 @@
 
 ## Orçamento por frame (16,6 ms @ 60 Hz)
 
-| Item | Budget |
-| --- | --- |
-| Simulação (1–2 ticks) | ≤ 2,0 ms |
+| Item                   | Budget    |
+| ---------------------- | --------- |
+| Simulação (1–2 ticks)  | ≤ 2,0 ms  |
 | Render (draw + upload) | ≤ 10,0 ms |
-| UI/DOM (HUD, overlay) | ≤ 0,5 ms |
-| Folga | restante |
+| UI/DOM (HUD, overlay)  | ≤ 0,5 ms  |
+| Folga                  | restante  |
 
 ## Instrumentação (já ativa)
 

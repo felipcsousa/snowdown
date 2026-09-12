@@ -93,19 +93,37 @@ body {
 /* --- Debug overlay --- */
 .debug-overlay {
   position: absolute;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 76px;
+  left: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 300px;
+  max-width: 380px;
   padding: 8px 12px;
   border-radius: 8px;
   background: rgba(10, 16, 24, 0.72);
   border: 1px solid rgba(160, 190, 220, 0.18);
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1.5;
   color: #cfe0f0;
-  white-space: pre;
   pointer-events: none;
   user-select: none;
   z-index: 11;
+}
+
+.debug-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.debug-label {
+  color: #8fa8c2;
+}
+
+.debug-value {
+  text-align: right;
+  white-space: nowrap;
 }

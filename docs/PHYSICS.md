@@ -2,15 +2,15 @@
 
 ## Divisão de responsabilidades
 
-| Pertence ao Rapier (via `PhysicsWorld`) | Pertence à nossa camada |
-| --- | --- |
-| gravidade | edge engagement (quando o board morde a neve) |
-| rigid bodies, integração | edge grip / atrito lateral direcional |
-| collision detection | carving vs skidding (blend contínuo) |
-| contatos | sidecut → raio de curva |
-| spatial queries (raycast etc.) | pressão (distribuição longitudinal/lateral) |
-| movimento no ar (balístico) | balance, pop, tuck |
-| — | snow conditions (densidade/umidade → grip) |
+| Pertence ao Rapier (via `PhysicsWorld`) | Pertence à nossa camada                       |
+| --------------------------------------- | --------------------------------------------- |
+| gravidade                               | edge engagement (quando o board morde a neve) |
+| rigid bodies, integração                | edge grip / atrito lateral direcional         |
+| collision detection                     | carving vs skidding (blend contínuo)          |
+| contatos                                | sidecut → raio de curva                       |
+| spatial queries (raycast etc.)          | pressão (distribuição longitudinal/lateral)   |
+| movimento no ar (balístico)             | balance, pop, tuck                            |
+| —                                       | snow conditions (densidade/umidade → grip)    |
 
 Objetivo declarado: **comportamento compreensível + habilidade +
 previsibilidade + sensação física convincente** — não simulação científica
@@ -25,6 +25,13 @@ perfeita.
   fixo (`jumpSpeed = 5 m/s`). Ver ADR-008.
 - `grounded` é detectado por raycast para baixo a partir do centro da cápsula
   (`PLAYER_HALF_EXTENT + margem`), excluindo o próprio corpo.
+- **Observáveis já medidos na simulação** (`BoardSensingSystem`): ground
+  normal, slope angle, airtime, eixos forward/lateral do board. Edge angle,
+  grip, skid ratio e turn radius existem no schema como placeholders zerados —
+  a telemetria e o debug overlay já os expos.
+- **Atrito de contato zerado** (ADR-010): os colliders do Rapier usam
+  `friction: 0`; todo grip vem da nossa camada. O combine rule padrão do
+  Rapier é Average — qualquer valor em colliders criaria grip escondido.
 
 ## Modelo alvo do snowboard (próximo milestone)
 

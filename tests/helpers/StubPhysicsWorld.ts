@@ -11,6 +11,10 @@ interface Body {
  * Minimal deterministic PhysicsWorld for tests: Euler integration plus a floor
  * clamp against fixed cuboids. Not physically plausible on purpose — it exists
  * so Simulation tests run fast, offline and fully deterministic.
+ *
+ * Limitation: body rotation (BodyDesc.rotation) is accepted but ignored —
+ * rotated cuboids behave as axis-aligned. Slope scenarios must run against
+ * RapierPhysicsAdapter to be meaningful.
  */
 export class StubPhysicsWorld implements PhysicsWorld {
   readonly name = 'stub';

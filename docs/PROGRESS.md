@@ -24,7 +24,28 @@ Data da última atualização: 2026-09-12
 - [x] Interpolação prev/curr por alpha no render.
 - [x] Locomoção placeholder documentada como tal (ADR-008).
 - [x] Testes: 38 passando — clock (60/120 Hz, spiral), determinismo da simulação,
-  serialização, RNG com seed, interpolação, input, integração Rapier (WASM).
+      serialização, RNG com seed, interpolação, input, integração Rapier (WASM).
+
+### P1.5 — Infraestrutura de investigação ✅ (2026-09-12)
+
+- [x] Observáveis físicos no estado da simulação (`BoardSensingSystem`):
+      ground normal, slope angle, airtime, board forward/lateral.
+- [x] Placeholders estáveis de snowboard no schema (edge angle, grip,
+      skid ratio, turn radius = 0) — overlay e telemetria já expõem.
+- [x] `TelemetryRecorder`: série por tick `{tick, speed, edgeAngle, skidRatio,
+    slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
+- [x] Cenários headless reproduzíveis: `flat-ground`, `constant-slope`,
+      `free-fall`, `landing` — seed fixa, sem renderer/DOM.
+- [x] DebugOverlay rico (F3): FPS, frame time, tick, steps/frame, velocidade,
+      km/h, grounded, ground normal, slope, board fwd/lat, edge, grip, skid,
+      turn radius, airtime, telemetria.
+- [x] Debug gizmos (F4 + teclas 1–8): surface normal, velocity, forward,
+      lateral, ground ray, collider, center of mass, desired steering.
+- [x] `BodyDesc.rotation` (quat) no adapter → encostas no Rapier.
+- [x] ADR-010: atrito zerado nos colliders (nossa camada é dona do grip) —
+      descoberto pelo cenário de encosta que não deslizava.
+- [x] Testes: 58 no total — timestep fixo, queda gravitacional, contato,
+      slope real (Rapier), determinismo cenário×2, telemetria, gizmos.
 
 ### P2 — Modelo físico do snowboard ⬜ (próximo)
 
@@ -51,3 +72,5 @@ Data da última atualização: 2026-09-12
   tela de loading (ADR-001).
 - Replay por tick ainda não é exigido; stream atual é por frame (ADR-005).
 - Modo degradado 30 FPS e resolução adaptável são planos (PERFORMANCE.md).
+- `StubPhysicsWorld` ignora rotação de corpos — cenários com encosta rodam
+  contra o Rapier (ver header do stub).

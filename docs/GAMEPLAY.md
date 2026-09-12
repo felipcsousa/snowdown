@@ -16,12 +16,12 @@ O jogador desce uma montanha tentando:
 
 O jogador expressa **intenção**; o sistema administra a execução.
 
-| Intenção | Ação do jogador | Sistema resolve |
-| --- | --- | --- |
-| Direção | esquerda/direita | escolha heel/toe edge, transferência de peso |
-| Freio/skid | botão de freio | skid controlado, perda de grip progressiva |
-| Velocidade | tuck | postura aerodinâmica |
-| Salto | pop | pressão + extensão |
+| Intenção   | Ação do jogador  | Sistema resolve                              |
+| ---------- | ---------------- | -------------------------------------------- |
+| Direção    | esquerda/direita | escolha heel/toe edge, transferência de peso |
+| Freio/skid | botão de freio   | skid controlado, perda de grip progressiva   |
+| Velocidade | tuck             | postura aerodinâmica                         |
+| Salto      | pop              | pressão + extensão                           |
 
 ### Pro
 
@@ -44,14 +44,14 @@ milestone (ver PROGRESS.md).
 
 ## Controles atuais (desktop)
 
-| Ação | Teclado | Gamepad |
-| --- | --- | --- |
-| Frente/trás | `W`/`S` ou `↑`/`↓` | stick esquerdo (eixo Y) |
-| Esquerda/direita | `A`/`D` ou `←`/`→` | stick esquerdo (eixo X) |
-| Pulo | `Espaço` | A / Cross |
-| Freio (reservado) | `Shift` | X / Square |
-| Tuck (reservado) | `Ctrl` ou `C` | Y / Triangle |
-| Debug overlay | `F3` | — |
+| Ação              | Teclado            | Gamepad                 |
+| ----------------- | ------------------ | ----------------------- |
+| Frente/trás       | `W`/`S` ou `↑`/`↓` | stick esquerdo (eixo Y) |
+| Esquerda/direita  | `A`/`D` ou `←`/`→` | stick esquerdo (eixo X) |
+| Pulo              | `Espaço`           | A / Cross               |
+| Freio (reservado) | `Shift`            | X / Square              |
+| Tuck (reservado)  | `Ctrl` ou `C`      | Y / Triangle            |
+| Debug overlay     | `F3`               | —                       |
 
 ## Roadmap de gameplay (ordem de chegada prevista)
 

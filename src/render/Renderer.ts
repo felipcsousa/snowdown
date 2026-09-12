@@ -4,6 +4,10 @@ import { lerpVec3 } from '../simulation/state/interpolation';
 import type { Vec3 } from '../simulation/state/Vec3';
 import { SceneManager } from './SceneManager';
 import { ChaseCamera } from './cameras/ChaseCamera';
+import { DebugGizmos, type DebugGizmoData, type DebugGizmoToggles } from './debug/DebugGizmos';
+
+/** Per-frame debug visualization payload (position is computed by the renderer). */
+export type DebugFrameData = Omit<DebugGizmoData, 'position'>;
 
 /**
  * Render adapter. Reads interpolated simulation state and draws it; owns no
@@ -13,6 +17,7 @@ export class Renderer {
   private readonly gl: THREE.WebGLRenderer;
   private readonly sceneManager = new SceneManager();
   private readonly camera: ChaseCamera;
+  private readonly debugGizmos = new DebugGizmos();
   private readonly interpolated: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly resizeObserver: ResizeObserver;
   private containerSize = { width: 1, height: 1 };
@@ -39,6 +44,7 @@ export class Renderer {
     container.appendChild(this.gl.domElement);
 
     this.camera = new ChaseCamera(1);
+    this.sceneManager.scene.add(this.debugGizmos.group);
 
     this.readContainerSize();
     this.applySize();
@@ -56,6 +62,7 @@ export class Renderer {
     current: Readonly<SimulationState>,
     alpha: number,
     frameDeltaSec: number,
+    debug?: DebugFrameData,
   ): void {
     lerpVec3(previous.player.position, current.player.position, alpha, this.interpolated);
 
@@ -63,7 +70,17 @@ export class Renderer {
     this.sceneManager.updateSun(this.interpolated);
     this.camera.update(frameDeltaSec, this.interpolated);
 
+    if (debug) {
+      this.debugGizmos.update({ position: this.interpolated, ...debug });
+    }
+
     this.gl.render(this.sceneManager.scene, this.camera.camera);
+  }
+
+  /** Applies gizmo enable/toggle state (from DebugControls). */
+  setDebugGizmoState(enabled: boolean, toggles: Readonly<DebugGizmoToggles>): void {
+    this.debugGizmos.setEnabled(enabled);
+    this.debugGizmos.setToggles(toggles);
   }
 
   /** Per-frame render statistics for diagnostics (read-only info struct). */
@@ -73,6 +90,7 @@ export class Renderer {
 
   dispose(): void {
     this.resizeObserver.disconnect();
+    this.debugGizmos.dispose();
     this.sceneManager.dispose();
     this.gl.dispose();
     this.gl.domElement.remove();

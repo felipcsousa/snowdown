@@ -13,7 +13,7 @@ describe('RapierPhysicsAdapter (integração WASM)', () => {
       bodyType: 'fixed',
       shape: { kind: 'cuboid', halfExtents: GROUND.halfExtents },
       position: GROUND.position,
-      friction: 1,
+      friction: 0,
     });
     const player = adapter.createBody({
       bodyType: 'dynamic',

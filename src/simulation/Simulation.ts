@@ -1,17 +1,22 @@
+import type { ArenaHandles } from './systems/WorldSetup';
 import type { BodyHandle, PhysicsWorld } from '../physics/PhysicsWorld';
 import { createInputSnapshot, type InputSnapshot } from './state/InputSnapshot';
 import type { SimulationState } from './state/SimulationState';
-import type { Vec3 } from './state/Vec3';
-import { DOWN, FIXED_DT, MOVEMENT_DEFAULTS, PLAYER_CAPSULE, PLAYER_HALF_EXTENT } from './config';
+import { DEFAULT_SEED, FIXED_DT, PLAYER_CAPSULE } from './config';
 import { Rng } from './Rng';
 import { PlayerMovementSystem } from './systems/PlayerMovementSystem';
+import { BoardSensingSystem } from './systems/BoardSensingSystem';
 import { createBootstrapArena } from './systems/WorldSetup';
+
+export type WorldSetup = (physics: PhysicsWorld) => ArenaHandles;
 
 export interface SimulationOptions {
   physics: PhysicsWorld;
   /** Seed for the deterministic RNG (replay/multiplayer requirement). */
   seed?: number;
   fixedDt?: number;
+  /** Arena builder — swap for scenario terrain (slopes, drops, no ground…). */
+  worldSetup?: WorldSetup;
 }
 
 /**
@@ -25,6 +30,7 @@ export class Simulation {
   private readonly physics: PhysicsWorld;
   private readonly playerHandle: BodyHandle;
   private readonly movement: PlayerMovementSystem;
+  private readonly sensing: BoardSensingSystem;
   private readonly rng: Rng;
   /** Current authoritative state; mutated in place by step(). */
   private readonly curr: SimulationState;
@@ -35,11 +41,12 @@ export class Simulation {
   constructor(options: SimulationOptions) {
     this.fixedDt = options.fixedDt ?? FIXED_DT;
     this.physics = options.physics;
-    this.rng = new Rng(options.seed ?? 0);
+    this.rng = new Rng(options.seed ?? DEFAULT_SEED);
 
-    const arena = createBootstrapArena(this.physics);
+    const arena = (options.worldSetup ?? createBootstrapArena)(this.physics);
     this.playerHandle = arena.player;
     this.movement = new PlayerMovementSystem(this.physics, arena.player);
+    this.sensing = new BoardSensingSystem(this.physics, arena.player);
 
     this.curr = this.makeInitialState();
     this.prev = this.makeInitialState();
@@ -83,21 +90,12 @@ export class Simulation {
     curr.player.velocity.x = vel.x;
     curr.player.velocity.y = vel.y;
     curr.player.velocity.z = vel.z;
-    curr.player.grounded = this.checkGrounded(pos);
+
+    this.sensing.sense(curr.player.position, this.fixedDt, curr.player);
 
     curr.tick = prev.tick + 1;
     curr.run.elapsedSec = prev.run.elapsedSec + this.fixedDt;
     curr.run.started = true;
-  }
-
-  private checkGrounded(position: Vec3): boolean {
-    const hit = this.physics.raycast(
-      position,
-      DOWN,
-      PLAYER_HALF_EXTENT + MOVEMENT_DEFAULTS.groundCheckMargin,
-      this.playerHandle,
-    );
-    return hit !== null;
   }
 
   private makeInitialState(): SimulationState {
@@ -108,7 +106,13 @@ export class Simulation {
         velocity: { x: 0, y: 0, z: 0 },
         yaw: 0,
         grounded: false,
-        board: { edge: 'none', edgeAngleDeg: 0 },
+        board: { edge: 'none', edgeAngleDeg: 0, grip: 0, skidRatio: 0 },
+        groundNormal: { x: 0, y: 1, z: 0 },
+        slopeAngleDeg: 0,
+        airtimeSec: 0,
+        boardForward: { x: 0, y: 0, z: -1 },
+        boardLateral: { x: 1, y: 0, z: 0 },
+        turnRadiusEstimate: 0,
       },
       run: { elapsedSec: 0, started: false },
     };
@@ -118,16 +122,32 @@ export class Simulation {
 /** Copies src into dst, reusing dst's allocations (hot path: once per tick). */
 function copyState(dst: SimulationState, src: SimulationState): void {
   dst.tick = src.tick;
-  dst.player.position.x = src.player.position.x;
-  dst.player.position.y = src.player.position.y;
-  dst.player.position.z = src.player.position.z;
-  dst.player.velocity.x = src.player.velocity.x;
-  dst.player.velocity.y = src.player.velocity.y;
-  dst.player.velocity.z = src.player.velocity.z;
-  dst.player.yaw = src.player.yaw;
-  dst.player.grounded = src.player.grounded;
-  dst.player.board.edge = src.player.board.edge;
-  dst.player.board.edgeAngleDeg = src.player.board.edgeAngleDeg;
+  const p = src.player;
+  const d = dst.player;
+  d.position.x = p.position.x;
+  d.position.y = p.position.y;
+  d.position.z = p.position.z;
+  d.velocity.x = p.velocity.x;
+  d.velocity.y = p.velocity.y;
+  d.velocity.z = p.velocity.z;
+  d.yaw = p.yaw;
+  d.grounded = p.grounded;
+  d.board.edge = p.board.edge;
+  d.board.edgeAngleDeg = p.board.edgeAngleDeg;
+  d.board.grip = p.board.grip;
+  d.board.skidRatio = p.board.skidRatio;
+  d.groundNormal.x = p.groundNormal.x;
+  d.groundNormal.y = p.groundNormal.y;
+  d.groundNormal.z = p.groundNormal.z;
+  d.slopeAngleDeg = p.slopeAngleDeg;
+  d.airtimeSec = p.airtimeSec;
+  d.boardForward.x = p.boardForward.x;
+  d.boardForward.y = p.boardForward.y;
+  d.boardForward.z = p.boardForward.z;
+  d.boardLateral.x = p.boardLateral.x;
+  d.boardLateral.y = p.boardLateral.y;
+  d.boardLateral.z = p.boardLateral.z;
+  d.turnRadiusEstimate = p.turnRadiusEstimate;
   dst.run.elapsedSec = src.run.elapsedSec;
   dst.run.started = src.run.started;
 }

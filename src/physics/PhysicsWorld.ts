@@ -2,6 +2,14 @@ import type { Vec3 } from '../simulation/state/Vec3';
 
 export type BodyHandle = number;
 
+/** Quaternion (x, y, z, w). */
+export interface Quat {
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+}
+
 export type BodyShape =
   | { kind: 'capsule'; halfHeight: number; radius: number }
   | { kind: 'cuboid'; halfExtents: Vec3 }
@@ -11,10 +19,24 @@ export interface BodyDesc {
   bodyType: 'dynamic' | 'fixed';
   shape: BodyShape;
   position: Vec3;
+  /** Body orientation. Absent = identity. */
+  rotation?: Quat;
   lockRotations?: boolean;
   linearDamping?: number;
   friction?: number;
   restitution?: number;
+}
+
+export function quatFromAxisAngle(axis: Vec3, angleRad: number): Quat {
+  const len = Math.hypot(axis.x, axis.y, axis.z) || 1;
+  const half = angleRad / 2;
+  const s = Math.sin(half);
+  return {
+    x: (axis.x / len) * s,
+    y: (axis.y / len) * s,
+    z: (axis.z / len) * s,
+    w: Math.cos(half),
+  };
 }
 
 export interface RayHit {

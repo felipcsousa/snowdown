@@ -3,6 +3,8 @@
  * concepts). Fully serializable: the ordered stream of snapshots is the
  * authoritative input for replay and future networking.
  */
+import type { Vec3 } from './Vec3';
+
 export interface InputSnapshot {
   /** Monotonic sequence number, incremented per sample. */
   seq: number;
@@ -39,4 +41,18 @@ export function isInputActive(input: InputSnapshot): boolean {
     input.brake ||
     input.tuck
   );
+}
+
+/**
+ * Unit desired-direction vector in world space (Y=0) implied by the analog
+ * intent, or null when there is no directional intent. Used by debug gizmos
+ * (desired steering vector) and later by steering systems.
+ */
+export function desiredDirection(input: InputSnapshot): Vec3 | null {
+  const x = input.moveRight;
+  const forward = input.moveForward;
+  const z = forward === 0 ? 0 : -forward; // evita -0 na serialização
+  const len = Math.hypot(x, z);
+  if (len < 1e-4) return null;
+  return { x: x / len, y: 0, z: z / len };
 }

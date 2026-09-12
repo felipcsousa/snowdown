@@ -59,6 +59,10 @@ export class RapierPhysicsAdapter implements PhysicsWorld {
       .setTranslation(desc.position.x, desc.position.y, desc.position.z)
       .setLinearDamping(desc.linearDamping ?? 0);
     if (desc.lockRotations) bodyDesc.lockRotations();
+    if (desc.rotation) {
+      const q = desc.rotation;
+      bodyDesc.setRotation({ x: q.x, y: q.y, z: q.z, w: q.w });
+    }
 
     const body = world.createRigidBody(bodyDesc);
 

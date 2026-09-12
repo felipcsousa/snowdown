@@ -8,6 +8,9 @@ export const FIXED_DT = 1 / SIMULATION_HZ;
 export const MAX_FRAME_DELTA = 0.25;
 export const MAX_SUBSTEPS = 5;
 
+/** Default gameplay RNG seed for live runs (scenarios pin their own). */
+export const DEFAULT_SEED = 0x5e3d007;
+
 export const GRAVITY: Vec3 = { x: 0, y: -9.81, z: 0 };
 export const DOWN: Vec3 = { x: 0, y: -1, z: 0 };
 

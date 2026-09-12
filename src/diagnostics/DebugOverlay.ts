@@ -1,21 +1,21 @@
 /**
- * Dumb DOM overlay: renders lines of diagnostic text, toggled with F3.
- * GameApp assembles the content; this only knows how to show it.
+ * Debug overlay (F3): rich diagnostics panel for physics tuning sessions.
+ * GameApp assembles the rows; this class only renders and toggles.
  */
+export interface DebugRow {
+  label: string;
+  value: string;
+}
+
 export class DebugOverlay {
   readonly element: HTMLDivElement;
-  private readonly lines: HTMLDivElement[] = [];
   private visible = false;
+  private rows: HTMLDivElement[] = [];
 
-  constructor(parent: HTMLElement, lineCount = 8) {
+  constructor(parent: HTMLElement) {
     this.element = document.createElement('div');
     this.element.className = 'debug-overlay';
     this.element.style.display = 'none';
-    for (let i = 0; i < lineCount; i++) {
-      const line = document.createElement('div');
-      this.element.appendChild(line);
-      this.lines.push(line);
-    }
     parent.appendChild(this.element);
 
     window.addEventListener('keydown', this.onKeyDown);
@@ -25,12 +25,34 @@ export class DebugOverlay {
     return this.visible;
   }
 
-  update(lines: string[]): void {
+  toggle(): void {
+    this.visible = !this.visible;
+    this.element.style.display = this.visible ? 'block' : 'none';
+  }
+
+  update(rows: DebugRow[]): void {
     if (!this.visible) return;
-    for (let i = 0; i < this.lines.length; i++) {
-      const el = this.lines[i]!;
-      el.textContent = lines[i] ?? '';
+
+    while (this.rows.length < rows.length) {
+      const rowEl = document.createElement('div');
+      rowEl.className = 'debug-row';
+      const labelEl = document.createElement('span');
+      labelEl.className = 'debug-label';
+      const valueEl = document.createElement('span');
+      valueEl.className = 'debug-value';
+      rowEl.append(labelEl, valueEl);
+      this.element.appendChild(rowEl);
+      this.rows.push(rowEl);
     }
+    while (this.rows.length > rows.length) {
+      this.rows.pop()!.remove();
+    }
+
+    rows.forEach((row, i) => {
+      const rowEl = this.rows[i]!;
+      (rowEl.children[0] as HTMLElement).textContent = row.label;
+      (rowEl.children[1] as HTMLElement).textContent = row.value;
+    });
   }
 
   dispose(): void {
@@ -41,8 +63,7 @@ export class DebugOverlay {
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (e.code === 'F3') {
       e.preventDefault();
-      this.visible = !this.visible;
-      this.element.style.display = this.visible ? 'block' : 'none';
+      this.toggle();
     }
   };
 }
