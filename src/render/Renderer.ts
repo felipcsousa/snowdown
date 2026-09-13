@@ -4,7 +4,7 @@ import { lerpVec3 } from '../simulation/state/interpolation';
 import type { Vec3 } from '../simulation/state/Vec3';
 import type { Quat } from '../physics/PhysicsWorld';
 import { SceneManager } from './SceneManager';
-import { ChaseCamera } from './cameras/ChaseCamera';
+import { ChaseCamera, type CollisionProbe } from './cameras/ChaseCamera';
 import { DebugGizmos, type DebugGizmoData, type DebugGizmoToggles } from './debug/DebugGizmos';
 
 /** Optional debug visualization payload (gizmos read sim + input state). */
@@ -27,6 +27,7 @@ function bankingFromEdge(edgeAngleDeg: number, grounded: boolean): number {
  * authoritative gameplay data (docs/ARCHITECTURE.md).
  */
 export class Renderer {
+  private collisionProbe: CollisionProbe | null = null;
   private readonly gl: THREE.WebGLRenderer;
   private readonly sceneManager = new SceneManager();
   private readonly camera: ChaseCamera;
@@ -88,13 +89,40 @@ export class Renderer {
       bankingFromEdge(player.board.edgeAngleDeg, player.grounded),
     );
     this.sceneManager.updateSun(this.interpolated);
-    this.camera.update(frameDeltaSec, this.interpolated, player.yaw);
+    this.camera.update(
+      frameDeltaSec,
+      {
+        position: this.interpolated,
+        velocity: player.velocity,
+        yaw: player.yaw,
+        grounded: player.grounded,
+        airtimeSec: player.airtimeSec,
+        groundPoint: player.groundPoint,
+        edgeAngleDeg: player.board.edgeAngleDeg,
+      },
+      this.collisionProbe ?? undefined,
+    );
 
     if (visuals?.debug) {
       this.debugGizmos.update({ position: this.interpolated, ...visuals.debug });
     }
 
     this.gl.render(this.sceneManager.scene, this.camera.camera);
+  }
+
+  /** Data-driven impact: shake + landing dip scaled by impact speed. */
+  addImpact(impactSpeedMs: number): void {
+    this.camera.addImpact(impactSpeedMs);
+  }
+
+  /** Injects the terrain probe used for camera collision avoidance. */
+  setCollisionProbe(probe: CollisionProbe | null): void {
+    this.collisionProbe = probe;
+  }
+
+  /** Camera diagnostics for the overlay (FOV / roll). */
+  get cameraInfo(): { fovDeg: number; rollDeg: number } {
+    return this.camera.info;
   }
 
   /** Adds a graybox track box matching a physics collider. */

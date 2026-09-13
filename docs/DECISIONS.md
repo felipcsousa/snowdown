@@ -189,3 +189,24 @@ adicionadas no fim; não reescreva entradas antigas.
   mesmos estados (uma física); Pro sem edge vira <35° vs com edge >2×;
   carve Pro preserva mais velocidade que Simple na mesma mudança de 90°;
   Simple com steering gentil completa a graybox.
+
+## ADR-014 — Percepção de movimento 100% render, dados-driven e desligável
+
+- **Status:** aceita (2026-09-12)
+- **Decisão:**
+  1. Toda a percepção de movimento (chase camera com spring/damper,
+     look-ahead, vertical smoothing, collision avoidance, FOV dinâmico, roll,
+     antecipação de pouso, vento, shake, speed lines, landing impulse) vive na
+     camada de render — **nenhum valor destes toca a simulação**.
+  2. Curvas centralizadas em `render/cameras/cameraTuning.ts` (FOV 0→65°,
+     40→68°, 80→74°, 120→80° km/h; roll ≤ ±5°; wind quadrático; speed lines
+     > 85 km/h) — zero números mágicos espalhados.
+  3. Collision avoidance via **probe injetada** (raycast do `PhysicsWorld`
+     passado pelo GameApp, excluindo o corpo) — o Renderer não conhece física.
+  4. Intensidades derivadas de dados da simulação (velocidade, |vy| do
+     impacto, airtime) — nunca aleatórias; cada efeito tem toggle próprio
+     (F6/F7/F8/F10).
+- **Consequências:** captura de debug reproduzível (`motionCapture.test.ts`)
+  registra a assinatura a 30/60/90 km/h — FOV 67,5/70,9/74,9°, wind
+  0,029/0,117/0,264, speed lines 0/0/13% — provando percepção distinta com a
+  mesma física. Ajustes de feel são curvas em um arquivo, viram diff de teste.

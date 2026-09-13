@@ -96,6 +96,11 @@ export class Simulation {
     return this.curr.tick;
   }
 
+  /** Physics handle of the player body (e.g. camera probe exclusion). */
+  get playerBody(): BodyHandle {
+    return this.playerHandle;
+  }
+
   /** Supplies the input for the upcoming steps (the replay record stream). */
   applyInput(input: InputSnapshot): void {
     this.currentInput = input;

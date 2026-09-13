@@ -3,6 +3,9 @@ import { InputManager } from '../input/InputManager';
 import { KeyboardInput } from '../input/KeyboardInput';
 import { RapierPhysicsAdapter } from '../physics/RapierPhysicsAdapter';
 import { Renderer } from '../render/Renderer';
+import { WindAudio } from '../render/feedback/WindAudio';
+import { SpeedLines } from '../render/feedback/SpeedLines';
+import { detectImpact } from '../render/feedback/feedbackSettings';
 import { PerformanceMonitor } from '../diagnostics/PerformanceMonitor';
 import { DebugOverlay, type DebugRow } from '../diagnostics/DebugOverlay';
 import { DebugControls } from '../diagnostics/DebugControls';
@@ -72,6 +75,8 @@ export class GameApp {
   private simulation: Simulation | null = null;
   private renderer: Renderer | null = null;
   private controlMode: ControlMode = 'simple';
+  private readonly wind = new WindAudio();
+  private speedLines: SpeedLines | null = null;
   private input: InputManager | null = null;
   private lastInput: InputSnapshot | null = null;
 
@@ -137,6 +142,13 @@ export class GameApp {
       );
     });
 
+    this.renderer.setCollisionProbe((origin, dir, maxDist) => {
+      const hit = this.physics?.raycast(origin, dir, maxDist, this.simulation?.playerBody);
+      return hit ? hit.distance : null;
+    });
+    this.speedLines = new SpeedLines(this.container);
+    this.wind.ensureStarted();
+
     this.input = new InputManager([new KeyboardInput(window), new GamepadInput(navigator)]);
 
     this.lastFrameMs = performance.now();
@@ -150,6 +162,8 @@ export class GameApp {
     window.removeEventListener('keydown', this.onRestartKey);
     this.modeMenu?.dispose();
     this.debugControls.dispose();
+    this.wind.dispose();
+    this.speedLines?.dispose();
     this.input?.dispose();
     this.renderer?.dispose();
     this.hud.dispose();
@@ -196,6 +210,22 @@ export class GameApp {
     );
     this.perf.reportRender(performance.now() - renderStart);
     this.perf.endFrame(frameDeltaSec * 1000);
+
+    // --- Motion feedback (data-driven, all toggleable) ---
+    const player = this.simulation.state.player;
+    const speedKmh = Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z) * 3.6;
+    const impact = detectImpact(this.simulation.previousState.player, player);
+    if (impact) {
+      if (this.debugControls.feedback.shake) {
+        this.renderer.addImpact(impact.verticalSpeedMs);
+      }
+      if (this.debugControls.feedback.landingImpulse) {
+        this.renderer.addImpact(impact.verticalSpeedMs * 0.5);
+      }
+      this.wind.thump(this.debugControls.feedback.wind, impact.verticalSpeedMs);
+    }
+    this.wind.update(this.debugControls.feedback.wind, speedKmh);
+    this.speedLines?.update(this.debugControls.feedback.speedLines, speedKmh);
 
     // --- UI ---
     this.edgeLabel = edgeLabelOf(this.simulation!.state.player);
@@ -264,6 +294,11 @@ export class GameApp {
         label: 'MODE',
         value: `${this.controlMode.toUpperCase()} · stab ${this.simulation!.assist.turnStabilization.toFixed(2)}`,
       },
+      {
+        label: 'CAM',
+        value: `${this.renderer!.cameraInfo.fovDeg.toFixed(1)}° fov · roll ${this.renderer!.cameraInfo.rollDeg.toFixed(1)}°`,
+      },
+      { label: 'FEEDBACK', value: this.debugControls.describeFeedback() },
       { label: 'VEL (m/s)', value: fmtVec(p.velocity) },
       { label: 'SPEED', value: `${(speed * 3.6).toFixed(1)} km/h (${speed.toFixed(2)} m/s)` },
       {

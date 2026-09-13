@@ -3,16 +3,17 @@ import {
   gizmoToggleKeys,
   type DebugGizmoToggles,
 } from '../render/debug/DebugGizmos';
+import { DEFAULT_FEEDBACK, type FeedbackSettings } from '../render/feedback/feedbackSettings';
 
 /**
- * Keyboard controller for investigation tooling:
- * - F4: enable/disable the debug gizmo layer;
- * - 1..8: toggle individual helpers (order from gizmoToggleKeys());
- * - F9: export telemetry JSON (via onExportTelemetry).
+ * Keyboard controller for investigation/presentation tooling:
+ * - F3 (overlay), F4 (gizmos), 1–8 (individual helpers), F9 (telemetry);
+ * - F6 wind · F7 shake · F8 speed lines · F10 landing impulse.
  */
 export class DebugControls {
   gizmosEnabled = false;
   readonly gizmoToggles: DebugGizmoToggles = createGizmoToggles();
+  readonly feedback: FeedbackSettings = { ...DEFAULT_FEEDBACK };
   onExportTelemetry: (() => void) | null = null;
 
   constructor(target: Pick<Window, 'addEventListener' | 'removeEventListener'> = window) {
@@ -25,6 +26,26 @@ export class DebugControls {
       if (e.code === 'F9') {
         e.preventDefault();
         this.onExportTelemetry?.();
+        return;
+      }
+      if (e.code === 'F6') {
+        e.preventDefault();
+        this.feedback.wind = !this.feedback.wind;
+        return;
+      }
+      if (e.code === 'F7') {
+        e.preventDefault();
+        this.feedback.shake = !this.feedback.shake;
+        return;
+      }
+      if (e.code === 'F8') {
+        e.preventDefault();
+        this.feedback.speedLines = !this.feedback.speedLines;
+        return;
+      }
+      if (e.code === 'F10') {
+        e.preventDefault();
+        this.feedback.landingImpulse = !this.feedback.landingImpulse;
         return;
       }
       const digit = /^Digit([1-8])$/.exec(e.code);
@@ -41,11 +62,17 @@ export class DebugControls {
   private target: Pick<Window, 'removeEventListener'>;
   private readonly onKeyDown: (e: KeyboardEvent) => void;
 
-  /** Short status string for the debug overlay. */
+  /** Short status strings for the debug overlay. */
   describe(): string {
     if (!this.gizmosEnabled) return 'off (F4 liga)';
     const active = gizmoToggleKeys().filter((k) => this.gizmoToggles[k]).length;
     return `${active}/8 ativos (1-8)`;
+  }
+
+  describeFeedback(): string {
+    const f = this.feedback;
+    const on = (v: boolean) => (v ? 'on' : 'off');
+    return `vento ${on(f.wind)} · shake ${on(f.shake)} · linhas ${on(f.speedLines)} · dip ${on(f.landingImpulse)}`;
   }
 
   dispose(): void {

@@ -1,53 +1,48 @@
-# P3 — Dois controladores, uma física (Simple / Pro)
+# P3.5 — Percepção de movimento (100% render, física intocada)
 
-Pipeline novo (tudo dentro da simulação exceto dispositivos):
+Tudo vive na camada de render/presentação; a simulação continua exatamente igual.
 
-```
-Keyboard/Gamepad (InputSource, com analógicos)
-  → InputSnapshot v2 (serializável, replay — mesma coisa de hoje + campos novos)
-  → ControlIntentMapper.resolve() [DENTRO da Simulation, determinístico]
-       (mode + AssistSettings + estado do board) → ResolvedControls
-  → SnowboardPhysicsSystem (FÍSICA ÚNICA — consome controles resolvidos)
-```
+## 1. `render/cameras/cameraTuning.ts` — curvas centralizadas (espírito ADR-012 para visual)
 
-## 1. Camada de input
+- `fovCurveKmh(kmh)`: keypoints do enunciado — 0→65°, 40→68°, 80→74°, 120→80° (smoothstep por segmentos, clamp nas pontas).
+- `rollTargetDeg(edgeAngle, grounded)`: ganho 0,1°/° com clamp ±5° (horizonte sempre legível; 30% no ar).
+- `windGain(kmh)` quadrático até 0,55 @130 km/h; `speedLinesIntensity(kmh)` 0 abaixo de 85, 1 @125.
+- `springStep()` (Euler semi-implícito, rigidez/damping explícitos) + constantes da câmera.
 
-- **InputSnapshot v2** (serializável; brake/tuck viram analógicos): `{seq, moveRight (steer/lean), moveForward (peso ns), heelPressure 0..1, toePressure 0..1, brake 0..1, tuck 0..1, jump, jumpPressed}`. `RawActions`/`InputMap`/`GamepadInput` estendidos: `GamepadLike.buttons` ganha `value?: number` (LT/RT analógicos = buttons 6/7).
-- **Teclado (bom para jogar, não só debug)**: `A/D` steer/lean · `W/S` peso nariz/cauda · **`Q` = heel, `E` = toe** (par natural perto de WASD; segurar = pressão 1) · `Shift` brake · `Espaço` pop · `C/Ctrl` tuck. Em Simple, Q/E/W/S são *sugestões* que o assist modula; em Pro mandam direto.
-- **Gamepad Simple** (como pedido): LX steering · A pop · X brake · Y tuck (+ LY peso).
-- **Gamepad Pro**: LX balance/lean · LY front-back · LT heel · RT toe (analógicos) · A pop · B brake/skid · X tuck.
+## 2. `ChaseCamera` (reescrita)
 
-## 2. Domínio de controles (`simulation/controls/`)
+Entradas por frame (estado da simulação que o Renderer já tem): position, velocity, yaw, grounded, airtime, groundPoint, edgeAngle.
 
-- `SnowboardControlIntent` (interface do milestone, levemente melhorada: campos analógicos 0..1/−1..1, `pop: boolean`).
-- `AssistSettings`: `autoEdgeSelection`, `autoPressure`, `autoBalance` (bools) + `turnStabilization` (0..1). Presets: `SIMPLE_ASSIST` (todos on, stab 0,65) e `PRO_ASSIST` (todos **off**, stab 0,15 — reduz, não zera).
-- `ResolvedControls` (o que a física consome): `steerYaw` (−1..1 pré-autoridade), `edgeTargetDeg` (assinado), `frontBackWeight` (−1..1), `pressure01`, `brake01`, `tuck01`, `pop`, `stabilization`.
-- **Simple (assist decide)**: edge side = sinal do steering; target = |steer|×maxEdge (autoEdgeSelection); autoPressure leva a pressão ao necessário para a curva pedida **com teto 0,75 e resposta lenta (~2,5/s)** — acessível mas não ótimo (timing ruim = edge atrasada = skid); autoBalance transfere peso suavemente para dentro da curva; turnStabilization amortece yaw e slip.
-- **Pro (jogador decide)**: edgeTarget = (toe−heel)×maxEdge; pressão = max(heel,toe); lean X vira pequena contribuição direta de yaw (balance); W/S/LY peso direto; brake como modificador de skid.
+- **Spring-damper** na posição da câmera (horizontal rígido 55, vertical macio 22 — "vertical smoothing"), criticamente amortecido.
+- **Direção de perseguição**: blend yaw do board ↔ heading da velocidade (peso 0,65 acima de 12 m/s) — em alta velocidade a câmera confia na direção do movimento; em baixa, no board.
+- **Look-ahead**: alvo do olhar = player + velocidade horizontal × 0,35 s (clamp 7 m).
+- **Antecipação de pouso**: no ar (airtime > 0,25 s), o alvo do olhar puxa suavemente para o ponto de pouso projetado (peso até 0,55, +2,5 m para baixo) — sem snapping, tudo passa pelo spring do look.
+- **Collision avoidance**: probe injetada (raycast do `PhysicsWorld` via GameApp, excluindo o corpo) ao longo de player→câmera; no hit, aproxima a câmera para 90% da distância livre + clearance mínimo sobre o groundPoint.
+- **Roll**: pós-`lookAt`, `camera.rotateZ` com o roll suavizado (nunca > 5°).
+- **FOV dinâmico**: `camera.fov` da curva, suavizado a 2,5/s.
+- **Shake/dip de impacto**: amplitude decai exp; dip vertical com mola própria. Intensidades ∝ velocidade vertical do impacto (dados, não aleatório).
 
-## 3. Física única — mudanças mínimas no `SnowboardPhysicsSystem` (mesmas equações para os dois modos)
+## 3. Feedback (tudo com intensidade ∝ dados + toggle)
 
-1. **Autoridade de yaw escala com edge**: `yawRate = steerYaw × yawRateMax × yawSpeedFactor × (0,35 + 0,65×edgeGripFactor(|edge|))` — prancha plana pivota mal (skid turn fraco/escorregadio); com edge morde (carve). É o que torna "virar = colocar edge" em AMBOS os modos; o Simple só coloca edge por você.
-2. **Brake analógico**: plow μ = lerp(glide, plow, brake); slipGripFactor ganha redução proporcional a brake (quebra tração mais cedo — skid deliberado).
-3. **Tuck analógico**: drag factor lerp por tuck + leve perda de estabilização (tradeoff do enunciado).
-4. **Peso/pressão**: `frontBackWeight` e `pressure01` alimentam `pressureGripFactor` (peso no edge morde mais); peso na cauda dá pivô extra mas escruba mais (ineficiência).
-5. Nada disso cria segunda física: é a mesma função com entradas melhores.
+- `render/feedback/FeedbackSettings.ts`: settings + `detectImpact(prev, curr)` puro (transição ar→solo com airtime > 0,12 s → intensidade = |vy| pré-contato).
+- `WindAudio.ts` (placeholder WebAudio): ruído branco em loop + lowpass; ganho e cutoff ∝ `windGain(kmh)`; "thump" no impacto. Criado na escolha de modo (user gesture). 
+- `SpeedLines.ts`: canvas 2D overlay, streaks radiais com opacidade ∝ `speedLinesIntensity(kmh)` (só > 85 km/h).
+- Toggles em `DebugControls`: **F6** vento · **F7** shake · **F8** speed lines · **F10** landing impulse (defaults: ligados).
 
-## 4. Seleção de modo e bloqueio
+## 4. Fiação
 
-- Overlay pré-corrida (boot): seleção **Simple/Pro** (teclas 1/2 ou clique) + Enter/Run para começar; `R` reinicia e volta ao menu.
-- `Simulation` recebe `controlMode` + `AssistSettings` no construtor (fazem parte do estado determinístico → replay/cenários ok). `setMode` só existe pré-corrida; documentado que o futuro RunManager competitivo herdará o lock (nada de troca em corrida).
+- `Simulation`: getter `playerBody` (para a probe excluir o corpo do raycast).
+- `Renderer`: aceita `collisionProbe` injetada; monta o `CameraFrameInput` do estado atual; expõe `cameraInfo` (fov/roll) para o overlay.
+- `GameApp`: detecta impactos entre `previousState`/`state`, alimenta wind/shake/dip/speed lines; linhas novas no overlay: **CAM** (fov, roll) e **FEEDBACK** (on/off de cada).
 
-## 5. HUD/docs
+## 5. Testes
 
-- Overlay: linha MODE + assist ativas; HUD principal ganha MODE. Docs: GAMEPLAY (tabelas de controles dos dois modos + critérios), ARCHITECTURE (pipeline de controles), DECISIONS ADR-013 (uma física, dois resolvedores; autoridade×edge; assist não-ótimo por teto+lag), PROGRESS, README.
+`cameraTuning.test.ts`: FOV exata nos 4 keypoints + monotônica + clamp; roll clampado; wind/speedlines monotônicos e limitados; `springStep` converge. `feedback.test.ts`: `detectImpact` com cenário `landing` (Rapier headless) produz impacto ≥ limiar e ar→solo não gera falso positivo.
 
-## 6. Testes/cenários (Rapier + stub)
+## 6. Docs + capturas
 
-- Mapper unit: Simple resolve edge pelo steering; Pro mapeia pressões direto; **teto/lag do autoPressure provado** (nunca chega a 1; atraso mensurável); presets de assist corretos.
-- Física: **mesma física** — Simple com assists desligados ≡ Pro com intents equivalentes (estados idênticos); flat base tem autoridade fraca, com edge tem forte.
-- Cenários: iniciante Simple desce a graybox inteira com steering simples (termina: critério 1); Pro sem edge quase não vira (mais difícil — critério 2); **Pro com edge limpa perde menos velocidade numa mudança de 90° que o Simple na mesma curva** (linhas mais eficientes — critério 3); teclado Q/E produz mesma trajetória do gamepad (equivalência).
+ADR-014 (percepção render-only, dados-driven, desligável), seção em GAMEPLAY, PROGRESS. **Critério**: capturas no navegador em ~30/60/90 km/h (screenshot + linha CAM com fov/roll/wind distintos por faixa) via playwright aguardando o HUD atingir cada faixa.
 
 ## 7. Verificação
 
-typecheck + suite (~100 testes) + lint + build; ajuste fino dos tetos do assist com os números medidos; validação ao vivo (overlay de modo, descer em Simple, carve em Pro com Q/E). Commit.
+typecheck + suite (~108 testes) + lint + build; validação ao vivo; commit.

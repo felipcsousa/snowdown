@@ -1,48 +1,187 @@
 import * as THREE from 'three';
 import type { Vec3 } from '../../simulation/state/Vec3';
 import { lerpAngle } from '../../simulation/state/interpolation';
+import { CAMERA_TUNING, fovCurveKmh, rollTargetDeg, springStep } from './cameraTuning';
 
-/** Third-person follow camera oriented by the board's yaw. Render-only smoothing. */
+/** Per-frame camera inputs, all read from the current simulation state. */
+export interface CameraFrameInput {
+  position: Vec3;
+  velocity: Vec3;
+  /** Board yaw (rad). */
+  yaw: number;
+  grounded: boolean;
+  airtimeSec: number;
+  /** Last ground contact — reference for ground clearance. */
+  groundPoint: Vec3;
+  /** Signed edge angle (deg) — drives the camera roll. */
+  edgeAngleDeg: number;
+}
+
+/**
+ * Terrain probe injected by the app (PhysicsWorld raycast, player excluded).
+ * Returns the hit distance or null.
+ */
+export type CollisionProbe = (origin: Vec3, dir: Vec3, maxDist: number) => number | null;
+
+function smoothstep(x: number, a: number, b: number): number {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Third-person chase camera (P3.5): critically-damped spring follow with
+ * velocity/board direction blend, look-ahead, soft vertical smoothing,
+ * terrain collision avoidance, speed FOV, subtle roll from the edge, landing
+ * anticipation and data-driven impact shake/dip. Presentation only.
+ */
 export class ChaseCamera {
   readonly camera: THREE.PerspectiveCamera;
 
-  private static readonly behindDist = 8.5;
-  private static readonly upDist = 4.2;
-  private readonly lookAtOffset = new THREE.Vector3(0, 1.0, 0);
-  private readonly current = new THREE.Vector3();
-  private readonly desired = new THREE.Vector3();
-  private readonly lookTarget = new THREE.Vector3();
-  private smoothedYaw = 0;
+  private readonly pos = new THREE.Vector3(0, 6, 11);
+  private readonly posVel = new THREE.Vector3();
+  private readonly look = new THREE.Vector3(0, 1, -10);
+  private readonly lookVel = new THREE.Vector3();
+  private readonly tmpA = new THREE.Vector3();
+  private readonly tmpB = new THREE.Vector3();
+  private readonly tmpC = new THREE.Vector3();
+
+  private fov = fovCurveKmh(0);
+  private rollDeg = 0;
+  private shakeAmp = 0;
+  private dip = 0;
+  private dipVel = 0;
 
   constructor(aspect: number) {
-    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.1, 800);
-    this.camera.position.set(0, 6, 11);
-    this.current.copy(this.camera.position);
+    this.camera = new THREE.PerspectiveCamera(this.fov, aspect, 0.1, 800);
+    this.camera.position.copy(this.pos);
   }
 
-  update(dtSec: number, target: Vec3, yaw = 0): void {
-    // Suaviza o yaw (caminho curto) e orbita o offset atrás do board:
-    // atrás = −forward = (−sin yaw, 0, +cos yaw).
-    this.smoothedYaw = lerpAngle(this.smoothedYaw, yaw, 1 - Math.exp(-4 * dtSec));
-    const behindX = -Math.sin(this.smoothedYaw) * ChaseCamera.behindDist;
-    const behindZ = Math.cos(this.smoothedYaw) * ChaseCamera.behindDist;
-
-    this.desired.set(target.x + behindX, target.y + ChaseCamera.upDist, target.z + behindZ);
-    // Exponential smoothing is frame-rate independent.
-    const blend = 1 - Math.exp(-5 * dtSec);
-    this.current.lerp(this.desired, blend);
-    this.camera.position.copy(this.current);
-
-    this.lookTarget.set(
-      target.x + this.lookAtOffset.x,
-      target.y + this.lookAtOffset.y,
-      target.z + this.lookAtOffset.z,
+  /** Data-driven impact: shake + landing dip, scaled by vertical impact speed. */
+  addImpact(impactSpeedMs: number): void {
+    this.shakeAmp = Math.min(
+      0.35,
+      this.shakeAmp + impactSpeedMs * CAMERA_TUNING.shakeAmpPerImpactMs,
     );
-    this.camera.lookAt(this.lookTarget);
+    this.dipVel += impactSpeedMs * CAMERA_TUNING.dipPerImpactMs * 6;
+  }
+
+  update(dtSecRaw: number, input: CameraFrameInput, probe?: CollisionProbe): void {
+    const dt = Math.min(dtSecRaw, 0.05);
+    const t = CAMERA_TUNING;
+    const speed = Math.hypot(input.velocity.x, input.velocity.y, input.velocity.z);
+    const horizSpeed = Math.hypot(input.velocity.x, input.velocity.z);
+
+    // --- follow direction: board yaw blended toward velocity heading ---
+    const velHeading =
+      horizSpeed > 0.3 ? Math.atan2(input.velocity.x, -input.velocity.z) : input.yaw;
+    const blendW =
+      smoothstep(speed, t.velocityBlendStart, t.velocityBlendFull) * t.velocityBlendAmount;
+    const heading = lerpAngle(input.yaw, velHeading, blendW);
+    const behindX = -Math.sin(heading) * t.behindDist;
+    const behindZ = Math.cos(heading) * t.behindDist;
+
+    const desired = this.tmpA.set(
+      input.position.x + behindX,
+      input.position.y + t.upDist,
+      input.position.z + behindZ,
+    );
+
+    // --- critically damped spring; Y uses a softer stiffness (vertical smoothing) ---
+    this.integrateAxis(this.pos, this.posVel, desired, t.stiffnessH, t.stiffnessV, dt);
+
+    // --- collision avoidance along player→camera ---
+    if (probe) {
+      const origin: Vec3 = { x: input.position.x, y: input.position.y + 0.5, z: input.position.z };
+      const dx = this.pos.x - origin.x;
+      const dy = this.pos.y - origin.y;
+      const dz = this.pos.z - origin.z;
+      const len = Math.hypot(dx, dy, dz);
+      if (len > 0.5) {
+        const dir: Vec3 = { x: dx / len, y: dy / len, z: dz / len };
+        const hit = probe(origin, dir, len);
+        if (hit !== null) {
+          const keep = Math.max(0.5, hit * t.collisionKeepFraction);
+          this.pos.set(origin.x + dir.x * keep, origin.y + dir.y * keep, origin.z + dir.z * keep);
+        }
+      }
+    }
+    // Ground clearance over the last contact point.
+    const minY = input.groundPoint.y + t.groundClearance;
+    if (this.pos.y < minY) this.pos.y = minY;
+
+    // --- look target: position + look-ahead, pulled toward landing when airborne ---
+    const la = Math.min(t.lookaheadMaxM, horizSpeed * t.lookaheadSec);
+    const laX = horizSpeed > 0.3 ? (input.velocity.x / horizSpeed) * la : 0;
+    const laZ = horizSpeed > 0.3 ? (input.velocity.z / horizSpeed) * la : 0;
+    this.tmpB.set(input.position.x + laX, input.position.y + 1.1, input.position.z + laZ);
+    if (!input.grounded && input.airtimeSec > t.anticipationStartAir) {
+      const w =
+        smoothstep(input.airtimeSec, t.anticipationStartAir, t.anticipationFullAir) *
+        t.anticipationWeight;
+      // Projected landing: current position plus 1 s of horizontal drift, looking down.
+      this.tmpC.set(
+        input.position.x + input.velocity.x * 1,
+        input.position.y - t.anticipationDownM,
+        input.position.z + input.velocity.z * 1,
+      );
+      this.tmpB.lerp(this.tmpC, w);
+    }
+    this.integrateAxis(this.look, this.lookVel, this.tmpB, t.lookRate * t.lookRate, 1, dt);
+
+    // --- impact shake (decaying jitter) and landing dip (spring) ---
+    this.shakeAmp *= Math.exp(-t.shakeDecay * dt);
+    const dipResult = springStep(this.dip, this.dipVel, 0, t.dipStiffness, t.dipDampingRatio, dt);
+    this.dip = dipResult.value;
+    this.dipVel = dipResult.velocity;
+
+    this.camera.position.set(
+      this.pos.x + (Math.random() - 0.5) * this.shakeAmp,
+      this.pos.y + (Math.random() - 0.5) * this.shakeAmp - Math.max(-0.5, this.dip),
+      this.pos.z + (Math.random() - 0.5) * this.shakeAmp,
+    );
+    this.camera.lookAt(this.look);
+
+    // --- dynamic FOV and camera roll ---
+    const fovTarget = fovCurveKmh(speed * 3.6);
+    this.fov += (fovTarget - this.fov) * Math.min(1, t.fovRate * dt);
+    if (Math.abs(this.camera.fov - this.fov) > 0.01) {
+      this.camera.fov = this.fov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    const rollTarget = rollTargetDeg(input.edgeAngleDeg, input.grounded);
+    this.rollDeg += (rollTarget - this.rollDeg) * Math.min(1, t.rollRate * dt);
+    this.camera.rotateZ((this.rollDeg * Math.PI) / 180);
   }
 
   setAspect(aspect: number): void {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
+  }
+
+  /** Diagnostics (CAM overlay row). */
+  get info(): { fovDeg: number; rollDeg: number } {
+    return { fovDeg: this.camera.fov, rollDeg: this.rollDeg };
+  }
+
+  /** Per-axis spring with its own vertical stiffness. */
+  private integrateAxis(
+    value: THREE.Vector3,
+    vel: THREE.Vector3,
+    target: THREE.Vector3,
+    stiffnessH: number,
+    stiffnessV: number,
+    dt: number,
+  ): void {
+    const axes: Array<['x' | 'y' | 'z', number]> = [
+      ['x', stiffnessH],
+      ['y', stiffnessV],
+      ['z', stiffnessH],
+    ];
+    for (const [axis, k] of axes) {
+      const r = springStep(value[axis], vel[axis], target[axis], k, CAMERA_TUNING.dampingRatio, dt);
+      value[axis] = r.value;
+      vel[axis] = r.velocity;
+    }
   }
 }

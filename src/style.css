@@ -148,6 +148,14 @@ body {
   color: #a5d8ff;
 }
 
+/* --- Speed lines overlay --- */
+.speed-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+
 /* --- Mode menu (pre-run) --- */
 .mode-menu {
   position: absolute;

@@ -85,6 +85,17 @@ Selecionada no menu pré-corrida (teclas 1/2 ou clique). A corrida nasce com o
 modo fixo na `Simulation` — **não existe troca durante a corrida**; `R` volta
 ao menu (estrutura herdada pelo futuro RunManager competitivo).
 
+## Percepção de movimento (P3.5 — render only)
+
+Câmera chase com spring/damper (vertical mais macio), look-ahead por
+velocidade, blend board↔velocidade (acima de ~12 m/s a câmera confia no
+movimento), collision avoidance por raycast injetado, FOV dinâmico (65°→80°
+com velocidade), roll sutil pelo edge (≤ ±5°) e antecipação de pouso no ar.
+Feedback provisório: vento procedural, shake/dip em impactos (|intensity| =
+|vy| pré-contato) e speed lines em alta velocidade — tudo desligável
+(**F6** vento · **F7** shake · **F8** speed lines · **F10** dip). Física
+intocada; curvas em `render/cameras/cameraTuning.ts`.
+
 ## Roadmap de gameplay (ordem de chegada prevista)
 
 1. Modelo físico do board (edge engagement, grip, carve/skid).

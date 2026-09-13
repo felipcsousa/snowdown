@@ -97,6 +97,18 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
       (com edge >2×); carve Pro preserva mais velocidade que Simple a 90°;
       mesma sequência de controles → mesmos estados nos dois modos.
 
+#### P3.5 — Percepção de movimento ✅ (2026-09-12)
+
+- [x] ChaseCamera: spring/damper crítico (vertical macio), look-ahead,
+      blend yaw↔velocidade, collision avoidance por probe injetada,
+      clearance de solo, FOV dinâmico (curva do milestone), roll ≤ ±5°,
+      antecipação de pouso sem snapping, shake/dip por impacto.
+- [x] Feedback provisório: vento procedural (WebAudio), speed lines
+      (canvas), landing impulse — intensidade ∝ dados, toggles F6/F7/F8/F10.
+- [x] Overlay: linhas CAM (fov/roll) e FEEDBACK (estado dos toggles).
+- [x] Captura de debug reproduzível a 30/60/90 km/h: fov 67,5/70,9/74,9°,
+      wind 0,029/0,117/0,264, lines 0/0/13% — física idêntica.
+
 #### P2 — restante (edge/pressão) ⬜
 
 - [ ] Edge angle + edge engagement contínuos.
