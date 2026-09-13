@@ -108,6 +108,11 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
 - [x] Overlay: linhas CAM (fov/roll) e FEEDBACK (estado dos toggles).
 - [x] Captura de debug reproduzível a 30/60/90 km/h: fov 67,5/70,9/74,9°,
       wind 0,029/0,117/0,264, lines 0/0/13% — física idêntica.
+- [x] FIX bug do horizonte: o spring do look herdava a rigidez vertical macia
+      da posição (k=1) e atrasava ~7,4 m na descida → câmera no horizonte
+      (erro de mira 13°→31° crescente). Look agora com mola uniforme + mira ao
+      longo da velocidade em terreno íngreme: erro estável ≤ 6,5°. Regressão
+      em ChaseCamera.test.ts.
 
 #### P2 — restante (edge/pressão) ⬜
 
