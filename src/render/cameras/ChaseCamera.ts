@@ -114,6 +114,18 @@ export class ChaseCamera {
     const laX = horizSpeed > 0.3 ? (input.velocity.x / horizSpeed) * la : 0;
     const laZ = horizSpeed > 0.3 ? (input.velocity.z / horizSpeed) * la : 0;
     this.tmpB.set(input.position.x + laX, input.position.y + 1.1, input.position.z + laZ);
+    // On steep terrain the flat look-ahead sits ABOVE the line of travel and
+    // the player sinks to the bottom of the frame — at speed, aim along the
+    // velocity instead so the view pitches with the slope.
+    if (speed > 1.5) {
+      const aimDist = t.behindDist * 0.8 + la;
+      this.tmpC.set(
+        input.position.x + (input.velocity.x / speed) * aimDist,
+        input.position.y + (input.velocity.y / speed) * aimDist,
+        input.position.z + (input.velocity.z / speed) * aimDist,
+      );
+      this.tmpB.lerp(this.tmpC, blendW);
+    }
     if (!input.grounded && input.airtimeSec > t.anticipationStartAir) {
       const w =
         smoothstep(input.airtimeSec, t.anticipationStartAir, t.anticipationFullAir) *
@@ -126,7 +138,9 @@ export class ChaseCamera {
       );
       this.tmpB.lerp(this.tmpC, w);
     }
-    this.integrateAxis(this.look, this.lookVel, this.tmpB, t.lookRate * t.lookRate, 1, dt);
+    // Look spring: UNIFORM stiffness on all axes — a soft Y here makes the
+    // view lag the player's descent and settle on the horizon (see ADR-014).
+    this.springUniform(this.look, this.lookVel, this.tmpB, t.lookRate * t.lookRate, dt);
 
     // --- impact shake (decaying jitter) and landing dip (spring) ---
     this.shakeAmp *= Math.exp(-t.shakeDecay * dt);
@@ -164,7 +178,8 @@ export class ChaseCamera {
     return { fovDeg: this.camera.fov, rollDeg: this.rollDeg };
   }
 
-  /** Per-axis spring with its own vertical stiffness. */
+  /** Per-axis spring with its own vertical stiffness (camera position only:
+   *  the softer Y is the deliberate vertical smoothing). */
   private integrateAxis(
     value: THREE.Vector3,
     vel: THREE.Vector3,
@@ -173,15 +188,41 @@ export class ChaseCamera {
     stiffnessV: number,
     dt: number,
   ): void {
-    const axes: Array<['x' | 'y' | 'z', number]> = [
-      ['x', stiffnessH],
-      ['y', stiffnessV],
-      ['z', stiffnessH],
-    ];
-    for (const [axis, k] of axes) {
-      const r = springStep(value[axis], vel[axis], target[axis], k, CAMERA_TUNING.dampingRatio, dt);
-      value[axis] = r.value;
-      vel[axis] = r.velocity;
-    }
+    this.springAxis(value, vel, 'x', target, stiffnessH, dt);
+    this.springAxis(value, vel, 'y', target, stiffnessV, dt);
+    this.springAxis(value, vel, 'z', target, stiffnessH, dt);
+  }
+
+  /** Spring with the same stiffness on every axis (look target). */
+  private springUniform(
+    value: THREE.Vector3,
+    vel: THREE.Vector3,
+    target: THREE.Vector3,
+    stiffness: number,
+    dt: number,
+  ): void {
+    this.springAxis(value, vel, 'x', target, stiffness, dt);
+    this.springAxis(value, vel, 'y', target, stiffness, dt);
+    this.springAxis(value, vel, 'z', target, stiffness, dt);
+  }
+
+  private springAxis(
+    value: THREE.Vector3,
+    vel: THREE.Vector3,
+    axis: 'x' | 'y' | 'z',
+    target: THREE.Vector3,
+    stiffness: number,
+    dt: number,
+  ): void {
+    const r = springStep(
+      value[axis],
+      vel[axis],
+      target[axis],
+      stiffness,
+      CAMERA_TUNING.dampingRatio,
+      dt,
+    );
+    value[axis] = r.value;
+    vel[axis] = r.velocity;
   }
 }
