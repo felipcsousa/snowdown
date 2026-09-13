@@ -95,17 +95,11 @@ export function randomInput(seed: number, jumpChance = 0.1): (tick: number) => I
   let previousJump = false;
   return () => {
     const jump = rng.next() < jumpChance;
-    const snapshot: InputSnapshot = {
-      seq: 0,
-      moveForward: rng.range(-1, 1),
-      moveRight: rng.range(-1, 1),
-      heelPressure: 0,
-      toePressure: 0,
-      jump,
-      jumpPressed: jump && !previousJump,
-      brake: 0,
-      tuck: 0,
-    };
+    const snapshot = createInputSnapshot(0);
+    snapshot.moveForward = rng.range(-1, 1);
+    snapshot.moveRight = rng.range(-1, 1);
+    snapshot.jump = jump;
+    snapshot.jumpPressed = jump && !previousJump;
     previousJump = jump;
     return snapshot;
   };

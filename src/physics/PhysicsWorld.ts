@@ -45,6 +45,20 @@ export interface RayHit {
 }
 
 /**
+ * Grid terrain for `createHeightfield`. Absolute world-Y heights on a uniform
+ * grid, row-major (`heights[row * cols + col]`), `row 0/col 0` at
+ * `(originX, originZ)`. Structurally a TerrainGrid minus the groomed mask.
+ */
+export interface HeightfieldDesc {
+  heights: Float32Array;
+  cols: number;
+  rows: number;
+  cellSize: number;
+  originX: number;
+  originZ: number;
+}
+
+/**
  * Port for the physics engine. The simulation depends on this interface only:
  * Rapier stays swappable and tests can run against a stub. Rapier owns
  * gravity, integration, collisions and spatial queries; our layer owns
@@ -62,5 +76,12 @@ export interface PhysicsWorld {
   applyImpulse(handle: BodyHandle, impulse: Vec3): void;
   /** Casts a ray; `exclude` skips a body (e.g. the caster itself). */
   raycast(origin: Vec3, dir: Vec3, maxDist: number, exclude?: BodyHandle): RayHit | null;
+  /**
+   * Adds static grid terrain (P7). Heights are absolute world Y. Implementations
+   * choose the collider representation (heightfield or trimesh); the raycast
+   * contract is that the surface matches bilinear sampling of the grid within
+   * cell-triangulation tolerance.
+   */
+  createTerrainCollider(desc: HeightfieldDesc): BodyHandle;
   dispose(): void;
 }

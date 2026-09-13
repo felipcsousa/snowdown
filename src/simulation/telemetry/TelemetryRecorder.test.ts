@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { TelemetryRecorder } from './TelemetryRecorder';
 import type { SimulationState } from '../state/SimulationState';
+import { createPisteTracking } from '../mountain/PisteTrackingSystem';
+import { createTransportState } from '../state/TransportState';
+import { createRunState } from '../state/RunState';
 
 function fakeState(
   tick: number,
@@ -34,7 +37,9 @@ function fakeState(
       boardUp: { x: 0, y: 1, z: 0 },
       ...overrides,
     },
-    run: { elapsedSec: tick / 60, started: true },
+    run: createRunState(),
+    piste: createPisteTracking(),
+    transport: createTransportState(),
   };
 }
 

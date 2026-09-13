@@ -1,0 +1,107 @@
+import type { Vec3 } from '../state/Vec3';
+
+/**
+ * Gameplay metadata of ONE mountain, independent of any geometry engine.
+ * This is the source of truth for pistes, lifts, spawns and regions —
+ * Three.js meshes and physics colliders are derived views (P7,
+ * docs/MOUNTAIN_SYSTEM.md). Today the graybox builder produces it locally;
+ * from the next milestone on, it can come from Blender-exported JSONs
+ * (docs/MOUNTAIN_BLENDER_CONTRACT.md) without touching any system.
+ */
+export interface MountainDefinition {
+  id: string;
+  name: string;
+  spawnPoints: SpawnPointDefinition[];
+  pistes: PisteDefinition[];
+  lifts: LiftDefinition[];
+  regions: RegionDefinition[];
+  /** Navigation signs (placeholder geometry) — presentation data with world placement. */
+  signs: SignDefinition[];
+}
+
+export type PisteDifficulty = 'green' | 'blue' | 'red' | 'black';
+
+/**
+ * A piste is SEMANTIC information over the world, not a corridor the player
+ * must stay in: entering/leaving is free and tracked, never enforced.
+ */
+export interface PisteDefinition {
+  id: string;
+  name: string;
+  difficulty: PisteDifficulty;
+  /** Approximate path of the piste over the terrain (world space, terrain-following y). */
+  centerline: Vec3[];
+  /** Groomed corridor full width, in meters. */
+  width: number;
+  /** Region that starts a run when crossed (usually near this piste's top). */
+  startRegionId: string;
+}
+
+export type LiftType = 'chairlift';
+
+/**
+ * Lift path is a world-space polyline. From the Blender pipeline it will come
+ * from a `LIFT_<id>` curve; the runtime only consumes the point list.
+ */
+export interface LiftDefinition {
+  id: string;
+  name: string;
+  type: LiftType;
+  /** Bottom → top polyline in world space (cable height, not seat height). */
+  path: Vec3[];
+  bottomStation: Vec3;
+  topStation: Vec3;
+  speedMetersPerSecond: number;
+  /** Region where the player may board (bottom station area). */
+  boardingRegionId: string;
+  /** Spawn used on disembark (top station exit). */
+  exitSpawnId: string;
+  /** Vertical seat offset below the cable path, in meters. */
+  seatDropM: number;
+}
+
+export type RegionKind = 'run-start' | 'run-finish' | 'lift-boarding';
+
+/** Circular trigger volume in world space (graybox; future formats may add oriented boxes). */
+export interface RegionDefinition {
+  id: string;
+  kind: RegionKind;
+  position: Vec3;
+  radius: number;
+}
+
+export interface SpawnPointDefinition {
+  id: string;
+  position: Vec3;
+  /** Initial heading in degrees; 0° faces −Z (the downhill convention). */
+  yawDeg: number;
+}
+
+export interface SignDefinition {
+  position: Vec3;
+  /** Facing in degrees, same convention as spawn yaw. */
+  yawDeg: number;
+  label: string;
+  difficulty: PisteDifficulty;
+}
+
+export function pisteById(
+  definition: MountainDefinition,
+  id: string | null,
+): PisteDefinition | null {
+  if (id === null) return null;
+  return definition.pistes.find((piste) => piste.id === id) ?? null;
+}
+
+export function liftById(definition: MountainDefinition, id: string | null): LiftDefinition | null {
+  if (id === null) return null;
+  return definition.lifts.find((lift) => lift.id === id) ?? null;
+}
+
+export function regionById(definition: MountainDefinition, id: string): RegionDefinition | null {
+  return definition.regions.find((region) => region.id === id) ?? null;
+}
+
+export function spawnById(definition: MountainDefinition, id: string): SpawnPointDefinition | null {
+  return definition.spawnPoints.find((spawn) => spawn.id === id) ?? null;
+}

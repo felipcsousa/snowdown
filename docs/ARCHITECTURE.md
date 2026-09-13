@@ -42,6 +42,13 @@ Three.js (apenas visualização)
 6. **Evitar abstração especulativa.** Interfaces pequenas e reais:
    `InputSnapshot`, `SimulationState`, `PlayerState`, `BoardState`, `RunState`,
    `PhysicsWorld`, (futuro) `RendererAdapter`.
+7. **A montanha é dado, não geometria (P7).** Pistes/lifts/regiões/spawns
+   vivem em `MountainDefinition` (dados puros) sobre UM mundo/UM terreno;
+   `loadLevel`/`switchScene` por pista não existe. A malha do terreno nunca
+   carrega regras — ver `MOUNTAIN_SYSTEM.md` e o contrato
+   `MOUNTAIN_BLENDER_CONTRACT.md`. Os sistemas (`PisteTrackingSystem`,
+   `RunSystem`, `LiftSystem`, `MountainSession`) consomem só a definition —
+   trocar a graybox por outra montanha não os toca (swap test).
 
 ## Mapa de módulos
 
@@ -50,16 +57,19 @@ Three.js (apenas visualização)
 | `src/app/GameApp.ts`                  | Composição e main loop (accumulator, steps, alpha, UI). Sem regras de gameplay.                                                |
 | `src/simulation/Simulation.ts`        | Estado autoritativo; `step()` avança um tick fixo.                                                                             |
 | `src/simulation/SimulationClock.ts`   | Accumulator de timestep fixo + proteção contra spiral of death.                                                                |
-| `src/simulation/state/*`              | Tipos puros serializáveis (`SimulationState`, `PlayerState`, `BoardState`, `RunState`, `InputSnapshot`, `Vec3`, interpolação). |
+| `src/simulation/state/*`              | Tipos puros serializáveis (`SimulationState`, `PlayerState`, `BoardState`, `RunState`, `TransportState`, `InputSnapshot`, `Vec3`, interpolação). |
 | `src/simulation/systems/*`            | Sistemas de gameplay (locomoção, setup do mundo).                                                                              |
+| `src/simulation/mountain/*`           | Camada de dados da montanha (`MountainDefinition`, `TerrainGrid`, `PisteTrackingSystem`, `LiftPath`, `LiftSystem`, graybox).    |
+| `src/simulation/runs/*`               | Máquina de estados de run + stats + rota (`RunSystem`, `RunStats`, `RunRoute`).                                                |
+| `src/simulation/session/*`            | `MountainSession`: acumulação entre runs (app-side).                                                                           |
 | `src/simulation/Rng.ts`               | PRNG determinístico (mulberry32) com seed.                                                                                     |
 | `src/simulation/config.ts`            | Constantes de simulação (Hz, limites, tuning).                                                                                 |
-| `src/physics/PhysicsWorld.ts`         | Port da engine de física (interface).                                                                                          |
-| `src/physics/RapierPhysicsAdapter.ts` | Único arquivo que conhece Rapier.                                                                                              |
+| `src/physics/PhysicsWorld.ts`         | Port da engine de física (interface, incl. `createTerrainCollider`).                                                           |
+| `src/physics/RapierPhysicsAdapter.ts` | Único arquivo que conhece Rapier (terreno = trimesh do grid).                                                                  |
 | `src/input/*`                         | Dispositivos → `InputSnapshot`. Bordas de eventos (edges) calculadas na amostragem.                                            |
-| `src/render/*`                        | Three.js: cena, luzes, avatar, terreno, câmera chase, interpolação visual.                                                     |
-| `src/ui/Hud.ts`                       | HUD DOM (dumb view; GameApp monta os valores).                                                                                 |
-| `src/diagnostics/*`                   | FPS/frame times, overlay de debug (F3).                                                                                        |
+| `src/render/*`                        | Three.js: cena, luzes, avatar, terreno, lift, placas, câmera chase, interpolação visual.                                       |
+| `src/ui/*`                            | HUD, ModeMenu, ResultOverlay (dumb views; GameApp monta os valores).                                                           |
+| `src/diagnostics/*`                   | FPS/frame times, overlay de debug (F3), debug view da montanha (F2).                                                           |
 | `src/assets/*`                        | Manifest + carregador (GLB/texturas).                                                                                          |
 
 ## Main loop (GameApp)

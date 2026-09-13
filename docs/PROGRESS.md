@@ -1,6 +1,6 @@
 # Progresso
 
-Data da última atualização: 2026-09-12
+Data da última atualização: 2026-09-13
 
 ## Milestones
 
@@ -114,6 +114,53 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
       longo da velocidade em terreno íngreme: erro estável ≤ 6,5°. Regressão
       em ChaseCamera.test.ts.
 
+#### P7 — Montanha contínua (vertical slice) ✅ (2026-09-13)
+
+> **Mudança de direção de produto:** a sequência de "corridas/fases"
+> independentes virou UMA montanha contínua navegável. O loop alvo:
+> topo → escolher linha → descer → run → stats → lift → topo → nova run,
+> sem reload, sem troca de scene, sem menu de level select. O restante do P2
+> (edge/pressão) segue na fila, agora em cima deste mundo.
+
+- [x] Camada de dados `src/simulation/mountain/` (sem Three.js): `MountainDefinition`
+      (pistes/lifts/regions/spawns/signs) + `TerrainGrid` assado (heights +
+      máscara groomed). Three.js/render consomem; nunca definem.
+- [x] Montanha graybox (~1,4 × 1,7 km, 520 m vertical): função analítica de
+      altura + grooming por corredor; summit, mid ridge, base; BLUE A (22 m,
+      suave), RED A (14 m, hairpins), BLACK A (8 m, íngreme + compressão +
+      kicker); bacia freeride off-piste BLUE↔RED; 1 chairlift com path próprio.
+- [x] `PhysicsWorld.createTerrainCollider` (port): Rapier implementa com
+      **trimesh** construída do grid (semântica exata; heightfield nativo
+      sondado empiricamente e descartado — ADR-015); StubPhysicsWorld amostra
+      bilinear (testes de montanha sem WASM).
+- [x] `PisteTrackingSystem`: currentPisteId/nearestPisteId/distance/offPiste
+      com hysteresis e busca incremental por segmentos (seam p/ spatial index).
+- [x] `RunState` v2 {status IDLE/RUNNING/FINISHED, index, startTick,
+      finishTick, elapsedTicks} + `RunSystem` (regiões start/finish, stats por
+      tick: tempo, distância, vertical, max/avg speed, carve/skid, airtime,
+      falls; rota `RunRoute` piste→off-piste→piste; CompletedRun outbox).
+- [x] `LiftSystem` (RIDING → LIFT_BOARDING → ON_LIFT → DISEMBARKING): chairs
+      por fase ao longo do `LiftPath` (arc-length), embarque na zona com F
+      (gamepad Y) + grounded + < 4 m/s, subida kinemática (sem física de
+      prancha), desembarque no exit spawn com vel baixa, dev controls G (1x↔4x)
+      e H (skip) **no stream de input** (replayable).
+- [x] InputSnapshot v4: interact/interactPressed/liftSpeedToggle/liftSkipToTop.
+- [x] Render: malha do terreno (vertex colors: altitude + inclinação + tint de
+      pista), lift (cabo, torres, estações, cadeiras InstancedMesh), placas
+      ← BLUE / ↓ RED / → BLACK (canvas), fog/far ampliados, debug view F2
+      (centerlines, largura, regiões, lift path).
+- [x] UI: `ResultOverlay` não bloqueante (stats + ROUTE, Enter/fecha), HUD com
+      RUN/PISTE/prompt de embarque, sessão `MountainSession` (runs, lifts,
+      totais) sem persistência.
+- [x] Loop de aceitação (§31) — spawn topo → blue → off-piste → red → finish →
+      stats → lift (F) → topo (G/H) → black → 2ª run → stats: **sem reload,
+      sem scene swap, sem menu** (R continua como escape explícito de dev).
+- [x] Swap test (§32): mesmo script data-driven em 2 montanhas sintéticas
+      diferentes → mesmas transições; nenhum sistema acoplado ao graybox.
+- [x] Testes: 146 no total (tracking, run/route/stats, lift, session, swap,
+      integração Simulation+montanha com Stub, contrato trimesh×sampler no
+      Rapier). Docs: MOUNTAIN_SYSTEM.md + MOUNTAIN_BLENDER_CONTRACT.md.
+
 #### P2 — restante (edge/pressão) ⬜
 
 - [ ] Edge angle + edge engagement contínuos.
@@ -121,11 +168,11 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
 - [ ] Sidecut → raio de curva modelado.
 - [ ] Pressão longitudinal e pop por pressão.
 
-### P3 — Run/Score e conteúdo ⬜
+### P3 — Run/Score e conteúdo ⬜ (parcialmente coberto pelo P7)
 
-- [ ] Percurso, checkpoints, tempo, score.
-- [ ] Terreno real (heightfield/trimesh) + snow conditions.
-- [ ] Asset pipeline com GLB real + compressão.
+- [x] ~~Terreno real (heightfield/trimesh)~~ — grid assado + trimesh (P7); falta GLB real.
+- [ ] Score final (RunStats já existe, fórmula não).
+- [ ] Snow conditions por setor; asset pipeline com GLB + compressão.
 
 ### P4 — Multiplayer/replay ⬜
 
@@ -138,5 +185,12 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
   tela de loading (ADR-001).
 - Replay por tick ainda não é exigido; stream atual é por frame (ADR-005).
 - Modo degradado 30 FPS e resolução adaptável são planos (PERFORMANCE.md).
-- `StubPhysicsWorld` ignora rotação de corpos — cenários com encosta rodam
-  contra o Rapier (ver header do stub).
+- `StubPhysicsWorld` ignora rotação de corpos e amostra o terreno bilinear —
+  cenários com encosta/contato fino rodam contra o Rapier (ver header do stub).
+- Montanha graybox é **conteúdo descartável** (MOUNTAIN_SYSTEM.md): os
+  sistemas definitivos são os consumidores de `MountainDefinition`.
+- Grooming dos corredores é O(células×amostras) por pista no bake (~centenas
+  de ms no boot com cellSize 5 m) — aceitável no graybox; revisar quando o
+  terreno vier de GLB.
+- Sombras do sol seguem o jogador com frustum ±45 m — funciona, mas em
+  vista do summit o terreno distante fica sem sombra (aceito no graybox).

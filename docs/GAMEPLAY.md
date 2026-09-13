@@ -81,9 +81,47 @@ autos desligados. Dominar = carves limpos, menos scrub, linhas mais rápidas.
 
 ### Troca de modo
 
-Selecionada no menu pré-corrida (teclas 1/2 ou clique). A corrida nasce com o
-modo fixo na `Simulation` — **não existe troca durante a corrida**; `R` volta
-ao menu (estrutura herdada pelo futuro RunManager competitivo).
+Selecionada no menu pré-corrida (teclas 1/2 ou clique). A sessão nasce com o
+modo fixo na `Simulation` — **não existe troca durante a sessão**; `R` volta
+ao menu (escape explícito de dev — o loop da montanha NUNCA passa por menu;
+ver P7).
+
+## Montanha contínua (P7 — o loop principal)
+
+UMA montanha, UM mundo, UM terreno — sem levels, sem troca de scene, sem
+menu entre runs. Detalhes técnicos em `MOUNTAIN_SYSTEM.md`.
+
+```text
+TOPO → escolher linha (espacial: ← BLUE · ↓ RED · → BLACK)
+  → DESCER → cruzar finish → ver stats (overlay não bloqueante)
+  → continuar deslizando até o lift → embarcar (F / Y)
+  → subir → desembarcar no topo → nova linha → nova run
+```
+
+- **Run** começa ao cruzar uma região `run-start` (tick-based, sem relógio de
+  parede) e congela ao cruzar o `run-finish` comum na base — o personagem
+  segue deslizando.
+- **Run ≠ piste**: a rota real (blue → off-piste → red) é registrada e
+  exibida no resultado. Sair da pista é livre; nada teleporta de volta.
+- **Stats da run**: tempo, distância, vertical, max/avg speed, clean carve,
+  skid, airtime, falls. Score final vem depois.
+- **Sessão** acumula runs, lifts e totais enquanto a página viver.
+
+### Controles do mundo (além do ride)
+
+| Ação                          | Teclado | Gamepad |
+| ----------------------------- | ------- | ------- |
+| Embarcar no lift (na zona)    | `F`     | Y       |
+| Velocidade do lift 1x ↔ 4x    | `G`     | —       |
+| Skip to top (dev, mesmo mundo)| `H`     | —       |
+
+### Conteúdo atual (graybox descartável)
+
+- Summit (556 m) com 3 linhas: **BLUE A** (22 m, suave), **RED A** (14 m,
+  hairpins), **BLACK A** (8 m, íngreme + compressão + kicker).
+- Bacia **freeride** off-piste ligando blue↔red (atalho registrado na rota).
+- **Chairlift** base→summit (F embarca; G/H são controles de dev).
+- **F2** desenha o mapa debug no mundo (centerlines, regiões, lift path).
 
 ## Percepção de movimento (P3.5 — render only)
 
@@ -98,9 +136,8 @@ intocada; curvas em `render/cameras/cameraTuning.ts`.
 
 ## Roadmap de gameplay (ordem de chegada prevista)
 
-1. Modelo físico do board (edge engagement, grip, carve/skid).
-2. Câmera e sensação de descida (inclinação de pista, gravidade alinhada).
-3. Run/Score: tempo, checkpoints, pontos por linha/trick.
-4. Modo Simple completo sobre o modelo físico.
-5. Exposição gradual do modo Pro.
-6. Terreno real (heightfield/trimesh), snow conditions.
+1. Modelo físico do board (edge engagement, grip, carve/skid — restante do P2).
+2. El Colorado real: `terrain.glb` + JSONs (contrato MOUNTAIN_BLENDER_CONTRACT.md).
+3. Score final sobre `RunStats` (combo, pontos por linha/trick).
+4. Terreno/setores com snow conditions; asset pipeline GLB + compressão.
+5. Exposição gradual do modo Pro + tutoriais espaciais no mundo.

@@ -32,8 +32,12 @@ describe('InputManager', () => {
       [
         'brake',
         'heelPressure',
+        'interact',
+        'interactPressed',
         'jump',
         'jumpPressed',
+        'liftSkipToTop',
+        'liftSpeedToggle',
         'moveForward',
         'moveRight',
         'seq',

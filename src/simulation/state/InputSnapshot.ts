@@ -6,6 +6,10 @@
  * v3 (P3): analog controls for the two-controller layout. Brake/tuck are
  * amounts in 0..1; heel/toe pressures 0..1; moveForward is the front/back
  * weight axis (−1 nose … +1 tail); moveRight is steering/lean (−1..1).
+ *
+ * v4 (P7): discrete world actions — interact (board a lift) and dev lift
+ * cable controls — with edge detection, so the continuous-mountain loop is
+ * fully replayable.
  */
 import type { Vec3 } from './Vec3';
 
@@ -28,6 +32,14 @@ export interface InputSnapshot {
   jump: boolean;
   /** Edge-detected press: true only on the transition to pressed. */
   jumpPressed: boolean;
+  /** Interact held (board a lift when in a boarding zone). */
+  interact: boolean;
+  /** Edge-detected interact press. */
+  interactPressed: boolean;
+  /** Edge-detected dev toggle of lift cable speed (1x ↔ 4x). */
+  liftSpeedToggle: boolean;
+  /** Edge-detected dev skip of the current lift ride to the top. */
+  liftSkipToTop: boolean;
 }
 
 export function createInputSnapshot(seq = 0): InputSnapshot {
@@ -41,6 +53,10 @@ export function createInputSnapshot(seq = 0): InputSnapshot {
     tuck: 0,
     jump: false,
     jumpPressed: false,
+    interact: false,
+    interactPressed: false,
+    liftSpeedToggle: false,
+    liftSkipToTop: false,
   };
 }
 

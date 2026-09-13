@@ -12,6 +12,12 @@ import { GroundProbeSystem } from './systems/GroundProbeSystem';
 import { DEFAULT_TUNING, type SnowboardTuning } from './tuning/SnowboardTuning';
 import { ASSIST_BY_MODE, type AssistSettings, type ControlMode } from './controls/ControlTypes';
 import { ControlIntentResolver } from './controls/ControlIntentResolver';
+import type { MountainDefinition } from './mountain/MountainDefinition';
+import { PisteTrackingSystem, createPisteTracking } from './mountain/PisteTrackingSystem';
+import { RunSystem } from './runs/RunSystem';
+import { LiftSystem } from './mountain/LiftSystem';
+import { createRunState } from './state/RunState';
+import { createTransportState } from './state/TransportState';
 
 export type WorldSetup = (physics: PhysicsWorld) => ArenaHandles;
 
@@ -28,6 +34,13 @@ export interface SimulationOptions {
   controlMode?: ControlMode;
   /** Assist overrides; defaults come from the mode preset. */
   assist?: AssistSettings;
+  /**
+   * Mountain semantics (P7): pistes/lifts/regions/spawns over ONE world.
+   * Absent → all mountain systems stay inert (bootstrap arenas, scenarios).
+   * Swapping the graybox for another mountain never touches the systems —
+   * they consume only this definition (docs/MOUNTAIN_SYSTEM.md).
+   */
+  mountain?: MountainDefinition;
 }
 
 /**
@@ -35,8 +48,9 @@ export interface SimulationOptions {
  * state and depends only on the PhysicsWorld port — never on the DOM or on
  * Three.js (docs/ARCHITECTURE.md).
  *
- * Per tick: snowboard physics (velocity shaping) → Rapier integrate →
- * ground probe → state readback. See docs/PHYSICS.md for the model.
+ * Per tick: snowboard physics (velocity shaping) → physics integrate →
+ * ground probe → mountain systems (piste tracking, run, lift) → state
+ * readback. See docs/PHYSICS.md and docs/MOUNTAIN_SYSTEM.md.
  */
 export class Simulation {
   readonly fixedDt: number;
@@ -64,6 +78,10 @@ export class Simulation {
     brake: 0,
     pop: false,
   };
+  /** Mountain systems; null when no mountain definition was provided. */
+  readonly pisteTracker: PisteTrackingSystem | null = null;
+  readonly runSystem: RunSystem | null = null;
+  readonly liftSystem: LiftSystem | null = null;
 
   constructor(options: SimulationOptions) {
     this.fixedDt = options.fixedDt ?? FIXED_DT;
@@ -77,6 +95,12 @@ export class Simulation {
     this.playerHandle = arena.player;
     this.snowboard = new SnowboardPhysicsSystem(this.physics, arena.player, tuning);
     this.probe = new GroundProbeSystem(this.physics, arena.player, tuning);
+
+    if (options.mountain) {
+      this.pisteTracker = new PisteTrackingSystem(options.mountain);
+      this.runSystem = new RunSystem(options.mountain);
+      this.liftSystem = new LiftSystem(options.mountain, this.physics, arena.player);
+    }
 
     this.curr = this.makeInitialState(arena.spawn);
     this.prev = this.makeInitialState(arena.spawn);
@@ -125,13 +149,20 @@ export class Simulation {
     const { curr, prev } = this;
     copyState(prev, curr);
 
-    const controls = this.resolver.resolve(
-      this.intentFromInput(),
-      this.controlMode,
-      this.assist,
-      this.fixedDt,
-    );
-    this.snowboard.update(controls, this.fixedDt, curr.player);
+    // Snowboard controls only while RIDING; the lift carries the player
+    // kinematically (P7 §19).
+    const riding = curr.transport.status === 'RIDING';
+    if (riding) {
+      const controls = this.resolver.resolve(
+        this.intentFromInput(),
+        this.controlMode,
+        this.assist,
+        this.fixedDt,
+      );
+      this.snowboard.update(controls, this.fixedDt, curr.player);
+    } else {
+      this.zeroIntent();
+    }
     this.physics.step(this.fixedDt);
 
     const pos = this.physics.getTranslation(this.playerHandle);
@@ -146,8 +177,44 @@ export class Simulation {
     this.probe.sense(curr.player.position, this.fixedDt, curr.player);
 
     curr.tick = prev.tick + 1;
-    curr.run.elapsedSec = prev.run.elapsedSec + this.fixedDt;
-    curr.run.started = true;
+
+    if (this.liftSystem && this.runSystem && this.pisteTracker) {
+      const wasRiding = riding;
+      const tracking = this.pisteTracker.update(curr.player.position.x, curr.player.position.z);
+      copyTracking(curr.piste, tracking);
+      this.runSystem.update(curr.run, prev.player, curr.player, tracking, curr.tick, this.fixedDt);
+      this.liftSystem.update(curr.tick, this.fixedDt, curr.player, this.liftInput(), curr.run);
+      copyTransport(curr.transport, this.liftSystem.transport);
+
+      const ridingNow = curr.transport.status === 'RIDING';
+      if (ridingNow !== wasRiding) {
+        // Assist pressure state doesn't survive a lift round trip.
+        this.resolver.reset();
+      }
+      if (!ridingNow) {
+        // Suspended above the ground: not real airtime.
+        curr.player.airtimeSec = 0;
+      }
+    }
+  }
+
+  private liftInput() {
+    const i = this.currentInput;
+    return {
+      interactPressed: i.interactPressed,
+      liftSpeedToggle: i.liftSpeedToggle,
+      liftSkipToTop: i.liftSkipToTop,
+    };
+  }
+
+  private zeroIntent(): void {
+    this.intent.steering = 0;
+    this.intent.heelEdge = 0;
+    this.intent.toeEdge = 0;
+    this.intent.frontBackWeight = 0;
+    this.intent.tuck = 0;
+    this.intent.brake = 0;
+    this.intent.pop = false;
   }
 
   private makeInitialState(spawn: Vec3): SimulationState {
@@ -178,7 +245,9 @@ export class Simulation {
         boardLateral: { x: 1, y: 0, z: 0 },
         boardUp: { x: 0, y: 1, z: 0 },
       },
-      run: { elapsedSec: 0, started: false },
+      run: createRunState(),
+      piste: createPisteTracking(),
+      transport: createTransportState(),
     };
   }
 }
@@ -209,8 +278,39 @@ function copyState(dst: SimulationState, src: SimulationState): void {
   copyVec(d.boardForward, p.boardForward);
   copyVec(d.boardLateral, p.boardLateral);
   copyVec(d.boardUp, p.boardUp);
-  dst.run.elapsedSec = src.run.elapsedSec;
-  dst.run.started = src.run.started;
+  dst.run.status = src.run.status;
+  dst.run.index = src.run.index;
+  dst.run.startTick = src.run.startTick;
+  dst.run.finishTick = src.run.finishTick;
+  dst.run.elapsedTicks = src.run.elapsedTicks;
+  dst.piste.currentPisteId = src.piste.currentPisteId;
+  dst.piste.nearestPisteId = src.piste.nearestPisteId;
+  dst.piste.distanceFromCenterline = src.piste.distanceFromCenterline;
+  dst.piste.insideKnownPiste = src.piste.insideKnownPiste;
+  dst.piste.offPiste = src.piste.offPiste;
+  dst.transport.status = src.transport.status;
+  dst.transport.liftId = src.transport.liftId;
+  dst.transport.speedScale = src.transport.speedScale;
+}
+
+function copyTracking(
+  dst: SimulationState['piste'],
+  src: Readonly<SimulationState['piste']>,
+): void {
+  dst.currentPisteId = src.currentPisteId;
+  dst.nearestPisteId = src.nearestPisteId;
+  dst.distanceFromCenterline = src.distanceFromCenterline;
+  dst.insideKnownPiste = src.insideKnownPiste;
+  dst.offPiste = src.offPiste;
+}
+
+function copyTransport(
+  dst: SimulationState['transport'],
+  src: Readonly<SimulationState['transport']>,
+): void {
+  dst.status = src.status;
+  dst.liftId = src.liftId;
+  dst.speedScale = src.speedScale;
 }
 
 function copyVec(dst: Vec3, src: Vec3): void {

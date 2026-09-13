@@ -1,0 +1,114 @@
+# Mountain System (P7)
+
+A montanha é **UM mundo, UM espaço, UM terreno**. Pistas, lifts e regiões são
+informação semântica sobre esse mundo — nunca "levels". Não existe
+`loadLevel("blue-run")`: o jogador se desloca pelo mesmo espaço o tempo todo.
+
+## Camadas
+
+```text
+MountainDefinition (dados puros, TS)
+        │  fonte da verdade de gameplay metadata
+        ├── Simulation (PisteTrackingSystem, RunSystem, LiftSystem)
+        ├── Renderer   (malha do terreno, lift, placas, debug view)
+        └── Testes     (scripts data-driven, swap test)
+TerrainGrid (heights + groomed assados)
+        │  fonte da verdade da superfície
+        ├── PhysicsWorld.createTerrainCollider  (trimesh no Rapier)
+        └── buildTerrainMesh (vertex colors)
+```
+
+- `MountainDefinition` **não** vive em Three.js e nunca derivará de meshes.
+- O terreno graybox é **descartável**; os sistemas consumidores **não**.
+- Trocar `buildGrayboxMountain()` por `ElColoradoMountain` (GLB + JSONs) não
+  pode exigir mudanças em Simulation/Controller/RunSystem/PisteTracking/
+  LiftSystem/MountainSession — o swap test (`tests/mountainSwap.test.ts`)
+  trava esse contrato.
+
+## MountainDefinition
+
+```ts
+{
+  id, name,
+  spawnPoints: [{ id, position, yawDeg }],
+  pistes: [{ id, name, difficulty: green|blue|red|black,
+             centerline: Vec3[], width, startRegionId }],
+  lifts: [{ id, name, type: 'chairlift', path: Vec3[],
+            bottomStation, topStation, speedMetersPerSecond,
+            boardingRegionId, exitSpawnId, seatDropM }],
+  regions: [{ id, kind: run-start|run-finish|lift-boarding,
+              position, radius }],
+  signs: [{ position, yawDeg, label, difficulty }],
+}
+```
+
+## Pistas são semânticas, não paredes
+
+`PisteTrackingSystem` responde por tick: `currentPisteId`, `nearestPisteId`,
+`distanceFromCenterline`, `insideKnownPiste`, `offPiste`. Distância
+ponto→segmento sobre a centerline (XZ), busca incremental com cache do
+segmento + hysteresis de entrada (meia-largura) e saída (meia-largura + 4 m).
+Sair da pista nunca teleporta nem bloqueia.
+
+## Uma run ≠ uma piste
+
+A run é a descida que o jogador **realmente** fez:
+
+```text
+BLUE A → OFF-PISTE → RED A
+```
+
+- `RunState { status: IDLE|RUNNING|FINISHED, index, startTick, finishTick,
+  elapsedTicks }` — 100% tick-based (nunca `Date.now()`).
+- Começa ao cruzar uma região `run-start`; congela numa `run-finish` comum
+  perto da base. **Congelar stats ≠ congelar física**: o jogador continua
+  deslizando até o lift.
+- `RunStats`: tempo, distância, vertical, max/avg speed, clean carve, skid,
+  airtime, falls (impacto de pouso ≥ 8,5 m/s). Score final vem depois.
+- `RunRoute` registra a sequência piste/off-piste com hysteresis.
+- Embarcar no lift com run RUNNING **cancela** a run (lift não é descida).
+
+## Lift
+
+- `LiftPath`: polilinha com parametrização por arco (posição/tangente por s).
+- Cadeiras: fases igualmente espaçadas (`len/chairCount`) avançadas por
+  `cableDistance` (metros integrados a `speed × speedScale`).
+- FSM: `RIDING → LIFT_BOARDING (~1,2 s, zera velocidade) → ON_LIFT (player
+  segue a cadeira kinematicamente: setTranslation/setLinvel por tick; física
+  da prancha suspensa; airtime zerado) → DISEMBARKING (1 tick) → RIDING`.
+- Embarque: dentro da região de embarque + `interactPressed` (F / gamepad Y)
+  + grounded + velocidade horizontal < 4 m/s.
+- Desembarque: a 2 m do fim do path → teleporta ao `exitSpawn` (yaw do spawn,
+  ~2 m/s na direção de saída). Skip (H) e velocidade 1x↔4x (G) são **edges no
+  InputSnapshot** → replayáveis.
+- A subida é física no mesmo mundo: câmera, terrain e chairs visíveis.
+
+## Sessão
+
+`MountainSession` (app-side) acumula `runs: CompletedRun[]`, `liftsTaken` e
+totais (distância/vertical/airtime/falls). Nada persiste em servidor ainda.
+
+## Graybox (placeholder consciente)
+
+`buildGrayboxMountain({ cellSize })`:
+- Função analítica de altura (perfil da crista por estações + cúpula + fea-
+  tures: headwall/compressão do black, bacia freeride, platôs, contenção).
+- Grooming: reamostragem da centerline a 4 m, suavização, clamp de descida
+  estrita, kicker do black; mistura na malha dentro de `width/2 + 12 m` e
+  máscara `groomed` (índice da pista → tint visual/debug).
+- Layout: summit (556 m) → BLUE/RED/BLACK → mid ridge (300 m) → base (40 m);
+  lift na crista leste (path a +12 m do terreno, seat −4 m).
+- Regiões: 3 starts, finish comum, boarding. Signs ← BLUE ↓ RED → BLACK.
+
+## Debug
+
+- **F2**: centerlines por dificuldade, bordas de largura, anéis de região,
+  lift path no mundo.
+- HUD: RUN (#/tempo/status), PISTE (atual/mais próxima/distância), prompt de
+  embarque, TRANSPORT e SESSION no overlay (F3).
+
+## Contrato com o Blender
+
+Ver `docs/MOUNTAIN_BLENDER_CONTRACT.md` — o runtime já consome exatamente os
+dados que o export futuro produzirá (`pistes.json`, `lifts.json`,
+`gameplay.json` + `terrain.glb`).

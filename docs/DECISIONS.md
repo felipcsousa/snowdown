@@ -210,3 +210,71 @@ adicionadas no fim; não reescreva entradas antigas.
   registra a assinatura a 30/60/90 km/h — FOV 67,5/70,9/74,9°, wind
   0,029/0,117/0,264, speed lines 0/0/13% — provando percepção distinta com a
   mesma física. Ajustes de feel são curvas em um arquivo, viram diff de teste.
+
+## ADR-015 — Terreno do mundo = grid assado → trimesh do próprio grid
+
+- **Status:** aceita (2026-09-13)
+- **Contexto:** a montanha contínua (P7) precisa de terreno arbitrário
+  rideável (off-piste incluído). O heightfield nativo do Rapier foi sondado
+  empiricamente (grades assimétricas, permutação completa 3×3/4×3) e as
+  convenções de índice/eixo do binding **não fecharam** com a semântica
+  documentada — inaceitável para um contrato sampler×collider exato, do qual
+  dependem GroundProbe, câmera e testes.
+- **Decisão:** `PhysicsWorld.createTerrainCollider(desc)` recebe o grid
+  (row-major, Y absoluto); o Rapier implementa com **trimesh construída do
+  grid** (vértices/índices nossos, triangulação fixa a–c–b / b–c–d,
+  `FIX_INTERNAL_EDGES`); o `StubPhysicsWorld` amostra bilinear + normais por
+  diferenças centrais. O teste de contrato (`Heightfield.test.ts`) valida
+  nós exatos e tolerância sub-célula em pontos arbitrários.
+- **Consequências:** a mesma triangulação alimenta a malha de render
+  (sombras fiéis); o futuro `terrain.glb` naturalmente vira trimesh — o port
+  já tem a forma certa. Custo: ~190k tris no graybox (estático, BVH do
+  Rapier — OK no boot ~centenas de ms).
+
+## ADR-016 — MountainDefinition: a montanha é dado, não level
+
+- **Status:** aceita (2026-09-13)
+- **Decisão:** pistas, lifts, regiões e spawns são `MountainDefinition`
+  (dados puros em `src/simulation/mountain/`, sem Three.js) sobre UM mundo/
+  UM terreno. `PisteTrackingSystem`, `RunSystem`, `LiftSystem` e
+  `MountainSession` consomem **só a definition**; o terreno graybox é
+  conteúdo descartável gerado por `buildGrayboxMountain()` (função analítica
+  → `TerrainGrid` assado → collider trimesh + malha render). Swap test
+  (`tests/mountainSwap.test.ts`) roda o mesmo script data-driven em duas
+  montanhas sintéticas e exige transições idênticas.
+- **Consequências:** El Colorado (GLB + JSONs, ver
+  MOUNTAIN_BLENDER_CONTRACT.md) entra como um novo produtor de definition,
+  sem tocar sistemas. Pistas são semânticas com hysteresis — nunca paredes.
+
+## ADR-017 — Lift: FSM de transporte no tick, física da prancha suspensa
+
+- **Status:** aceita (2026-09-13)
+- **Decisão:** `RIDING → LIFT_BOARDING (~1,2 s) → ON_LIFT → DISEMBARKING
+  (1 tick) → RIDING` vive no `LiftSystem` stepped dentro de
+  `Simulation.step`. Enquanto não-RIDING o resolver/snowboard não rodam; o
+  player segue a cadeira por `setTranslation`/`setLinvel` (kinemático,
+  velocidade = tangente do path) e `airtimeSec` é zerado (não é ar real).
+  Cadeiras = fases igualmente espaçadas sobre `LiftPath` (arc-length)
+  avançadas por `cableDistance` (m integrados a `speed × speedScale`).
+  Dev controls (G 1x↔4x, H skip) são **edges no InputSnapshot v4** — o
+  stream de replay continua autocontido; embarque (F / gamepad Y) exige
+  zona + grounded + < 4 m/s; skip e speedScale afetam o cabo todo
+  (comportamento dev honesto, sem física de cabo).
+- **Consequências:** embarcar cancela run RUNNING (lift não é descida);
+  desembarque é spawn do definition (exit spawn, yaw e ~2 m/s de saída) —
+  nunca teleporte entre scenes.
+
+## ADR-018 — Run contínua por regiões; sessão acumula fora do estado por tick
+
+- **Status:** aceita (2026-09-13)
+- **Decisão:** `RunState` v2 `{status: IDLE|RUNNING|FINISHED, index,
+  startTick, finishTick, elapsedTicks}` vive no `SimulationState` (escalars,
+  copiados no prev/curr); acumuladores variáveis (stats detalhados, rota)
+  ficam no `RunSystem` (fora do copyState). Run inicia ao cruzar região
+  `run-start` e congela em `run-finish` comum — **congelar stats não congela
+  física**. Runs finalizadas vão para um outbox `completed: CompletedRun[]`
+  drenado pelo GameApp por frame, que alimenta `ResultOverlay` e
+  `MountainSession` (app-side, sem persistência). Timestamps: só ticks.
+- **Consequências:** zero `Date.now()` no competitivo; rota
+  `piste → off-piste → piste` com hysteresis reflete a descida real
+  (run ≠ piste, P7 §6); HUD lê `run.status/elapsedTicks` diretamente.

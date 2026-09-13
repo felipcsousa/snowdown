@@ -10,6 +10,11 @@ export interface RawActions {
   brake: number;
   tuck: number;
   jump: boolean;
+  /** Contextual interaction (board a lift) — P7. */
+  interact: boolean;
+  /** Dev lift controls (cable speed / skip to top) — replayable via input stream. */
+  liftSpeedToggle: boolean;
+  liftSkipToTop: boolean;
 }
 
 export interface InputSource {
@@ -27,6 +32,9 @@ export function zeroActions(): RawActions {
     brake: 0,
     tuck: 0,
     jump: false,
+    interact: false,
+    liftSpeedToggle: false,
+    liftSkipToTop: false,
   };
 }
 
@@ -38,6 +46,9 @@ export function isActionsActive(actions: RawActions): boolean {
     actions.toePressure > 0.01 ||
     actions.brake > 0.01 ||
     actions.tuck > 0.01 ||
-    actions.jump
+    actions.jump ||
+    actions.interact ||
+    actions.liftSpeedToggle ||
+    actions.liftSkipToTop
   );
 }

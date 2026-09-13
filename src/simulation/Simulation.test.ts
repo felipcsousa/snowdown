@@ -1,27 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { Simulation } from './Simulation';
 import { StubPhysicsWorld } from '../../tests/helpers/StubPhysicsWorld';
-import { FIXED_DT, PLAYER_HALF_EXTENT } from './config';
+import { PLAYER_HALF_EXTENT } from './config';
 import { DEFAULT_TUNING } from './tuning/SnowboardTuning';
 import { Rng } from './Rng';
-import type { InputSnapshot } from './state/InputSnapshot';
+import { createInputSnapshot, type InputSnapshot } from './state/InputSnapshot';
 
 function makeSim(): Simulation {
   return new Simulation({ physics: new StubPhysicsWorld() });
 }
 
 function neutralInput(seq = 0): InputSnapshot {
-  return {
-    seq,
-    moveForward: 0,
-    moveRight: 0,
-    heelPressure: 0,
-    toePressure: 0,
-    jump: false,
-    jumpPressed: false,
-    brake: 0,
-    tuck: 0,
-  };
+  return createInputSnapshot(seq);
 }
 
 function scriptedInputs(count: number, seed: number): InputSnapshot[] {
@@ -30,32 +20,27 @@ function scriptedInputs(count: number, seed: number): InputSnapshot[] {
   let previousJump = false;
   for (let i = 0; i < count; i++) {
     const jump = rng.next() < 0.1;
-    snapshots.push({
-      seq: i,
-      moveForward: rng.range(-1, 1),
-      moveRight: rng.range(-1, 1),
-      heelPressure: 0,
-      toePressure: 0,
-      jump,
-      jumpPressed: jump && !previousJump,
-      brake: 0,
-      tuck: 0,
-    });
+    const snapshot = createInputSnapshot(i);
+    snapshot.moveForward = rng.range(-1, 1);
+    snapshot.moveRight = rng.range(-1, 1);
+    snapshot.jump = jump;
+    snapshot.jumpPressed = jump && !previousJump;
     previousJump = jump;
+    snapshots.push(snapshot);
   }
   return snapshots;
 }
 
 describe('Simulation', () => {
-  it('incrementa tick e tempo de simulação por passo fixo', () => {
+  it('incrementa tick por passo fixo e parte com run IDLE', () => {
     const sim = makeSim();
     expect(sim.state.tick).toBe(0);
     sim.step();
     sim.step();
     sim.step();
     expect(sim.state.tick).toBe(3);
-    expect(sim.state.run.elapsedSec).toBeCloseTo(3 * FIXED_DT, 6);
-    expect(sim.state.run.started).toBe(true);
+    expect(sim.state.run.status).toBe('IDLE');
+    expect(sim.state.transport.status).toBe('RIDING');
   });
 
   it('repousa no chão e reporta grounded com probe completo', () => {

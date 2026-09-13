@@ -7,17 +7,24 @@ import { DEFAULT_FEEDBACK, type FeedbackSettings } from '../render/feedback/feed
 
 /**
  * Keyboard controller for investigation/presentation tooling:
- * - F3 (overlay), F4 (gizmos), 1–8 (individual helpers), F9 (telemetry);
+ * - F2 (mountain debug view), F3 (overlay), F4 (gizmos), 1–8 (individual
+ *   helpers), F9 (telemetry);
  * - F6 wind · F7 shake · F8 speed lines · F10 landing impulse.
  */
 export class DebugControls {
   gizmosEnabled = false;
+  mountainViewEnabled = false;
   readonly gizmoToggles: DebugGizmoToggles = createGizmoToggles();
   readonly feedback: FeedbackSettings = { ...DEFAULT_FEEDBACK };
   onExportTelemetry: (() => void) | null = null;
 
   constructor(target: Pick<Window, 'addEventListener' | 'removeEventListener'> = window) {
     this.onKeyDown = (e) => {
+      if (e.code === 'F2') {
+        e.preventDefault();
+        this.mountainViewEnabled = !this.mountainViewEnabled;
+        return;
+      }
       if (e.code === 'F4') {
         e.preventDefault();
         this.gizmosEnabled = !this.gizmosEnabled;

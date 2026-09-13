@@ -3,6 +3,9 @@ import type { SimulationState } from '../simulation/state/SimulationState';
 import { lerpVec3 } from '../simulation/state/interpolation';
 import type { Vec3 } from '../simulation/state/Vec3';
 import type { Quat } from '../physics/PhysicsWorld';
+import type { ChairPose } from '../simulation/mountain/LiftSystem';
+import type { MountainDefinition } from '../simulation/mountain/MountainDefinition';
+import type { TerrainGrid } from '../simulation/mountain/TerrainGrid';
 import { SceneManager } from './SceneManager';
 import { ChaseCamera, type CollisionProbe } from './cameras/ChaseCamera';
 import { DebugGizmos, type DebugGizmoData, type DebugGizmoToggles } from './debug/DebugGizmos';
@@ -128,6 +131,25 @@ export class Renderer {
   /** Adds a graybox track box matching a physics collider. */
   addTrackSegment(center: Vec3, rotation: Quat, halfExtents: Vec3, alternate: boolean): void {
     this.sceneManager.addTrackSegment(center, rotation, halfExtents, alternate);
+  }
+
+  /** Terrain + lift + signs + debug view for the continuous mountain (P7). */
+  addMountainWorld(
+    terrain: TerrainGrid,
+    definition: MountainDefinition,
+    groundY: (x: number, z: number) => number,
+  ): void {
+    this.sceneManager.addMountainWorld(terrain, definition, groundY);
+  }
+
+  /** Per-frame chair sync (simulation poses, same order/count). */
+  updateLiftChairs(liftId: string, poses: readonly ChairPose[]): void {
+    this.sceneManager.updateLiftChairs(liftId, poses);
+  }
+
+  /** F2: in-world mountain debug overlay (centerlines, regions, lift path). */
+  setMountainDebugView(enabled: boolean): void {
+    this.sceneManager.setDebugViewEnabled(enabled);
   }
 
   /** Applies gizmo enable/toggle state (from DebugControls). */

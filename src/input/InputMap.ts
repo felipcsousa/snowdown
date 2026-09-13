@@ -17,6 +17,10 @@ export const keyBindings = {
   jump: ['Space'],
   brake: ['ShiftLeft', 'ShiftRight'],
   tuck: ['ControlLeft', 'KeyC'],
+  // P7: embarque no lift e controles de desenvolvimento do cabo.
+  interact: ['KeyF'],
+  liftSpeed: ['KeyG'],
+  liftSkip: ['KeyH'],
 } as const satisfies Record<string, readonly string[]>;
 
 export function keyboardActions(codes: ReadonlySet<string>): RawActions {
@@ -34,6 +38,9 @@ export function keyboardActions(codes: ReadonlySet<string>): RawActions {
     brake: keyBindings.brake.some((code) => codes.has(code)) ? 1 : 0,
     tuck: keyBindings.tuck.some((code) => codes.has(code)) ? 1 : 0,
     jump: keyBindings.jump.some((code) => codes.has(code)),
+    interact: keyBindings.interact.some((code) => codes.has(code)),
+    liftSpeedToggle: keyBindings.liftSpeed.some((code) => codes.has(code)),
+    liftSkipToTop: keyBindings.liftSkip.some((code) => codes.has(code)),
   };
 }
 
@@ -55,13 +62,14 @@ export function applyDeadzone(value: number, deadzone: number): number {
 /**
  * Unified gamepad layout for both control modes:
  * LX steer/lean · LY front-back weight · A pop · B brake · X tuck ·
- * LT (6) heel pressure · RT (7) toe pressure.
+ * Y interact (board lift) · LT (6) heel pressure · RT (7) toe pressure.
  * Simple mode simply ignores heel/toe (the assist computes them).
  */
 const GAMEPAD_BUTTONS = {
   jump: 0, // A / Cross
   brake: 1, // B / Circle
   tuck: 2, // X / Square
+  interact: 3, // Y / Triangle (P7: embarque no lift)
 } as const;
 
 const TRIGGER_THRESHOLD = 0.08;
@@ -76,6 +84,7 @@ export function gamepadActions(pad: GamepadLike, deadzone: number): RawActions {
   actions.jump = pad.buttons[GAMEPAD_BUTTONS.jump]?.pressed ?? false;
   actions.brake = pad.buttons[GAMEPAD_BUTTONS.brake]?.pressed === true ? 1 : 0;
   actions.tuck = pad.buttons[GAMEPAD_BUTTONS.tuck]?.pressed === true ? 1 : 0;
+  actions.interact = pad.buttons[GAMEPAD_BUTTONS.interact]?.pressed ?? false;
   actions.heelPressure =
     Math.max(0, pad.buttons[6]?.value ?? 0) > TRIGGER_THRESHOLD ? (pad.buttons[6]!.value ?? 0) : 0;
   actions.toePressure =

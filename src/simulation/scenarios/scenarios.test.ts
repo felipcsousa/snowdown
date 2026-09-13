@@ -19,7 +19,7 @@ describe('Cenários headless (sem navegador/DOM/Three.js)', () => {
 
     expect(result.name).toBe('flat-ground');
     expect(result.finalState.tick).toBe(240);
-    expect(result.finalState.run.elapsedSec).toBeCloseTo(4, 5); // 240 / 60 Hz
+    expect(result.finalState.run.status).toBe('IDLE'); // cenário não cruza regiões
   });
 
   it('free-fall: integração gravitacional + drag quadrático e airtime crescem', () => {

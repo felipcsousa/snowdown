@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import type { BodyDesc, BodyHandle, PhysicsWorld, RayHit } from './PhysicsWorld';
+import type { BodyDesc, BodyHandle, HeightfieldDesc, PhysicsWorld, RayHit } from './PhysicsWorld';
 import type { Vec3 } from '../simulation/state/Vec3';
 
 let initPromise: Promise<void> | null = null;
@@ -111,6 +111,62 @@ export class RapierPhysicsAdapter implements PhysicsWorld {
 
   applyImpulse(handle: BodyHandle, impulse: Vec3): void {
     this.assertBody(handle).body.applyImpulse(impulse, true);
+  }
+
+  /**
+   * Grid terrain as a trimesh: one quad per grid cell split into two
+   * +y-facing triangles. We build the buffers ourselves so the surface is
+   * bit-exact with the TerrainGrid bilinear sampler (within the shared
+   * diagonal split) — the native heightfield collider's index conventions
+   * proved unreliable to contract on (probed empirically, see ADR). Trimesh
+   * is also what the future GLB terrain pipeline produces natively.
+   */
+  createTerrainCollider(desc: HeightfieldDesc): BodyHandle {
+    const world = this.assertWorld();
+    const { cols, rows, cellSize, originX, originZ, heights } = desc;
+
+    const vertices = new Float32Array(cols * rows * 3);
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        const i = (row * cols + col) * 3;
+        vertices[i] = originX + col * cellSize;
+        vertices[i + 1] = heights[row * cols + col]!;
+        vertices[i + 2] = originZ + row * cellSize;
+      }
+    }
+
+    const quads = (cols - 1) * (rows - 1);
+    const indices = new Uint32Array(quads * 6);
+    let k = 0;
+    for (let row = 0; row < rows - 1; row++) {
+      for (let col = 0; col < cols - 1; col++) {
+        const a = row * cols + col;
+        const b = a + 1;
+        const c = a + cols;
+        const d = c + 1;
+        // +y-facing (CCW from above): (a,c,b) e (b,c,d).
+        indices[k++] = a;
+        indices[k++] = c;
+        indices[k++] = b;
+        indices[k++] = b;
+        indices[k++] = c;
+        indices[k++] = d;
+      }
+    }
+
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    const colliderDesc = RAPIER.ColliderDesc.trimesh(
+      vertices,
+      indices,
+      RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
+    );
+    colliderDesc.setFriction(0).setRestitution(0);
+    const collider = world.createCollider(colliderDesc, body);
+
+    const handle = this.nextHandle;
+    this.nextHandle += 1;
+    this.bodies.set(handle, { body, collider });
+    return handle;
   }
 
   raycast(origin: Vec3, dir: Vec3, maxDist: number, exclude?: BodyHandle): RayHit | null {

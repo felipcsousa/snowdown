@@ -12,6 +12,8 @@ import { DebugControls } from '../diagnostics/DebugControls';
 import { downloadTelemetryJson } from '../diagnostics/telemetryDownload';
 import { Hud } from '../ui/Hud';
 import { ModeMenu } from '../ui/ModeMenu';
+import { ResultOverlay } from '../ui/ResultOverlay';
+import { formatRunTime } from '../ui/format';
 import {
   DEFAULT_SEED,
   FIXED_DT,
@@ -24,7 +26,11 @@ import { Simulation } from '../simulation/Simulation';
 import { SimulationClock } from '../simulation/SimulationClock';
 import { TelemetryRecorder } from '../simulation/telemetry/TelemetryRecorder';
 import { desiredDirection, type InputSnapshot } from '../simulation/state/InputSnapshot';
-import { buildTrackSegments, createGrayboxTrack } from '../simulation/systems/GrayboxTrack';
+import { buildGrayboxMountain } from '../simulation/mountain/graybox/grayboxMountain';
+import { createGrayboxMountainWorld } from '../simulation/mountain/graybox/grayboxWorld';
+import { terrainHeightAt } from '../simulation/mountain/TerrainGrid';
+import { regionById, type MountainDefinition } from '../simulation/mountain/MountainDefinition';
+import { MountainSession } from '../simulation/session/MountainSession';
 import { classifyEdgeState, type EdgeStateLabel } from '../simulation/tuning/SnowboardTuning';
 
 /** Single per-frame classification shared by HUD and debug overlay. */
@@ -52,7 +58,10 @@ import { bootstrapManifest } from '../assets/AssetManifest';
  *   while pending: Simulation.step(fixedDt) → telemetry
  *   alpha = accumulator / fixedDt → Renderer.render(prev, curr, alpha)
  *
- * The GameApp owns composition; it contains no gameplay rules itself.
+ * P7: ONE continuous mountain world. Runs start/finish via regions; between
+ * runs the player physically rides to the lift and back up — no menu, no
+ * scene swap, no teleport. The GameApp owns composition; it contains no
+ * gameplay rules itself.
  */
 export class GameApp {
   private readonly hud: Hud;
@@ -64,6 +73,8 @@ export class GameApp {
     seed: DEFAULT_SEED,
     hz: SIMULATION_HZ,
   });
+  private readonly session = new MountainSession();
+  private resultOverlay: ResultOverlay | null = null;
 
   private physics: RapierPhysicsAdapter | null = null;
   private readonly clock = new SimulationClock({
@@ -88,7 +99,8 @@ export class GameApp {
   private runStarted = false;
   private readonly onRestartKey = (e: KeyboardEvent): void => {
     if (e.code === 'KeyR' && this.runStarted) {
-      // Troca de modo só entre corridas: R volta ao menu (recarga limpa).
+      // Escape explícito de dev para trocar de modo; o loop da montanha
+      // NUNCA passa por aqui (P7 §14/§31).
       location.hash = '';
       location.reload();
     }
@@ -116,8 +128,14 @@ export class GameApp {
   }
 
   private async start(mode: ControlMode): Promise<void> {
+    // ONE mountain, ONE world space, ONE terrain (P7 §1). Built once; every
+    // system consumes it as data. The graybox is replaceable content.
+    const mountain = buildGrayboxMountain({ cellSize: 5 });
+    this.mountainDefinition = mountain.definition;
+
     this.physics = new RapierPhysicsAdapter(GRAVITY);
     this.renderer = new Renderer(this.container);
+    this.resultOverlay = new ResultOverlay(this.container);
 
     const assets = new AssetManager(bootstrapManifest);
     await assets.loadAll();
@@ -126,21 +144,16 @@ export class GameApp {
     this.simulation = new Simulation({
       physics: this.physics,
       seed: DEFAULT_SEED,
-      worldSetup: createGrayboxTrack,
+      worldSetup: createGrayboxMountainWorld(mountain),
+      mountain: mountain.definition,
       controlMode: mode,
       assist: ASSIST_BY_MODE[mode],
     });
     this.controlMode = mode;
 
-    // Graybox visual: um box por segmento, alternando o tom para leitura.
-    buildTrackSegments().forEach((segment, i) => {
-      this.renderer!.addTrackSegment(
-        segment.center,
-        segment.rotation,
-        segment.halfExtents,
-        i % 2 === 1,
-      );
-    });
+    this.renderer.addMountainWorld(mountain.terrain, mountain.definition, (x, z) =>
+      terrainHeightAt(mountain.terrain, x, z),
+    );
 
     this.renderer.setCollisionProbe((origin, dir, maxDist) => {
       const hit = this.physics?.raycast(origin, dir, maxDist, this.simulation?.playerBody);
@@ -153,6 +166,13 @@ export class GameApp {
 
     this.lastFrameMs = performance.now();
     this.rafHandle = requestAnimationFrame(this.frame);
+
+    // Hook de debug/validação (nunca usado pelo gameplay): inspeção do estado
+    // e bombeamento de input sintético nos testes de navegador.
+    (window as unknown as Record<string, unknown>).__snowdown = {
+      simulation: this.simulation,
+      input: this.input,
+    };
   }
 
   dispose(): void {
@@ -161,6 +181,7 @@ export class GameApp {
     cancelAnimationFrame(this.rafHandle);
     window.removeEventListener('keydown', this.onRestartKey);
     this.modeMenu?.dispose();
+    this.resultOverlay?.dispose();
     this.debugControls.dispose();
     this.wind.dispose();
     this.speedLines?.dispose();
@@ -194,6 +215,25 @@ export class GameApp {
       steps += 1;
     }
     this.perf.reportSim(performance.now() - simStart, steps);
+
+    // --- Mountain session: drain completed runs / lift rides ---
+    const runSystem = this.simulation.runSystem;
+    const liftSystem = this.simulation.liftSystem;
+    if (runSystem && liftSystem) {
+      for (const run of runSystem.completed) {
+        this.session.recordRun(run);
+        this.resultOverlay?.show(run);
+      }
+      runSystem.completed.length = 0;
+      for (const ride of liftSystem.completedRides) {
+        this.session.recordLift(ride.liftId);
+      }
+      liftSystem.completedRides.length = 0;
+      for (const liftId of liftSystem.liftIds()) {
+        this.renderer.updateLiftChairs(liftId, liftSystem.chairPoses(liftId));
+      }
+    }
+    this.renderer.setMountainDebugView(this.debugControls.mountainViewEnabled);
 
     // --- Render (interpolated + optional debug gizmos) ---
     const renderStart = performance.now();
@@ -237,13 +277,66 @@ export class GameApp {
 
   private edgeLabel: EdgeStateLabel = { label: 'GLIDE', tone: 'info' };
 
+  /** Contextual center-bottom prompt (boarding, lift ride). */
+  private promptText(): string {
+    const state = this.simulation!.state;
+    switch (state.transport.status) {
+      case 'LIFT_BOARDING':
+        return 'CHAIRLIFT · boarding…';
+      case 'ON_LIFT':
+        return `CHAIRLIFT · ${state.transport.speedScale}x · G speed · H skip to top`;
+      case 'DISEMBARKING':
+        return '';
+      case 'RIDING': {
+        const region = this.boardingRegion();
+        if (!region) return '';
+        const p = state.player.position;
+        const dx = p.x - region.x;
+        const dz = p.z - region.z;
+        return dx * dx + dz * dz < region.radius * region.radius
+          ? 'CHAIRLIFT · press F to board'
+          : '';
+      }
+    }
+  }
+
+  private boardingRegionCache: { x: number; z: number; radius: number } | null | undefined;
+  private boardingRegion(): { x: number; z: number; radius: number } | null {
+    if (this.boardingRegionCache !== undefined) return this.boardingRegionCache;
+    const definition = this.mountainDefinition;
+    const lift = definition?.lifts[0];
+    const region = definition && lift ? regionById(definition, lift.boardingRegionId) : null;
+    this.boardingRegionCache = region
+      ? { x: region.position.x, z: region.position.z, radius: region.radius }
+      : null;
+    return this.boardingRegionCache;
+  }
+
+  private mountainDefinition: MountainDefinition | null = null;
+
   private hudData() {
     const state = this.simulation!.state;
     const p = state.player;
+    const run = state.run;
+    const runSec =
+      run.status === 'RUNNING'
+        ? run.elapsedTicks * FIXED_DT
+        : run.status === 'FINISHED'
+          ? (run.finishTick - run.startTick) * FIXED_DT
+          : 0;
+    const pisteLine = state.piste.insideKnownPiste
+      ? `${state.piste.currentPisteId?.toUpperCase()} · ${state.piste.distanceFromCenterline.toFixed(0)} m`
+      : state.piste.nearestPisteId
+        ? `OFF-PISTE · near ${state.piste.nearestPisteId.toUpperCase()} · ${state.piste.distanceFromCenterline.toFixed(0)} m`
+        : 'OFF-PISTE';
+    const runLine =
+      run.status === 'IDLE'
+        ? '—'
+        : `#${run.index} · ${formatRunTime(runSec)}${run.status === 'FINISHED' ? ' ✓' : ''}`;
     return {
       fps: this.perf.fps,
       tick: state.tick,
-      elapsedSec: state.run.elapsedSec,
+      elapsedSec: state.tick * FIXED_DT,
       fixedDtMs: FIXED_DT * 1000,
       accumulatorMs: this.clock.accumulatorSec * 1000,
       alpha: this.clock.alpha,
@@ -253,6 +346,9 @@ export class GameApp {
       edgeState: this.edgeLabel.label,
       edgeStateTone: this.edgeLabel.tone,
       mode: this.controlMode,
+      pisteLine,
+      runLine,
+      prompt: this.promptText(),
     };
   }
 
@@ -274,6 +370,7 @@ export class GameApp {
     const speed = Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z);
     const fmtVec = (v: { x: number; y: number; z: number }) =>
       `${v.x.toFixed(2)}, ${v.y.toFixed(2)}, ${v.z.toFixed(2)}`;
+    const session = this.session.snapshot;
 
     return [
       { label: 'FPS', value: `${this.perf.fps}` },
@@ -283,7 +380,7 @@ export class GameApp {
       },
       {
         label: 'TICK',
-        value: `${state.tick} @ ${SIMULATION_HZ} Hz (${state.run.elapsedSec.toFixed(2)}s)`,
+        value: `${state.tick} @ ${SIMULATION_HZ} Hz`,
       },
       {
         label: 'STEPS/FRAME',
@@ -293,6 +390,22 @@ export class GameApp {
       {
         label: 'MODE',
         value: `${this.controlMode.toUpperCase()} · stab ${this.simulation!.assist.turnStabilization.toFixed(2)}`,
+      },
+      {
+        label: 'RUN',
+        value: `${state.run.status} #${state.run.index} · ${state.run.elapsedTicks} ticks`,
+      },
+      {
+        label: 'PISTE',
+        value: `${state.piste.currentPisteId ?? 'off-piste'} · near ${state.piste.nearestPisteId ?? '—'} · ${Number.isFinite(state.piste.distanceFromCenterline) ? state.piste.distanceFromCenterline.toFixed(1) + ' m' : '∞'}`,
+      },
+      {
+        label: 'TRANSPORT',
+        value: `${state.transport.status}${state.transport.liftId ? ` · ${state.transport.liftId}` : ''} · ${state.transport.speedScale}x`,
+      },
+      {
+        label: 'SESSION',
+        value: `${session.runs.length} runs · ${session.liftsTaken.length} lifts · F2 debug map`,
       },
       {
         label: 'CAM',

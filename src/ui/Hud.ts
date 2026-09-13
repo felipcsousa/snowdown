@@ -1,6 +1,7 @@
 /**
  * Gameplay HUD: FPS, simulation tick, position, velocity, grounded state,
- * edge regime and the simulation clock. Dumb DOM view — GameApp assembles.
+ * edge regime, run indicator, lift prompt and the simulation clock. Dumb DOM
+ * view — GameApp assembles.
  */
 export interface HudData {
   fps: number;
@@ -17,6 +18,12 @@ export interface HudData {
   edgeStateTone: 'good' | 'warn' | 'bad' | 'info';
   /** Current controller mode: SIMPLE or PRO. */
   mode: string;
+  /** Piste context line (current/nearest + distance). */
+  pisteLine: string;
+  /** Run indicator line, e.g. "RUN 2 · 01:23.4". Empty when no run. */
+  runLine: string;
+  /** Center-bottom contextual prompt (lift boarding etc.). Empty = hidden. */
+  prompt: string;
 }
 
 export class Hud {
@@ -29,6 +36,9 @@ export class Hud {
   private readonly groundedEl: HTMLSpanElement;
   private readonly edgeEl: HTMLSpanElement;
   private readonly modeEl: HTMLSpanElement;
+  private readonly pisteEl: HTMLSpanElement;
+  private readonly runEl: HTMLSpanElement;
+  private readonly promptEl: HTMLDivElement;
 
   constructor(parent: HTMLElement) {
     this.root = document.createElement('div');
@@ -39,15 +49,20 @@ export class Hud {
     const bottomLeft = panel('hud-panel hud-bottom-left');
 
     this.fpsEl = row(topLeft, 'FPS');
+    this.modeEl = row(topLeft, 'MODE');
+    this.runEl = row(topLeft, 'RUN');
+    this.pisteEl = row(topLeft, 'PISTE');
     this.tickEl = row(topRight, 'TICK');
     this.clockEl = row(topRight, 'CLOCK');
     this.posEl = row(bottomLeft, 'POS');
     this.velEl = row(bottomLeft, 'VEL');
     this.groundedEl = row(bottomLeft, 'GND');
     this.edgeEl = row(bottomLeft, 'EDGE');
-    this.modeEl = row(topLeft, 'MODE');
 
-    this.root.append(topLeft, topRight, bottomLeft);
+    this.promptEl = document.createElement('div');
+    this.promptEl.className = 'hud-prompt';
+
+    this.root.append(topLeft, topRight, bottomLeft, this.promptEl);
     parent.appendChild(this.root);
   }
 
@@ -67,6 +82,10 @@ export class Hud {
     this.edgeEl.textContent = data.edgeState;
     this.edgeEl.className = `hud-value tone-${data.edgeStateTone}`;
     this.modeEl.textContent = data.mode.toUpperCase();
+    this.pisteEl.textContent = data.pisteLine;
+    this.runEl.textContent = data.runLine;
+    this.promptEl.textContent = data.prompt;
+    this.promptEl.style.display = data.prompt ? 'block' : 'none';
   }
 
   dispose(): void {

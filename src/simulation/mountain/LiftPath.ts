@@ -1,0 +1,68 @@
+import type { Vec3 } from '../state/Vec3';
+
+/**
+ * Arc-length parametrized polyline (P7 §16). The lift `path` from the
+ * MountainDefinition is geometry-independent data; from the Blender pipeline
+ * it will come from a `LIFT_<id>` curve resampled to points.
+ */
+export class LiftPath {
+  readonly totalLength: number;
+  private readonly px: Float64Array;
+  private readonly py: Float64Array;
+  private readonly pz: Float64Array;
+  private readonly cumulative: Float64Array;
+
+  constructor(points: readonly Vec3[]) {
+    if (points.length < 2) throw new Error('LiftPath: path precisa de ≥ 2 pontos');
+    const n = points.length;
+    this.px = new Float64Array(n);
+    this.py = new Float64Array(n);
+    this.pz = new Float64Array(n);
+    this.cumulative = new Float64Array(n);
+    let acc = 0;
+    for (let i = 0; i < n; i++) {
+      const p = points[i]!;
+      this.px[i] = p.x;
+      this.py[i] = p.y;
+      this.pz[i] = p.z;
+      if (i > 0) {
+        acc += Math.hypot(p.x - points[i - 1]!.x, p.y - points[i - 1]!.y, p.z - points[i - 1]!.z);
+      }
+      this.cumulative[i] = acc;
+    }
+    this.totalLength = acc;
+  }
+
+  /** World position at arc length `s` (clamped to [0, totalLength]). */
+  positionAt(s: number, out: Vec3): Vec3 {
+    const i = this.segmentFor(s);
+    const segLen = this.cumulative[i + 1]! - this.cumulative[i]!;
+    const t = segLen > 1e-9 ? (s - this.cumulative[i]!) / segLen : 0;
+    out.x = this.px[i]! + (this.px[i + 1]! - this.px[i]!) * t;
+    out.y = this.py[i]! + (this.py[i + 1]! - this.py[i]!) * t;
+    out.z = this.pz[i]! + (this.pz[i + 1]! - this.pz[i]!) * t;
+    return out;
+  }
+
+  /** Unit tangent pointing bottom → top at arc length `s`. */
+  tangentAt(s: number, out: Vec3): Vec3 {
+    const i = this.segmentFor(s);
+    const dx = this.px[i + 1]! - this.px[i]!;
+    const dy = this.py[i + 1]! - this.py[i]!;
+    const dz = this.pz[i + 1]! - this.pz[i]!;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    out.x = dx / len;
+    out.y = dy / len;
+    out.z = dz / len;
+    return out;
+  }
+
+  private segmentFor(s: number): number {
+    const clamped = Math.min(this.totalLength, Math.max(0, s));
+    const n = this.cumulative.length;
+    for (let i = 0; i < n - 1; i++) {
+      if (clamped <= this.cumulative[i + 1]!) return i;
+    }
+    return n - 2;
+  }
+}
