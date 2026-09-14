@@ -1,4 +1,5 @@
 import { Simulation } from '../Simulation';
+import type { MountainDefinition } from '../mountain/MountainDefinition';
 import type { SimulationState } from '../state/SimulationState';
 import type { InputSnapshot } from '../state/InputSnapshot';
 import { createInputSnapshot } from '../state/InputSnapshot';
@@ -36,6 +37,8 @@ export interface ScenarioRunOptions {
   controlMode?: ControlMode;
   /** Assist override (default: mode preset). */
   assist?: AssistSettings;
+  /** Mountain semantics (P7) — turns tracking/run/lift systems on. */
+  mountain?: MountainDefinition;
 }
 
 export interface ScenarioResult {
@@ -45,6 +48,8 @@ export interface ScenarioResult {
   /** Deep copy (JSON round-trip) — safe to store/compare. */
   finalState: SimulationState;
   recorder?: TelemetryRecorder;
+  /** The ran instance: system outboxes (completed runs/rides) live outside state. */
+  simulation: Simulation;
 }
 
 export function runScenario(
@@ -55,6 +60,7 @@ export function runScenario(
     physics: options.physics,
     seed: definition.seed,
     worldSetup: definition.worldSetup,
+    mountain: options.mountain,
     tuning: options.tuning,
     controlMode: options.controlMode,
     assist: options.assist,
@@ -72,6 +78,7 @@ export function runScenario(
     ticks: definition.ticks,
     finalState: JSON.parse(JSON.stringify(simulation.state)) as SimulationState,
     recorder: options.recorder,
+    simulation,
   };
 }
 
