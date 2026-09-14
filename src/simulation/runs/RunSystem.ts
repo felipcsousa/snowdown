@@ -1,5 +1,5 @@
 import type { MountainDefinition, RegionDefinition } from '../mountain/MountainDefinition';
-import { pisteById } from '../mountain/MountainDefinition';
+import { pisteById, regionContains } from '../mountain/MountainDefinition';
 import type { PisteTracking } from '../mountain/PisteTrackingSystem';
 import type { PlayerState } from '../state/PlayerState';
 import type { RunState } from '../state/RunState';
@@ -136,11 +136,7 @@ export class RunSystem {
   }
 
   private insideAny(regions: RegionDefinition[], curr: Readonly<PlayerState>): boolean {
-    for (const region of regions) {
-      const dx = curr.position.x - region.position.x;
-      const dz = curr.position.z - region.position.z;
-      if (dx * dx + dz * dz < region.radius * region.radius) return true;
-    }
-    return false;
+    const { x, z } = curr.position;
+    return regions.some((region) => regionContains(region, x, z));
   }
 }

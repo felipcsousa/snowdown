@@ -40,6 +40,20 @@ export interface GrayboxBuildOptions {
 const LIFT_BOTTOM = { x: 170, z: -1365 };
 const LIFT_TOP = { x: 300, z: -70 };
 
+/** Vocabulário de ids da graybox — consumers e testes referenciam, não re-digitam. */
+export const GRAYBOX_IDS = {
+  spawnSummit: 'spawn-summit',
+  liftExit: 'lift-exit',
+  startBlueA: 'start-blue-a',
+  startRedA: 'start-red-a',
+  startBlackA: 'start-black-a',
+  finishBlue: 'finish-blue',
+  finishRed: 'finish-red',
+  finishBlack: 'finish-black',
+  boardingRegion: 'board-main',
+  liftMain: 'lift-main',
+} as const;
+
 const SUMMIT_Z = 0;
 const MID_BENCH_Z = -680;
 const BASE_PLAIN_Z = -1330;
@@ -185,7 +199,7 @@ const BLACK_CENTERLINE_XZ: ReadonlyArray<[number, number]> = [
 // summit é plano demais para iniciar o deslize (sem propulsão de skate no
 // modelo). A escolha de linha segue espacial — placas + geometria no topo.
 const SPAWN_SUMMIT: SpawnPointDefinition = {
-  id: 'spawn-summit',
+  id: GRAYBOX_IDS.spawnSummit,
   position: { x: 0, y: 0, z: -50 },
   yawDeg: 0,
 };
@@ -193,7 +207,7 @@ const SPAWN_SUMMIT: SpawnPointDefinition = {
 // Saída alinhada à linha de drenagem da encosta leste: o desembarque
 // desliza direto para o leque de starts (gate do black em (233,−260)).
 const SPAWN_LIFT_EXIT: SpawnPointDefinition = {
-  id: 'lift-exit',
+  id: GRAYBOX_IDS.liftExit,
   position: { x: 230, y: 0, z: -120 },
   yawDeg: -13,
 };
@@ -202,18 +216,18 @@ const REGIONS: RegionDefinition[] = [
   // Starts no leque superior (z≈−200, sobre os corredores, ~40 m ABAIXO do
   // pátio de desembarque): a descida natural de quem sai do lift cruza uma
   // start region — escolha espacial das três linhas no mesmo leque.
-  { id: 'start-blue-a', kind: 'run-start', position: { x: -245, y: 0, z: -200 }, radius: 24 },
-  { id: 'start-red-a', kind: 'run-start', position: { x: -49, y: 0, z: -200 }, radius: 24 },
-  { id: 'start-black-a', kind: 'run-start', position: { x: 233, y: 0, z: -260 }, radius: 26 },
+  { id: GRAYBOX_IDS.startBlueA, kind: 'run-start', position: { x: -245, y: 0, z: -200 }, radius: 24 },
+  { id: GRAYBOX_IDS.startRedA, kind: 'run-start', position: { x: -49, y: 0, z: -200 }, radius: 24 },
+  { id: GRAYBOX_IDS.startBlackA, kind: 'run-start', position: { x: 233, y: 0, z: -260 }, radius: 26 },
   // Três zonas de finish (uma por linha) — RunSystem finaliza em qualquer
   // run-finish; a bacia da base drena as três para o lift.
-  { id: 'finish-blue', kind: 'run-finish', position: { x: 10, y: 0, z: -1330 }, radius: 30 },
-  { id: 'finish-red', kind: 'run-finish', position: { x: 45, y: 0, z: -1332 }, radius: 30 },
+  { id: GRAYBOX_IDS.finishBlue, kind: 'run-finish', position: { x: 10, y: 0, z: -1330 }, radius: 30 },
+  { id: GRAYBOX_IDS.finishRed, kind: 'run-finish', position: { x: 45, y: 0, z: -1332 }, radius: 30 },
   // black termina mais a leste: o gate fica na borda da bacia, no encontro
   // do runout do black com o funil (x 135–195).
-  { id: 'finish-black', kind: 'run-finish', position: { x: 165, y: 0, z: -1345 }, radius: 34 },
+  { id: GRAYBOX_IDS.finishBlack, kind: 'run-finish', position: { x: 165, y: 0, z: -1345 }, radius: 34 },
   {
-    id: 'board-main',
+    id: GRAYBOX_IDS.boardingRegion,
     kind: 'lift-boarding',
     position: { x: LIFT_BOTTOM.x, y: 0, z: LIFT_BOTTOM.z },
     radius: 22,
@@ -454,14 +468,14 @@ export function buildGrayboxMountain(options: GrayboxBuildOptions = {}): Graybox
   settle(bottomStation, 0);
   settle(topStation, 0);
   const lift: LiftDefinition = {
-    id: 'lift-main',
+    id: GRAYBOX_IDS.liftMain,
     name: 'SUMMIT CHAIRLIFT',
     type: 'chairlift',
     path,
     bottomStation,
     topStation,
     speedMetersPerSecond: 3,
-    boardingRegionId: 'board-main',
+    boardingRegionId: GRAYBOX_IDS.boardingRegion,
     exitSpawnId: SPAWN_LIFT_EXIT.id,
     seatDropM: 4,
   };

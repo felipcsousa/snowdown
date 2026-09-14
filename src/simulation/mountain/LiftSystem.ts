@@ -1,5 +1,11 @@
 import type { BodyHandle, PhysicsWorld } from '../../physics/PhysicsWorld';
-import { regionById, spawnById, type MountainDefinition } from './MountainDefinition';
+import {
+  regionById,
+  regionContains,
+  spawnById,
+  type MountainDefinition,
+  type RegionDefinition,
+} from './MountainDefinition';
 import { LiftPath } from './LiftPath';
 import { createTransportState, type TransportState } from '../state/TransportState';
 import type { PlayerState } from '../state/PlayerState';
@@ -35,7 +41,7 @@ const EXIT_SPEED_MS = 2;
 interface LiftSpec {
   id: string;
   speed: number;
-  boarding: { x: number; z: number; radius: number };
+  boarding: RegionDefinition;
   seatDropM: number;
   exit: { position: Vec3; yawDeg: number };
 }
@@ -87,7 +93,7 @@ export class LiftSystem {
         spec: {
           id: def.id,
           speed: def.speedMetersPerSecond,
-          boarding: { x: region.position.x, z: region.position.z, radius: region.radius },
+          boarding: region,
           seatDropM: def.seatDropM,
           exit: { position: exit.position, yawDeg: exit.yawDeg },
         },
@@ -181,10 +187,8 @@ export class LiftSystem {
     const speed = Math.hypot(player.velocity.x, player.velocity.z);
     if (!player.grounded || speed >= BOARD_MAX_SPEED_MS) return null;
     for (const lift of this.lifts.values()) {
-      const { x, z, radius } = lift.spec.boarding;
-      const dx = player.position.x - x;
-      const dz = player.position.z - z;
-      if (dx * dx + dz * dz < radius * radius) return lift;
+      const b = lift.spec.boarding;
+      if (regionContains(b, player.position.x, player.position.z)) return lift;
     }
     return null;
   }

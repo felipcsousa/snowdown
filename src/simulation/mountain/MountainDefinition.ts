@@ -85,6 +85,13 @@ export interface SignDefinition {
   difficulty: PisteDifficulty;
 }
 
+/** XZ distance from a position to the region center, inside its radius. */
+export function regionContains(region: RegionDefinition, x: number, z: number): boolean {
+  const dx = x - region.position.x;
+  const dz = z - region.position.z;
+  return dx * dx + dz * dz < region.radius * region.radius;
+}
+
 export function pisteById(
   definition: MountainDefinition,
   id: string | null,

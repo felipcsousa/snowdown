@@ -27,7 +27,12 @@ import { SimulationClock } from '../simulation/SimulationClock';
 import { TelemetryRecorder } from '../simulation/telemetry/TelemetryRecorder';
 import { desiredDirection, type InputSnapshot } from '../simulation/state/InputSnapshot';
 import { buildGrayboxMountain } from '../simulation/mountain/graybox/grayboxMountain';
-import { regionById, type MountainDefinition } from '../simulation/mountain/MountainDefinition';
+import {
+  regionById,
+  regionContains,
+  type MountainDefinition,
+  type RegionDefinition,
+} from '../simulation/mountain/MountainDefinition';
 import { createGrayboxMountainWorld } from '../simulation/mountain/graybox/grayboxWorld';
 import { terrainHeightAt } from '../simulation/mountain/TerrainGrid';
 import { MountainSession } from '../simulation/session/MountainSession';
@@ -37,12 +42,9 @@ import { AssetManager } from '../assets/AssetManager';
 import { bootstrapManifest } from '../assets/AssetManifest';
 
 /** Boarding zone of the first lift (HUD prompt); null when absent. */
-function resolveBoardingZone(
-  definition: MountainDefinition,
-): { x: number; z: number; radius: number } | null {
+function resolveBoardingZone(definition: MountainDefinition): RegionDefinition | null {
   const lift = definition.lifts[0];
-  const region = lift ? regionById(definition, lift.boardingRegionId) : null;
-  return region ? { x: region.position.x, z: region.position.z, radius: region.radius } : null;
+  return lift ? regionById(definition, lift.boardingRegionId) : null;
 }
 
 /** Single per-frame classification shared by HUD and debug overlay. */
@@ -304,15 +306,13 @@ export class GameApp {
         const zone = this.boardingZone;
         if (!zone) return '';
         const p = state.player.position;
-        const dx = p.x - zone.x;
-        const dz = p.z - zone.z;
-        return dx * dx + dz * dz < zone.radius * zone.radius ? 'CHAIRLIFT · press F to board' : '';
+        return regionContains(zone, p.x, p.z) ? 'CHAIRLIFT · press F to board' : '';
       }
     }
   }
 
   /** Boarding zone of the first lift, resolved once at start (HUD prompt). */
-  private boardingZone: { x: number; z: number; radius: number } | null = null;
+  private boardingZone: RegionDefinition | null = null;
 
   private hudData() {
     const state = this.simulation!.state;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MountainSession } from './MountainSession';
+import { GRAYBOX_IDS } from '../mountain/graybox/grayboxMountain';
 import type { CompletedRun } from '../runs/RunSystem';
 import { createRunStats } from '../runs/RunStats';
 
@@ -24,14 +25,14 @@ describe('MountainSession', () => {
   it('duas runs → session.runs.length === 2, sem resetar a montanha', () => {
     const session = new MountainSession();
     session.recordRun(fakeRun(1, 1200, 300));
-    session.recordLift('lift-main');
+    session.recordLift(GRAYBOX_IDS.liftMain);
     session.recordRun(fakeRun(2, 1500, 250));
 
     const snapshot = session.snapshot;
     expect(snapshot.runs).toHaveLength(2);
     expect(snapshot.runs[0]!.index).toBe(1);
     expect(snapshot.runs[1]!.index).toBe(2);
-    expect(snapshot.liftsTaken).toEqual(['lift-main']);
+    expect(snapshot.liftsTaken).toEqual([GRAYBOX_IDS.liftMain]);
     expect(snapshot.totalDistance).toBeCloseTo(2700, 3);
     expect(snapshot.totalVertical).toBeCloseTo(550, 3);
     expect(snapshot.totalAirTime).toBeCloseTo(4, 3);
