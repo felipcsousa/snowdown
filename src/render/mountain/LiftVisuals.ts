@@ -22,6 +22,7 @@ export class LiftVisuals {
 
   constructor(
     lift: LiftDefinition,
+    chairCount: number,
     private readonly groundY: (x: number, z: number) => number,
   ) {
     this.group.name = `lift-${lift.id}`;
@@ -75,9 +76,8 @@ export class LiftVisuals {
       this.group.add(mesh);
     }
 
-    // --- cadeiras (InstancedMesh) ---
-    const pathLength = polylineLength(lift.path);
-    const count = Math.max(1, Math.floor(pathLength / 90));
+    // --- cadeiras (InstancedMesh) — contagem VEM da simulação (fonte única) ---
+    const count = chairCount;
     this.chairCount = count;
     const hanger = new THREE.CylinderGeometry(0.06, 0.06, 2.2, 6);
     hanger.translate(0, 1.1, 0);
@@ -114,16 +114,4 @@ export class LiftVisuals {
     this.chairs.dispose();
     this.group.removeFromParent();
   }
-}
-
-function polylineLength(points: readonly { x: number; y: number; z: number }[]): number {
-  let total = 0;
-  for (let i = 1; i < points.length; i++) {
-    total += Math.hypot(
-      points[i]!.x - points[i - 1]!.x,
-      points[i]!.y - points[i - 1]!.y,
-      points[i]!.z - points[i - 1]!.z,
-    );
-  }
-  return total;
 }

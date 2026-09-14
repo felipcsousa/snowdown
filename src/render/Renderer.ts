@@ -138,8 +138,9 @@ export class Renderer {
     terrain: TerrainGrid,
     definition: MountainDefinition,
     groundY: (x: number, z: number) => number,
+    chairCountOf: (liftId: string) => number,
   ): void {
-    this.sceneManager.addMountainWorld(terrain, definition, groundY);
+    this.sceneManager.addMountainWorld(terrain, definition, groundY, chairCountOf);
   }
 
   /** Per-frame chair sync (simulation poses, same order/count). */

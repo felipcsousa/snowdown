@@ -31,29 +31,30 @@ const BOARD_MAX_SPEED_MS = 4;
 const TOP_TRIGGER_M = 2;
 const EXIT_SPEED_MS = 2;
 
+/** Immutable per-lift data resolved from the MountainDefinition. */
+interface LiftSpec {
+  id: string;
+  speed: number;
+  boarding: { x: number; z: number; radius: number };
+  seatDropM: number;
+  exit: { position: Vec3; yawDeg: number };
+}
+
+/** Mutable per-lift ride state. */
 interface LiftRuntime {
-  def: LiftDefinitionRuntime;
+  spec: LiftSpec;
   path: LiftPath;
   chairCount: number;
   /** Integrated cable distance in meters (rate = speed * speedScale). */
   cableDistance: number;
-  /** Chair the player occupies while ON_LIFT (phase = index * spacing). */
+  /** Chair the player occupies while ON_LIFT. */
   playerChair: number;
   boardingTicksLeft: number;
   rideStartTick: number;
   poses: ChairPose[];
-  scratchA: Vec3;
-  scratchB: Vec3;
-}
-
-interface LiftDefinitionRuntime {
-  id: string;
-  speed: number;
-  boardingX: number;
-  boardingZ: number;
-  boardingRadius: number;
-  seatDropM: number;
-  exit: { position: Vec3; yawDeg: number };
+  /** Scratch for seatPlayer (avoids per-tick allocation). */
+  seatScratch: ChairPose;
+  tangentScratch: Vec3;
 }
 
 /**
@@ -83,12 +84,10 @@ export class LiftSystem {
       const path = new LiftPath(def.path);
       const chairCount = Math.max(1, Math.floor(path.totalLength / CHAIR_SPACING_M));
       this.lifts.set(def.id, {
-        def: {
+        spec: {
           id: def.id,
           speed: def.speedMetersPerSecond,
-          boardingX: region.position.x,
-          boardingZ: region.position.z,
-          boardingRadius: region.radius,
+          boarding: { x: region.position.x, z: region.position.z, radius: region.radius },
           seatDropM: def.seatDropM,
           exit: { position: exit.position, yawDeg: exit.yawDeg },
         },
@@ -102,14 +101,10 @@ export class LiftSystem {
           position: { x: 0, y: 0, z: 0 },
           yaw: 0,
         })),
-        scratchA: { x: 0, y: 0, z: 0 },
-        scratchB: { x: 0, y: 0, z: 0 },
+        seatScratch: { position: { x: 0, y: 0, z: 0 }, yaw: 0 },
+        tangentScratch: { x: 0, y: 0, z: 0 },
       });
     }
-  }
-
-  get hasLifts(): boolean {
-    return this.lifts.size > 0;
   }
 
   /**
@@ -117,39 +112,40 @@ export class LiftSystem {
    * boards mid-run (a lift ride is not a descent).
    */
   update(tick: number, dt: number, player: PlayerState, input: LiftInput, run: RunState): void {
-    const current = this.currentLift();
     if (input.liftSpeedToggle) {
       this.transport.speedScale = this.transport.speedScale === 1 ? 4 : 1;
     }
 
     switch (this.transport.status) {
-      case 'RIDING':
-        if (input.interactPressed && current && this.canBoard(current, player)) {
-          this.beginBoarding(current, tick, run);
+      case 'RIDING': {
+        if (input.interactPressed) {
+          const lift = this.findBoardableLift(player);
+          if (lift) this.beginBoarding(lift, tick, run);
         }
         break;
+      }
 
       case 'LIFT_BOARDING': {
-        if (!current) break;
-        current.boardingTicksLeft -= 1;
+        const lift = this.activeLift();
+        if (!lift) break;
+        lift.boardingTicksLeft -= 1;
         this.holdPlayer(player);
-        if (current.boardingTicksLeft <= 0) {
+        if (lift.boardingTicksLeft <= 0) {
           this.transport.status = 'ON_LIFT';
-          this.attachToChair(current);
-          this.seatPlayer(current, player);
+          this.attachToChair(lift);
+          this.seatPlayer(lift, player);
         }
         break;
       }
 
       case 'ON_LIFT': {
-        if (!current) break;
-        if (input.liftSkipToTop) this.skipToTop(current);
-        const rt = current.def;
-        current.cableDistance += rt.speed * this.transport.speedScale * dt;
-        this.seatPlayer(current, player);
-        const s = this.playerPathS(current);
-        if (s >= current.path.totalLength - TOP_TRIGGER_M) {
-          this.disembark(current, player, tick);
+        const lift = this.activeLift();
+        if (!lift) break;
+        if (input.liftSkipToTop) this.skipToTop(lift);
+        lift.cableDistance += lift.spec.speed * this.transport.speedScale * dt;
+        this.seatPlayer(lift, player);
+        if (this.playerPathS(lift) >= lift.path.totalLength - TOP_TRIGGER_M) {
+          this.disembark(lift, player, tick);
         }
         break;
       }
@@ -180,24 +176,27 @@ export class LiftSystem {
 
   // --- internals ---
 
-  private currentLift(): LiftRuntime | null {
-    const id = this.transport.liftId;
-    if (id) return this.lifts.get(id) ?? null;
-    // RIDING: qualquer lift serve para checar embarque (graybox tem 1).
-    return this.lifts.size > 0 ? [...this.lifts.values()][0]! : null;
+  /** The lift whose boarding zone currently contains the player. */
+  private findBoardableLift(player: Readonly<PlayerState>): LiftRuntime | null {
+    const speed = Math.hypot(player.velocity.x, player.velocity.z);
+    if (!player.grounded || speed >= BOARD_MAX_SPEED_MS) return null;
+    for (const lift of this.lifts.values()) {
+      const { x, z, radius } = lift.spec.boarding;
+      const dx = player.position.x - x;
+      const dz = player.position.z - z;
+      if (dx * dx + dz * dz < radius * radius) return lift;
+    }
+    return null;
   }
 
-  private canBoard(lift: LiftRuntime, player: Readonly<PlayerState>): boolean {
-    const dx = player.position.x - lift.def.boardingX;
-    const dz = player.position.z - lift.def.boardingZ;
-    const inside = dx * dx + dz * dz < lift.def.boardingRadius * lift.def.boardingRadius;
-    const speed = Math.hypot(player.velocity.x, player.velocity.z);
-    return inside && player.grounded && speed < BOARD_MAX_SPEED_MS;
+  /** Lift of the ride in progress (liftId is set by beginBoarding). */
+  private activeLift(): LiftRuntime | undefined {
+    return this.transport.liftId ? this.lifts.get(this.transport.liftId) : undefined;
   }
 
   private beginBoarding(lift: LiftRuntime, tick: number, run: RunState): void {
     this.transport.status = 'LIFT_BOARDING';
-    this.transport.liftId = lift.def.id;
+    this.transport.liftId = lift.spec.id;
     lift.boardingTicksLeft = BOARDING_TICKS;
     lift.rideStartTick = tick;
     lift.playerChair = -1;
@@ -221,21 +220,19 @@ export class LiftSystem {
 
   /** Moves the player to the chair seat and sets ride velocity/yaw. */
   private seatPlayer(lift: LiftRuntime, player: PlayerState): void {
-    const pose = this.chairPoseAt(lift, lift.playerChair, lift.scratchA, lift.scratchB);
+    const pose = this.chairPose(lift, lift.playerChair, lift.seatScratch);
     player.position.x = pose.position.x;
     player.position.y = pose.position.y;
     player.position.z = pose.position.z;
     player.yaw = pose.yaw;
-    const speed = lift.def.speed * this.transport.speedScale;
+    const speed = lift.spec.speed * this.transport.speedScale;
+    const vx = Math.sin(pose.yaw) * speed;
+    const vz = -Math.cos(pose.yaw) * speed;
     this.physics.setTranslation(this.playerHandle, player.position);
-    this.physics.setLinvel(this.playerHandle, {
-      x: Math.sin(pose.yaw) * speed,
-      y: 0,
-      z: -Math.cos(pose.yaw) * speed,
-    });
-    player.velocity.x = Math.sin(pose.yaw) * speed;
+    this.physics.setLinvel(this.playerHandle, { x: vx, y: 0, z: vz });
+    player.velocity.x = vx;
     player.velocity.y = 0;
-    player.velocity.z = -Math.cos(pose.yaw) * speed;
+    player.velocity.z = vz;
   }
 
   /** Boarding hold: player stands still at the station. */
@@ -254,7 +251,7 @@ export class LiftSystem {
   }
 
   private disembark(lift: LiftRuntime, player: PlayerState, tick: number): void {
-    const exit = lift.def.exit;
+    const exit = lift.spec.exit;
     const yaw = exit.yawDeg * (Math.PI / 180);
     player.position.x = exit.position.x;
     player.position.y = exit.position.y;
@@ -267,7 +264,7 @@ export class LiftSystem {
     this.physics.setLinvel(this.playerHandle, player.velocity);
     this.transport.status = 'DISEMBARKING';
     this.completedRides.push({
-      liftId: lift.def.id,
+      liftId: lift.spec.id,
       rideTicks: Math.max(0, tick - lift.rideStartTick),
     });
   }
@@ -275,32 +272,32 @@ export class LiftSystem {
   /** Arc position of chair k: equally spaced phases over the cable loop. */
   private chairS(lift: LiftRuntime, k: number): number {
     const len = lift.path.totalLength;
-    const phase = (((k * (len / lift.chairCount)) % len) + len) % len;
-    return (lift.cableDistance + phase) % len;
+    return (lift.cableDistance + (k * len) / lift.chairCount) % len;
   }
 
   private playerPathS(lift: LiftRuntime): number {
     return this.chairS(lift, Math.max(0, lift.playerChair));
   }
 
-  private chairPoseAt(lift: LiftRuntime, k: number, pos: Vec3, tan: Vec3): ChairPose {
+  /** Writes the pose of chair k into `out` (no per-call allocation). */
+  private chairPose(lift: LiftRuntime, k: number, out: ChairPose): ChairPose {
     const s = this.chairS(lift, k);
-    lift.path.positionAt(s, pos);
-    pos.y -= lift.def.seatDropM;
-    lift.path.tangentAt(s, tan);
-    return { position: pos, yaw: Math.atan2(tan.x, -tan.z) };
+    lift.path.positionAt(s, out.position);
+    out.position.y -= lift.spec.seatDropM;
+    lift.path.tangentAt(s, lift.tangentScratch);
+    out.yaw = Math.atan2(lift.tangentScratch.x, -lift.tangentScratch.z);
+    return out;
   }
 
   private refreshPoses(lift: LiftRuntime): void {
-    const pos: Vec3 = { x: 0, y: 0, z: 0 };
-    const tan: Vec3 = { x: 0, y: 0, z: 0 };
+    const tangent: Vec3 = { x: 0, y: 0, z: 0 };
     for (let k = 0; k < lift.poses.length; k++) {
-      const pose = this.chairPoseAt(lift, k, pos, tan);
-      const target = lift.poses[k]!;
-      target.position.x = pose.position.x;
-      target.position.y = pose.position.y;
-      target.position.z = pose.position.z;
-      target.yaw = pose.yaw;
+      const s = this.chairS(lift, k);
+      const pose = lift.poses[k]!;
+      lift.path.positionAt(s, pose.position);
+      pose.position.y -= lift.spec.seatDropM;
+      lift.path.tangentAt(s, tangent);
+      pose.yaw = Math.atan2(tangent.x, -tangent.z);
     }
   }
 }

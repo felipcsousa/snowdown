@@ -127,6 +127,10 @@ describe('Simulation', () => {
     expect(roundTrip.player.board.edgeSide).toBe('none');
     expect(roundTrip.player.boardUp).toEqual({ x: 0, y: 1, z: 0 });
     expect(roundTrip.player.board.slipAngleDeg).toBe(0);
+    // Estado inicial da montanha também é JSON-safe (Infinity viraria null).
+    expect(roundTrip.piste.distanceFromCenterline).toBe(sim.state.piste.distanceFromCenterline);
+    expect(roundTrip.transport.status).toBe('RIDING');
+    expect(roundTrip.run.status).toBe('IDLE');
   });
 
   it('tuning centralizado: glide < plow, curvas de edge presentes', () => {

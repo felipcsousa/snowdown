@@ -4,13 +4,7 @@ import type { PisteTracking } from '../mountain/PisteTrackingSystem';
 import type { PlayerState } from '../state/PlayerState';
 import type { RunState } from '../state/RunState';
 import { RunRouteTracker, type RunRouteSegment } from './RunRoute';
-import {
-  createRunStats,
-  FALL_IMPACT_MS,
-  CARVE_SKID_MAX,
-  SKID_MIN,
-  type RunStats,
-} from './RunStats';
+import { createRunStats, detectFall, CARVE_SKID_MAX, SKID_MIN, type RunStats } from './RunStats';
 
 /** A finished (frozen) run, ready for the result overlay and the session. */
 export interface CompletedRun {
@@ -121,9 +115,7 @@ export class RunSystem {
       stats.airtimeSec += dt;
     }
 
-    if (!prev.grounded && curr.grounded && curr.velocity.y < -FALL_IMPACT_MS) {
-      stats.falls += 1;
-    }
+    if (detectFall(prev, curr)) stats.falls += 1;
   }
 
   private finishRun(run: RunState, tick: number): void {

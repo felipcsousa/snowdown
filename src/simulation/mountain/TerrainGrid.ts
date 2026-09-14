@@ -42,10 +42,6 @@ export function createTerrainGrid(
   };
 }
 
-export function heightIndex(grid: TerrainGrid, col: number, row: number): number {
-  return row * grid.cols + col;
-}
-
 /** World X of a grid column. */
 export function gridWorldX(grid: TerrainGrid, col: number): number {
   return grid.originX + col * grid.cellSize;

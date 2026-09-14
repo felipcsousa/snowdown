@@ -72,6 +72,7 @@ export class SceneManager {
     terrain: TerrainGrid,
     definition: MountainDefinition,
     groundY: (x: number, z: number) => number,
+    chairCountOf: (liftId: string) => number,
   ): void {
     this.terrainMesh = buildTerrainMesh(
       terrain,
@@ -80,7 +81,7 @@ export class SceneManager {
     this.scene.add(this.terrainMesh);
 
     for (const lift of definition.lifts) {
-      const visuals = new LiftVisuals(lift, groundY);
+      const visuals = new LiftVisuals(lift, chairCountOf(lift.id), groundY);
       this.liftVisuals.set(lift.id, visuals);
       this.scene.add(visuals.group);
     }

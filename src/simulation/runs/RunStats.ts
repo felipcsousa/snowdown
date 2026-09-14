@@ -25,6 +25,14 @@ export const CARVE_SKID_MAX = 0.15;
 export const SKID_MIN = 0.5;
 export const FALL_IMPACT_MS = 8.5;
 
+/** Hard landing while RUNNING: airborne → grounded with strong downward vy. */
+export function detectFall(
+  prev: { grounded: boolean },
+  curr: { grounded: boolean; velocity: { y: number } },
+): boolean {
+  return !prev.grounded && curr.grounded && curr.velocity.y < -FALL_IMPACT_MS;
+}
+
 export function createRunStats(): RunStats {
   return {
     timeSec: 0,

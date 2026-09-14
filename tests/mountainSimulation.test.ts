@@ -46,7 +46,7 @@ describe('Integração Simulation + montanha contínua (Stub)', () => {
     }
     expect(sim.state.run.status).toBe('RUNNING');
     expect(sim.state.run.index).toBe(1);
-    expect(sim.liftSystem).not.toBeNull();
+    expect(sim.mountainSystems).not.toBeNull();
     expect(sim.state.piste.insideKnownPiste).toBe(true); // spawn sobre a blue
   });
 
@@ -88,7 +88,7 @@ describe('Integração Simulation + montanha contínua (Stub)', () => {
 
     expect(sim.state.transport.status).toBe('RIDING');
     expect(sim.state.transport.liftId).toBeNull();
-    expect(sim.liftSystem!.completedRides).toHaveLength(1);
+    expect(sim.mountainSystems!.liftSystem.completedRides).toHaveLength(1);
     const exit = definition.spawnPoints.find((spawn) => spawn.id === 'lift-exit')!;
     // desembarque + 1 tick de física: player perto do exit, deslizando
     const dx = sim.state.player.position.x - exit.position.x;

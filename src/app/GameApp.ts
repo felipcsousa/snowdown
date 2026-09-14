@@ -27,11 +27,23 @@ import { SimulationClock } from '../simulation/SimulationClock';
 import { TelemetryRecorder } from '../simulation/telemetry/TelemetryRecorder';
 import { desiredDirection, type InputSnapshot } from '../simulation/state/InputSnapshot';
 import { buildGrayboxMountain } from '../simulation/mountain/graybox/grayboxMountain';
+import { regionById, type MountainDefinition } from '../simulation/mountain/MountainDefinition';
 import { createGrayboxMountainWorld } from '../simulation/mountain/graybox/grayboxWorld';
 import { terrainHeightAt } from '../simulation/mountain/TerrainGrid';
-import { regionById, type MountainDefinition } from '../simulation/mountain/MountainDefinition';
 import { MountainSession } from '../simulation/session/MountainSession';
 import { classifyEdgeState, type EdgeStateLabel } from '../simulation/tuning/SnowboardTuning';
+import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
+import { AssetManager } from '../assets/AssetManager';
+import { bootstrapManifest } from '../assets/AssetManifest';
+
+/** Boarding zone of the first lift (HUD prompt); null when absent. */
+function resolveBoardingZone(
+  definition: MountainDefinition,
+): { x: number; z: number; radius: number } | null {
+  const lift = definition.lifts[0];
+  const region = lift ? regionById(definition, lift.boardingRegionId) : null;
+  return region ? { x: region.position.x, z: region.position.z, radius: region.radius } : null;
+}
 
 /** Single per-frame classification shared by HUD and debug overlay. */
 function edgeLabelOf(player: {
@@ -47,9 +59,6 @@ function edgeLabelOf(player: {
     player.board.skidRatio,
   );
 }
-import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
-import { AssetManager } from '../assets/AssetManager';
-import { bootstrapManifest } from '../assets/AssetManifest';
 
 /**
  * Wires all layers and runs the main loop:
@@ -131,7 +140,7 @@ export class GameApp {
     // ONE mountain, ONE world space, ONE terrain (P7 §1). Built once; every
     // system consumes it as data. The graybox is replaceable content.
     const mountain = buildGrayboxMountain({ cellSize: 5 });
-    this.mountainDefinition = mountain.definition;
+    this.boardingZone = resolveBoardingZone(mountain.definition);
 
     this.physics = new RapierPhysicsAdapter(GRAVITY);
     this.renderer = new Renderer(this.container);
@@ -151,8 +160,12 @@ export class GameApp {
     });
     this.controlMode = mode;
 
-    this.renderer.addMountainWorld(mountain.terrain, mountain.definition, (x, z) =>
-      terrainHeightAt(mountain.terrain, x, z),
+    const liftSystem = this.simulation.mountainSystems!.liftSystem;
+    this.renderer.addMountainWorld(
+      mountain.terrain,
+      mountain.definition,
+      (x, z) => terrainHeightAt(mountain.terrain, x, z),
+      (liftId) => liftSystem.chairCount(liftId),
     );
 
     this.renderer.setCollisionProbe((origin, dir, maxDist) => {
@@ -164,15 +177,15 @@ export class GameApp {
 
     this.input = new InputManager([new KeyboardInput(window), new GamepadInput(navigator)]);
 
-    this.lastFrameMs = performance.now();
-    this.rafHandle = requestAnimationFrame(this.frame);
-
     // Hook de debug/validação (nunca usado pelo gameplay): inspeção do estado
     // e bombeamento de input sintético nos testes de navegador.
     (window as unknown as Record<string, unknown>).__snowdown = {
       simulation: this.simulation,
       input: this.input,
     };
+
+    this.lastFrameMs = performance.now();
+    this.rafHandle = requestAnimationFrame(this.frame);
   }
 
   dispose(): void {
@@ -217,9 +230,9 @@ export class GameApp {
     this.perf.reportSim(performance.now() - simStart, steps);
 
     // --- Mountain session: drain completed runs / lift rides ---
-    const runSystem = this.simulation.runSystem;
-    const liftSystem = this.simulation.liftSystem;
-    if (runSystem && liftSystem) {
+    const mountain = this.simulation.mountainSystems;
+    if (mountain) {
+      const { runSystem, liftSystem } = mountain;
       for (const run of runSystem.completed) {
         this.session.recordRun(run);
         this.resultOverlay?.show(run);
@@ -288,31 +301,18 @@ export class GameApp {
       case 'DISEMBARKING':
         return '';
       case 'RIDING': {
-        const region = this.boardingRegion();
-        if (!region) return '';
+        const zone = this.boardingZone;
+        if (!zone) return '';
         const p = state.player.position;
-        const dx = p.x - region.x;
-        const dz = p.z - region.z;
-        return dx * dx + dz * dz < region.radius * region.radius
-          ? 'CHAIRLIFT · press F to board'
-          : '';
+        const dx = p.x - zone.x;
+        const dz = p.z - zone.z;
+        return dx * dx + dz * dz < zone.radius * zone.radius ? 'CHAIRLIFT · press F to board' : '';
       }
     }
   }
 
-  private boardingRegionCache: { x: number; z: number; radius: number } | null | undefined;
-  private boardingRegion(): { x: number; z: number; radius: number } | null {
-    if (this.boardingRegionCache !== undefined) return this.boardingRegionCache;
-    const definition = this.mountainDefinition;
-    const lift = definition?.lifts[0];
-    const region = definition && lift ? regionById(definition, lift.boardingRegionId) : null;
-    this.boardingRegionCache = region
-      ? { x: region.position.x, z: region.position.z, radius: region.radius }
-      : null;
-    return this.boardingRegionCache;
-  }
-
-  private mountainDefinition: MountainDefinition | null = null;
+  /** Boarding zone of the first lift, resolved once at start (HUD prompt). */
+  private boardingZone: { x: number; z: number; radius: number } | null = null;
 
   private hudData() {
     const state = this.simulation!.state;

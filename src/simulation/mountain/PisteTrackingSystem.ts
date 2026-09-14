@@ -20,7 +20,9 @@ export function createPisteTracking(): PisteTracking {
   return {
     currentPisteId: null,
     nearestPisteId: null,
-    distanceFromCenterline: Number.POSITIVE_INFINITY,
+    // JSON-safe "infinito": o estado é serializável por contrato (ADR) e
+    // Infinity viraria null num round-trip.
+    distanceFromCenterline: Number.MAX_VALUE,
     insideKnownPiste: false,
     offPiste: true,
   };

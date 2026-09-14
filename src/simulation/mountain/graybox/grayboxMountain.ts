@@ -5,6 +5,7 @@ import type {
   RegionDefinition,
   SpawnPointDefinition,
 } from '../MountainDefinition';
+import type { Vec3 } from '../../state/Vec3';
 import {
   createTerrainGrid,
   gridWorldX,
@@ -32,6 +33,12 @@ export interface GrayboxBuildOptions {
   /** Grid resolution. Runtime usa 5 m; testes podem usar 15–20 m. */
   cellSize?: number;
 }
+
+// Base do lift NO fundo do funil de drenagem: o runout inteiro desliza
+// até a zona de embarque (nenhum ponto do plano fica abaixo do limiar de
+// glide ~2°), então o jogador nunca fica preso na planície.
+const LIFT_BOTTOM = { x: 170, z: -1365 };
+const LIFT_TOP = { x: 300, z: -70 };
 
 const SUMMIT_Z = 0;
 const MID_BENCH_Z = -680;
@@ -77,8 +84,9 @@ function ridgeProfile(z: number): number {
   return RIDGE_STATIONS[RIDGE_STATIONS.length - 1]!.y;
 }
 
-/** Superfície base da montanha (antes do grooming dos corredores). */
-export function grayboxBaseHeight(x: number, z: number): number {
+/** Superfície da montanha SEM o pátio da estação superior (usada p/ derivar
+ *  a altura do pátio sem dependência circular). */
+function baseSurface(x: number, z: number): number {
   let h = ridgeProfile(z);
 
   // Cúpula: flancos caem suavemente para |x| grande na face superior.
@@ -101,20 +109,16 @@ export function grayboxBaseHeight(x: number, z: number): number {
   const dSummit = Math.hypot(x, z - SUMMIT_Z);
   h = mix(h, 556, 1 - smoothstep(35, 70, dSummit));
 
-  if (!SKIP_EXIT_PAD) {
-    // Pátio da estação superior do lift (levemente acima do entorno, p/
-    // desembarque deslizar na direção dos inícios de pista).
-    const dPad = Math.hypot(x - LIFT_TOP.x, z - LIFT_TOP.z);
-    h = mix(h, EXIT_PAD_Y, 1 - smoothstep(28, 55, dPad));
-  }
-
   // Planície da base (finish + lift base + runout).
   h = mix(h, 40, smoothstep(BASE_PLAIN_Z, BASE_PLAIN_Z - 120, z));
 
   // Funil de drenagem: ~4-6% apontando para a base do lift (a planície
   // pura é plana demais para deslizar — glide friction 0,035 exige ~2°).
-  // Centro = (170, −1365) = LIFT_BOTTOM/zona de embarque (literal p/ TDZ).
-  h -= 18 * Math.exp(-((x - 170) ** 2 / (2 * 130 ** 2) + (z + 1365) ** 2 / (2 * 60 ** 2)));
+  h -=
+    18 *
+    Math.exp(
+      -((x - LIFT_BOTTOM.x) ** 2 / (2 * 130 ** 2) + (z - LIFT_BOTTOM.z) ** 2 / (2 * 60 ** 2)),
+    );
 
   // Conteção: paredões de borda (sem paredes invisíveis).
   h += 100 * smoothstep(520, 690, Math.abs(x));
@@ -123,11 +127,17 @@ export function grayboxBaseHeight(x: number, z: number): number {
   return h;
 }
 
-/**
- * Flag de módulo usada UMA vez, na inicialização, para derivar EXIT_PAD_Y
- * da superfície sem o próprio pátio (evita dependência circular).
- */
-let SKIP_EXIT_PAD = true;
+/** Altura do pátio: levemente ACIMA da superfície local — o desembarque
+ *  desliza na direção dos inícios de pista. */
+const EXIT_PAD_Y = baseSurface(LIFT_TOP.x, LIFT_TOP.z) + 3;
+
+/** Superfície base da montanha (antes do grooming dos corredores): a
+ *  superfície sem pátio + o pátio da estação superior misturado. */
+export function grayboxBaseHeight(x: number, z: number): number {
+  const h = baseSurface(x, z);
+  const dPad = Math.hypot(x - LIFT_TOP.x, z - LIFT_TOP.z);
+  return mix(h, EXIT_PAD_Y, 1 - smoothstep(28, 55, dPad));
+}
 
 // --- Layout em XZ (x, z). y é derivado do perfil groomado de cada pista. ---
 
@@ -171,12 +181,6 @@ const BLACK_CENTERLINE_XZ: ReadonlyArray<[number, number]> = [
   [120, -1310],
 ];
 
-// Base do lift NO fundo do funil de drenagem: o runout inteiro desliza
-// até a zona de embarque (nenhum ponto do plano fica abaixo do limiar de
-// glide ~2°), então o jogador nunca fica preso na planície.
-const LIFT_BOTTOM = { x: 170, z: -1365 };
-const LIFT_TOP = { x: 300, z: -70 };
-
 // Spawn no alto do corredor groomed (10 m acima da start-red): o platô do
 // summit é plano demais para iniciar o deslize (sem propulsão de skate no
 // modelo). A escolha de linha segue espacial — placas + geometria no topo.
@@ -186,20 +190,13 @@ const SPAWN_SUMMIT: SpawnPointDefinition = {
   yawDeg: 0,
 };
 
-// Saída alinhada POR CONSTRUÇÃO à linha reta até o portão do black
-// ((230,−120) → (197,−260): yaw ≈ −13°): o desembarque desliza direto para
-// a escolha de linha sem depender de pilotagem fina.
+// Saída alinhada à linha de drenagem da encosta leste: o desembarque
+// desliza direto para o leque de starts (gate do black em (233,−260)).
 const SPAWN_LIFT_EXIT: SpawnPointDefinition = {
   id: 'lift-exit',
   position: { x: 230, y: 0, z: -120 },
   yawDeg: -13,
 };
-
-const EXIT_PAD_Y = (() => {
-  const y = grayboxBaseHeight(LIFT_TOP.x, LIFT_TOP.z) + 3;
-  SKIP_EXIT_PAD = false;
-  return y;
-})();
 
 const REGIONS: RegionDefinition[] = [
   // Starts no leque superior (z≈−200, sobre os corredores, ~40 m ABAIXO do
@@ -208,7 +205,13 @@ const REGIONS: RegionDefinition[] = [
   { id: 'start-blue-a', kind: 'run-start', position: { x: -245, y: 0, z: -200 }, radius: 24 },
   { id: 'start-red-a', kind: 'run-start', position: { x: -49, y: 0, z: -200 }, radius: 24 },
   { id: 'start-black-a', kind: 'run-start', position: { x: 233, y: 0, z: -260 }, radius: 26 },
-  { id: 'finish-base', kind: 'run-finish', position: { x: 40, y: 0, z: -1330 }, radius: 24 },
+  // Três zonas de finish (uma por linha) — RunSystem finaliza em qualquer
+  // run-finish; a bacia da base drena as três para o lift.
+  { id: 'finish-blue', kind: 'run-finish', position: { x: 10, y: 0, z: -1330 }, radius: 30 },
+  { id: 'finish-red', kind: 'run-finish', position: { x: 45, y: 0, z: -1332 }, radius: 30 },
+  // black termina mais a leste: o gate fica na borda da bacia, no encontro
+  // do runout do black com o funil (x 135–195).
+  { id: 'finish-black', kind: 'run-finish', position: { x: 165, y: 0, z: -1345 }, radius: 34 },
   {
     id: 'board-main',
     kind: 'lift-boarding',
@@ -329,7 +332,7 @@ function groomCorridor(grid: TerrainGrid, groomed: GroomedPiste, pisteIndex: num
   }
 }
 
-function liftPathWaypoints(terrainClearanceM: number): Vec3List {
+function liftPathWaypoints(terrainClearanceM: number): Vec3[] {
   const xz: ReadonlyArray<[number, number]> = [
     [LIFT_BOTTOM.x, LIFT_BOTTOM.z],
     [330, -1120],
@@ -340,8 +343,6 @@ function liftPathWaypoints(terrainClearanceM: number): Vec3List {
   ];
   return xz.map(([x, z]) => ({ x, y: grayboxBaseHeight(x, z) + terrainClearanceM, z }));
 }
-
-type Vec3List = { x: number; y: number; z: number }[];
 
 /**
  * Constrói a montanha graybox completa: malha assada + definition.
@@ -438,28 +439,27 @@ export function buildGrayboxMountain(options: GrayboxBuildOptions = {}): Graybox
     });
   }
 
-  // Regiões assentadas no terreno.
-  for (const region of REGIONS) {
-    // Assenta na MALHA assada (pós-grooming): starts ficam sobre corredores.
-    region.position.y = terrainHeightAt(grid, region.position.x, region.position.z) + 0.5;
-  }
-  SPAWN_SUMMIT.position.y =
-    terrainHeightAt(grid, SPAWN_SUMMIT.position.x, SPAWN_SUMMIT.position.z) + 1;
-  SPAWN_LIFT_EXIT.position.y =
-    terrainHeightAt(grid, SPAWN_LIFT_EXIT.position.x, SPAWN_LIFT_EXIT.position.z) + 1;
+  // Assenta posições na MALHA assada (pós-grooming): starts ficam sobre
+  // corredores; estações sobre a planície/fan onde realmente estão.
+  const settle = (position: Vec3, offsetM: number): void => {
+    position.y = terrainHeightAt(grid, position.x, position.z) + offsetM;
+  };
+  for (const region of REGIONS) settle(region.position, 0.5);
+  settle(SPAWN_SUMMIT.position, 1);
+  settle(SPAWN_LIFT_EXIT.position, 1);
 
   const path = liftPathWaypoints(12);
+  const bottomStation = { x: LIFT_BOTTOM.x, y: 0, z: LIFT_BOTTOM.z };
+  const topStation = { x: LIFT_TOP.x, y: 0, z: LIFT_TOP.z };
+  settle(bottomStation, 0);
+  settle(topStation, 0);
   const lift: LiftDefinition = {
     id: 'lift-main',
     name: 'SUMMIT CHAIRLIFT',
     type: 'chairlift',
     path,
-    bottomStation: {
-      x: LIFT_BOTTOM.x,
-      y: grayboxBaseHeight(LIFT_BOTTOM.x, LIFT_BOTTOM.z),
-      z: LIFT_BOTTOM.z,
-    },
-    topStation: { x: LIFT_TOP.x, y: grayboxBaseHeight(LIFT_TOP.x, LIFT_TOP.z), z: LIFT_TOP.z },
+    bottomStation,
+    topStation,
     speedMetersPerSecond: 3,
     boardingRegionId: 'board-main',
     exitSpawnId: SPAWN_LIFT_EXIT.id,
@@ -479,9 +479,7 @@ export function buildGrayboxMountain(options: GrayboxBuildOptions = {}): Graybox
       { position: { x: 9, y: 0, z: -34 }, yawDeg: 180, label: '→ BLACK', difficulty: 'black' },
     ],
   };
-  for (const sign of definition.signs) {
-    sign.position.y = terrainHeightAt(grid, sign.position.x, sign.position.z) + 1.6;
-  }
+  for (const sign of definition.signs) settle(sign.position, 1.6);
 
   return { definition, terrain: grid };
 }

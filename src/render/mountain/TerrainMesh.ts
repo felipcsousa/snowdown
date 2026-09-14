@@ -75,9 +75,10 @@ export function buildTerrainMesh(
     }
   }
 
+  const colorAttribute = new THREE.BufferAttribute(colors, 3);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geometry.setAttribute('color', colorAttribute);
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeVertexNormals();
 
@@ -90,7 +91,7 @@ export function buildTerrainMesh(
     colors[i * 3 + 1] = THREE.MathUtils.lerp(colors[i * 3 + 1]!, ROCK.g, steep * 0.75);
     colors[i * 3 + 2] = THREE.MathUtils.lerp(colors[i * 3 + 2]!, ROCK.b, steep * 0.75);
   }
-  (geometry.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+  colorAttribute.needsUpdate = true;
 
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,

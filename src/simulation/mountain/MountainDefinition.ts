@@ -93,11 +93,6 @@ export function pisteById(
   return definition.pistes.find((piste) => piste.id === id) ?? null;
 }
 
-export function liftById(definition: MountainDefinition, id: string | null): LiftDefinition | null {
-  if (id === null) return null;
-  return definition.lifts.find((lift) => lift.id === id) ?? null;
-}
-
 export function regionById(definition: MountainDefinition, id: string): RegionDefinition | null {
   return definition.regions.find((region) => region.id === id) ?? null;
 }

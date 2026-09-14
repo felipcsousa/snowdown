@@ -15,11 +15,18 @@ import { ControlIntentResolver } from './controls/ControlIntentResolver';
 import type { MountainDefinition } from './mountain/MountainDefinition';
 import { PisteTrackingSystem, createPisteTracking } from './mountain/PisteTrackingSystem';
 import { RunSystem } from './runs/RunSystem';
-import { LiftSystem } from './mountain/LiftSystem';
+import { LiftSystem, type LiftInput } from './mountain/LiftSystem';
 import { createRunState } from './state/RunState';
 import { createTransportState } from './state/TransportState';
 
 export type WorldSetup = (physics: PhysicsWorld) => ArenaHandles;
+
+/** Mountain-layer systems, built together when a definition is present. */
+interface MountainSystems {
+  pisteTracker: PisteTrackingSystem;
+  runSystem: RunSystem;
+  liftSystem: LiftSystem;
+}
 
 export interface SimulationOptions {
   physics: PhysicsWorld;
@@ -79,9 +86,7 @@ export class Simulation {
     pop: false,
   };
   /** Mountain systems; null when no mountain definition was provided. */
-  readonly pisteTracker: PisteTrackingSystem | null = null;
-  readonly runSystem: RunSystem | null = null;
-  readonly liftSystem: LiftSystem | null = null;
+  readonly mountainSystems: MountainSystems | null = null;
 
   constructor(options: SimulationOptions) {
     this.fixedDt = options.fixedDt ?? FIXED_DT;
@@ -97,9 +102,11 @@ export class Simulation {
     this.probe = new GroundProbeSystem(this.physics, arena.player, tuning);
 
     if (options.mountain) {
-      this.pisteTracker = new PisteTrackingSystem(options.mountain);
-      this.runSystem = new RunSystem(options.mountain);
-      this.liftSystem = new LiftSystem(options.mountain, this.physics, arena.player);
+      this.mountainSystems = {
+        pisteTracker: new PisteTrackingSystem(options.mountain),
+        runSystem: new RunSystem(options.mountain),
+        liftSystem: new LiftSystem(options.mountain, this.physics, arena.player),
+      };
     }
 
     this.curr = this.makeInitialState(arena.spawn);
@@ -178,16 +185,16 @@ export class Simulation {
 
     curr.tick = prev.tick + 1;
 
-    if (this.liftSystem && this.runSystem && this.pisteTracker) {
-      const wasRiding = riding;
-      const tracking = this.pisteTracker.update(curr.player.position.x, curr.player.position.z);
+    if (this.mountainSystems) {
+      const { pisteTracker, runSystem, liftSystem } = this.mountainSystems;
+      const tracking = pisteTracker.update(curr.player.position.x, curr.player.position.z);
       copyTracking(curr.piste, tracking);
-      this.runSystem.update(curr.run, prev.player, curr.player, tracking, curr.tick, this.fixedDt);
-      this.liftSystem.update(curr.tick, this.fixedDt, curr.player, this.liftInput(), curr.run);
-      copyTransport(curr.transport, this.liftSystem.transport);
+      runSystem.update(curr.run, prev.player, curr.player, tracking, curr.tick, this.fixedDt);
+      liftSystem.update(curr.tick, this.fixedDt, curr.player, this.liftCommand(), curr.run);
+      copyTransport(curr.transport, liftSystem.transport);
 
       const ridingNow = curr.transport.status === 'RIDING';
-      if (ridingNow !== wasRiding) {
+      if (ridingNow !== riding) {
         // Assist pressure state doesn't survive a lift round trip.
         this.resolver.reset();
       }
@@ -198,13 +205,20 @@ export class Simulation {
     }
   }
 
-  private liftInput() {
+  /** Scratch view of the lift-relevant inputs (no per-tick allocation). */
+  private readonly liftScratch: LiftInput = {
+    interactPressed: false,
+    liftSpeedToggle: false,
+    liftSkipToTop: false,
+  };
+
+  private liftCommand(): LiftInput {
     const i = this.currentInput;
-    return {
-      interactPressed: i.interactPressed,
-      liftSpeedToggle: i.liftSpeedToggle,
-      liftSkipToTop: i.liftSkipToTop,
-    };
+    const c = this.liftScratch;
+    c.interactPressed = i.interactPressed;
+    c.liftSpeedToggle = i.liftSpeedToggle;
+    c.liftSkipToTop = i.liftSkipToTop;
+    return c;
   }
 
   private zeroIntent(): void {
