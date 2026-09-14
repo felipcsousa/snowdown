@@ -2,11 +2,14 @@ import * as THREE from 'three';
 import type { SimulationState } from '../simulation/state/SimulationState';
 import { lerpVec3 } from '../simulation/state/interpolation';
 import type { Vec3 } from '../simulation/state/Vec3';
-import type { Quat } from '../physics/PhysicsWorld';
 import type { ChairPose } from '../simulation/mountain/LiftSystem';
 import type { MountainDefinition } from '../simulation/mountain/MountainDefinition';
 import type { TerrainGrid } from '../simulation/mountain/TerrainGrid';
-import { SceneManager } from './SceneManager';
+import { buildTerrainMesh } from './mountain/TerrainMesh';
+import { LiftVisuals } from './mountain/LiftVisuals';
+import { buildSigns } from './mountain/Signs';
+import { MountainDebugView } from './mountain/MountainDebugView';
+import { SnowboarderAvatar } from './objects/SnowboarderAvatar';
 import { ChaseCamera, type CollisionProbe } from './cameras/ChaseCamera';
 import { DebugGizmos, type DebugGizmoData, type DebugGizmoToggles } from './debug/DebugGizmos';
 
@@ -26,18 +29,28 @@ function bankingFromEdge(edgeAngleDeg: number, grounded: boolean): number {
 }
 
 /**
- * Render adapter. Reads interpolated simulation state and draws it; owns no
- * authoritative gameplay data (docs/ARCHITECTURE.md).
+ * Render adapter — the only module of the render layer. Owns the THREE.Scene
+ * (sky, lights, terrain, lift, signs, debug view) and draws the interpolated
+ * simulation state; owns no authoritative gameplay data (docs/ARCHITECTURE.md).
  */
 export class Renderer {
   private collisionProbe: CollisionProbe | null = null;
   private readonly gl: THREE.WebGLRenderer;
-  private readonly sceneManager = new SceneManager();
   private readonly camera: ChaseCamera;
   private readonly debugGizmos = new DebugGizmos();
   private readonly interpolated: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly resizeObserver: ResizeObserver;
   private containerSize = { width: 1, height: 1 };
+
+  // --- cena ---
+  readonly scene = new THREE.Scene();
+  private readonly avatar: SnowboarderAvatar;
+  private readonly sun: THREE.DirectionalLight;
+  private readonly sunOffset = new THREE.Vector3(25, 40, 15);
+  private terrainMesh: THREE.Mesh | null = null;
+  private readonly liftVisuals = new Map<string, LiftVisuals>();
+  private signsGroup: THREE.Group | null = null;
+  private debugView: MountainDebugView | null = null;
 
   constructor(private readonly container: HTMLElement) {
     try {
@@ -60,8 +73,32 @@ export class Renderer {
     this.gl.domElement.style.height = '100%';
     container.appendChild(this.gl.domElement);
 
+    // Cena: céu, névoa longa o bastante para ler o vale (P7), luzes, avatar.
+    const skyColor = 0x9ec5e8;
+    this.scene.background = new THREE.Color(skyColor);
+    this.scene.fog = new THREE.Fog(skyColor, 180, 2100);
+
+    const hemi = new THREE.HemisphereLight(0xdfefff, 0x8fa3b5, 0.9);
+    this.scene.add(hemi);
+
+    this.sun = new THREE.DirectionalLight(0xffffff, 2.2);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.camera.near = 1;
+    this.sun.shadow.camera.far = 160;
+    this.sun.shadow.camera.left = -45;
+    this.sun.shadow.camera.right = 45;
+    this.sun.shadow.camera.top = 45;
+    this.sun.shadow.camera.bottom = -45;
+    this.sun.shadow.bias = -0.0004;
+    this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
+
+    this.avatar = new SnowboarderAvatar();
+    this.scene.add(this.avatar.object);
+
     this.camera = new ChaseCamera(1);
-    this.sceneManager.scene.add(this.debugGizmos.group);
+    this.scene.add(this.debugGizmos.group);
 
     this.readContainerSize();
     this.applySize();
@@ -84,14 +121,14 @@ export class Renderer {
     lerpVec3(previous.player.position, current.player.position, alpha, this.interpolated);
 
     const player = current.player;
-    this.sceneManager.avatar.setPose(
+    this.avatar.setPose(
       this.interpolated,
       player.boardLateral,
       player.boardUp,
       player.boardForward,
       bankingFromEdge(player.board.edgeAngleDeg, player.grounded),
     );
-    this.sceneManager.updateSun(this.interpolated);
+    this.updateSun(this.interpolated);
     this.camera.update(
       frameDeltaSec,
       {
@@ -110,7 +147,49 @@ export class Renderer {
       this.debugGizmos.update({ position: this.interpolated, ...visuals.debug });
     }
 
-    this.gl.render(this.sceneManager.scene, this.camera.camera);
+    this.gl.render(this.scene, this.camera.camera);
+  }
+
+  /** Terrain + lift + signs + debug view for the continuous mountain (P7). */
+  addMountainWorld(
+    terrain: TerrainGrid,
+    definition: MountainDefinition,
+    groundY: (x: number, z: number) => number,
+    chairCountOf: (liftId: string) => number,
+  ): void {
+    this.terrainMesh = buildTerrainMesh(
+      terrain,
+      definition.pistes.map((piste) => piste.difficulty),
+    );
+    this.scene.add(this.terrainMesh);
+
+    for (const lift of definition.lifts) {
+      const visuals = new LiftVisuals(lift, chairCountOf(lift.id), groundY);
+      this.liftVisuals.set(lift.id, visuals);
+      this.scene.add(visuals.group);
+    }
+
+    this.signsGroup = buildSigns(definition.signs);
+    this.scene.add(this.signsGroup);
+
+    this.debugView = new MountainDebugView(definition);
+    this.scene.add(this.debugView.group);
+  }
+
+  /** Per-frame chair sync (simulation poses, same order/count). */
+  updateLiftChairs(liftId: string, poses: readonly ChairPose[]): void {
+    this.liftVisuals.get(liftId)?.updateChairs(poses);
+  }
+
+  /** F2: in-world mountain debug overlay (centerlines, regions, lift path). */
+  setMountainDebugView(enabled: boolean): void {
+    this.debugView?.setEnabled(enabled);
+  }
+
+  /** Applies gizmo enable/toggle state (from DebugControls). */
+  setDebugGizmoState(enabled: boolean, toggles: Readonly<DebugGizmoToggles>): void {
+    this.debugGizmos.setEnabled(enabled);
+    this.debugGizmos.setToggles(toggles);
   }
 
   /** Data-driven impact: shake + landing dip scaled by impact speed. */
@@ -128,37 +207,6 @@ export class Renderer {
     return this.camera.info;
   }
 
-  /** Adds a graybox track box matching a physics collider. */
-  addTrackSegment(center: Vec3, rotation: Quat, halfExtents: Vec3, alternate: boolean): void {
-    this.sceneManager.addTrackSegment(center, rotation, halfExtents, alternate);
-  }
-
-  /** Terrain + lift + signs + debug view for the continuous mountain (P7). */
-  addMountainWorld(
-    terrain: TerrainGrid,
-    definition: MountainDefinition,
-    groundY: (x: number, z: number) => number,
-    chairCountOf: (liftId: string) => number,
-  ): void {
-    this.sceneManager.addMountainWorld(terrain, definition, groundY, chairCountOf);
-  }
-
-  /** Per-frame chair sync (simulation poses, same order/count). */
-  updateLiftChairs(liftId: string, poses: readonly ChairPose[]): void {
-    this.sceneManager.updateLiftChairs(liftId, poses);
-  }
-
-  /** F2: in-world mountain debug overlay (centerlines, regions, lift path). */
-  setMountainDebugView(enabled: boolean): void {
-    this.sceneManager.setDebugViewEnabled(enabled);
-  }
-
-  /** Applies gizmo enable/toggle state (from DebugControls). */
-  setDebugGizmoState(enabled: boolean, toggles: Readonly<DebugGizmoToggles>): void {
-    this.debugGizmos.setEnabled(enabled);
-    this.debugGizmos.setToggles(toggles);
-  }
-
   /** Per-frame render statistics for diagnostics (read-only info struct). */
   get renderInfo(): THREE.WebGLInfo {
     return this.gl.info;
@@ -167,9 +215,46 @@ export class Renderer {
   dispose(): void {
     this.resizeObserver.disconnect();
     this.debugGizmos.dispose();
-    this.sceneManager.dispose();
+    this.disposeScene();
     this.gl.dispose();
     this.gl.domElement.remove();
+  }
+
+  /** Keeps the shadow frustum around the player. */
+  private updateSun(target: Vec3): void {
+    this.sun.position.set(
+      target.x + this.sunOffset.x,
+      target.y + this.sunOffset.y,
+      target.z + this.sunOffset.z,
+    );
+    this.sun.target.position.set(target.x, target.y, target.z);
+    this.sun.target.updateMatrixWorld();
+  }
+
+  private disposeScene(): void {
+    this.avatar.dispose();
+    if (this.terrainMesh) {
+      this.terrainMesh.geometry.dispose();
+      (this.terrainMesh.material as THREE.Material).dispose();
+      this.scene.remove(this.terrainMesh);
+      this.terrainMesh = null;
+    }
+    for (const visuals of this.liftVisuals.values()) visuals.dispose();
+    this.liftVisuals.clear();
+    this.signsGroup?.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        object.geometry.dispose();
+        const material = object.material;
+        for (const m of Array.isArray(material) ? material : [material]) {
+          m.dispose();
+          if (m instanceof THREE.MeshBasicMaterial) m.map?.dispose();
+        }
+      }
+    });
+    this.signsGroup?.removeFromParent();
+    this.signsGroup = null;
+    this.debugView?.dispose();
+    this.debugView = null;
   }
 
   private readContainerSize(): void {
