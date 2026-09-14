@@ -3,7 +3,7 @@ import { PisteTrackingSystem } from '../src/simulation/mountain/PisteTrackingSys
 import { RunSystem } from '../src/simulation/runs/RunSystem';
 import { LiftSystem } from '../src/simulation/mountain/LiftSystem';
 import { createRunState } from '../src/simulation/state/RunState';
-import { createPlayerState } from './helpers/createPlayerState';
+import { testPlayerState } from './helpers/testPlayerState';
 import { mirroredSyntheticMountain, syntheticMountain } from './helpers/syntheticMountain';
 import { StubPhysicsWorld } from './helpers/StubPhysicsWorld';
 import { FIXED_DT } from '../src/simulation/config';
@@ -27,7 +27,7 @@ interface LoopTrace {
 }
 
 function teleport(base: PlayerState, x: number, z: number, grounded: boolean): PlayerState {
-  return createPlayerState({
+  return testPlayerState({
     position: { x, y: base.position.y, z },
     velocity: { x: 0, y: 0, z: 0.5 },
     grounded,
@@ -56,7 +56,7 @@ function scriptedLoop(definition: MountainDefinition, seedPiste: number): LoopTr
   const liftSystem = new LiftSystem(definition, physics, handle);
 
   const run = createRunState();
-  let player = createPlayerState({ grounded: true });
+  let player = testPlayerState({ grounded: true });
   let tick = 0;
 
   const stepTo = (

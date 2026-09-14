@@ -32,3 +32,69 @@ export interface PlayerState {
   /** Board up axis: aligns to surfaceNormal when grounded, freezes in air. */
   boardUp: Vec3;
 }
+
+/**
+ * Production defaults: resting at `spawn`, board flat, frame facing −Z.
+ * The field literal below is THE schema default — tests derive their
+ * fixtures from it instead of re-declaring fields.
+ */
+export function createPlayerState(spawn: Vec3): PlayerState {
+  return {
+    position: { ...spawn },
+    velocity: { x: 0, y: 0, z: 0 },
+    yaw: 0,
+    grounded: false,
+    board: {
+      edgeSide: 'none',
+      edgeAngleDeg: 0,
+      edgePressure: 0,
+      grip: 0,
+      skidRatio: 0,
+      turnRadius: 0,
+      boardHeadingDeg: 0,
+      velocityHeadingDeg: 0,
+      slipAngleDeg: 0,
+    },
+    groundNormal: { x: 0, y: 1, z: 0 },
+    groundPoint: { ...spawn },
+    distanceFromGround: 0,
+    slopeAngleDeg: 0,
+    airtimeSec: 0,
+    boardForward: { x: 0, y: 0, z: -1 },
+    boardLateral: { x: 1, y: 0, z: 0 },
+    boardUp: { x: 0, y: 1, z: 0 },
+  };
+}
+
+/** Copies src into dst, reusing dst's allocations (hot path: once per tick). */
+export function copyPlayerState(dst: PlayerState, src: PlayerState): void {
+  copyVec(dst.position, src.position);
+  copyVec(dst.velocity, src.velocity);
+  dst.yaw = src.yaw;
+  dst.grounded = src.grounded;
+  const b = src.board;
+  const db = dst.board;
+  db.edgeSide = b.edgeSide;
+  db.edgeAngleDeg = b.edgeAngleDeg;
+  db.edgePressure = b.edgePressure;
+  db.grip = b.grip;
+  db.skidRatio = b.skidRatio;
+  db.turnRadius = b.turnRadius;
+  db.boardHeadingDeg = b.boardHeadingDeg;
+  db.velocityHeadingDeg = b.velocityHeadingDeg;
+  db.slipAngleDeg = b.slipAngleDeg;
+  copyVec(dst.groundNormal, src.groundNormal);
+  copyVec(dst.groundPoint, src.groundPoint);
+  dst.distanceFromGround = src.distanceFromGround;
+  dst.slopeAngleDeg = src.slopeAngleDeg;
+  dst.airtimeSec = src.airtimeSec;
+  copyVec(dst.boardForward, src.boardForward);
+  copyVec(dst.boardLateral, src.boardLateral);
+  copyVec(dst.boardUp, src.boardUp);
+}
+
+function copyVec(dst: Vec3, src: Vec3): void {
+  dst.x = src.x;
+  dst.y = src.y;
+  dst.z = src.z;
+}

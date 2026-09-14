@@ -80,8 +80,7 @@ export class PisteTrackingSystem {
     }
   }
 
-  update(x: number, z: number): Readonly<PisteTracking> {
-    const out = this.output;
+  update(x: number, z: number, out: PisteTracking = this.output): Readonly<PisteTracking> {
     let nearestId: string | null = null;
     let nearestDist = Number.POSITIVE_INFINITY;
 

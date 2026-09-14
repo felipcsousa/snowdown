@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LiftSystem } from './LiftSystem';
 import { StubPhysicsWorld } from '../../../tests/helpers/StubPhysicsWorld';
-import { createPlayerState } from '../../../tests/helpers/createPlayerState';
+import { testPlayerState } from '../../../tests/helpers/testPlayerState';
 import { syntheticMountain } from '../../../tests/helpers/syntheticMountain';
 import { FIXED_DT } from '../config';
 import type { PlayerState } from '../state/PlayerState';
@@ -29,7 +29,7 @@ const NO_INPUT: LiftInput = {
 };
 
 function playerAtBoarding(): PlayerState {
-  return createPlayerState({
+  return testPlayerState({
     position: { x: 30, y: 62, z: 0 },
     velocity: { x: 0, y: 0, z: 1 },
     grounded: true,
@@ -118,12 +118,12 @@ describe('LiftSystem', () => {
     expect(system.transport.speedScale).toBe(1);
 
     // fora da zona: interact não embarca
-    const far = createPlayerState({ position: { x: 100, y: 62, z: 0 }, grounded: true });
+    const far = testPlayerState({ position: { x: 100, y: 62, z: 0 }, grounded: true });
     system.update(tick++, FIXED_DT, far, { ...NO_INPUT, interactPressed: true }, run);
     expect(system.transport.status).toBe('RIDING');
 
     // na zona mas rápido demais: não embarca
-    const fast = createPlayerState({
+    const fast = testPlayerState({
       position: { x: 0, y: 62, z: 0 },
       velocity: { x: 0, y: 0, z: 10 },
       grounded: true,
@@ -132,7 +132,7 @@ describe('LiftSystem', () => {
     expect(system.transport.status).toBe('RIDING');
 
     // no ar: não embarca
-    const airborne = createPlayerState({
+    const airborne = testPlayerState({
       position: { x: 0, y: 62, z: 0 },
       grounded: false,
     });

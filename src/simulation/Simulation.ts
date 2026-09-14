@@ -13,11 +13,13 @@ import { DEFAULT_TUNING, type SnowboardTuning } from './tuning/SnowboardTuning';
 import { ASSIST_BY_MODE, type AssistSettings, type ControlMode } from './controls/ControlTypes';
 import { ControlIntentResolver } from './controls/ControlIntentResolver';
 import type { MountainDefinition } from './mountain/MountainDefinition';
-import { PisteTrackingSystem, createPisteTracking } from './mountain/PisteTrackingSystem';
+import { PisteTrackingSystem } from './mountain/PisteTrackingSystem';
 import { RunSystem } from './runs/RunSystem';
 import { LiftSystem, type LiftInput } from './mountain/LiftSystem';
-import { createRunState } from './state/RunState';
-import { createTransportState } from './state/TransportState';
+import {
+  copySimulationState,
+  createSimulationState,
+} from './state/SimulationState';
 
 export type WorldSetup = (physics: PhysicsWorld) => ArenaHandles;
 
@@ -109,8 +111,8 @@ export class Simulation {
       };
     }
 
-    this.curr = this.makeInitialState(arena.spawn);
-    this.prev = this.makeInitialState(arena.spawn);
+    this.curr = createSimulationState(arena.spawn);
+    this.prev = createSimulationState(arena.spawn);
   }
 
   /** The authoritative current state. Read-only for consumers. */
@@ -154,7 +156,7 @@ export class Simulation {
   /** Advances exactly one fixed tick. */
   step(): void {
     const { curr, prev } = this;
-    copyState(prev, curr);
+    copySimulationState(prev, curr);
 
     // Snowboard controls only while RIDING; the lift carries the player
     // kinematically (P7 §19).
@@ -187,11 +189,12 @@ export class Simulation {
 
     if (this.mountainSystems) {
       const { pisteTracker, runSystem, liftSystem } = this.mountainSystems;
-      const tracking = pisteTracker.update(curr.player.position.x, curr.player.position.z);
-      copyTracking(curr.piste, tracking);
+      const tracking = pisteTracker.update(curr.player.position.x, curr.player.position.z, curr.piste);
       runSystem.update(curr.run, prev.player, curr.player, tracking, curr.tick, this.fixedDt);
       liftSystem.update(curr.tick, this.fixedDt, curr.player, this.liftCommand(), curr.run);
-      copyTransport(curr.transport, liftSystem.transport);
+      curr.transport.status = liftSystem.transport.status;
+      curr.transport.liftId = liftSystem.transport.liftId;
+      curr.transport.speedScale = liftSystem.transport.speedScale;
 
       const ridingNow = curr.transport.status === 'RIDING';
       if (ridingNow !== riding) {
@@ -231,104 +234,5 @@ export class Simulation {
     this.intent.pop = false;
   }
 
-  private makeInitialState(spawn: Vec3): SimulationState {
-    return {
-      tick: 0,
-      player: {
-        position: { ...spawn },
-        velocity: { x: 0, y: 0, z: 0 },
-        yaw: 0,
-        grounded: false,
-        board: {
-          edgeSide: 'none',
-          edgeAngleDeg: 0,
-          edgePressure: 0,
-          grip: 0,
-          skidRatio: 0,
-          turnRadius: 0,
-          boardHeadingDeg: 0,
-          velocityHeadingDeg: 0,
-          slipAngleDeg: 0,
-        },
-        groundNormal: { x: 0, y: 1, z: 0 },
-        groundPoint: { ...spawn },
-        distanceFromGround: 0,
-        slopeAngleDeg: 0,
-        airtimeSec: 0,
-        boardForward: { x: 0, y: 0, z: -1 },
-        boardLateral: { x: 1, y: 0, z: 0 },
-        boardUp: { x: 0, y: 1, z: 0 },
-      },
-      run: createRunState(),
-      piste: createPisteTracking(),
-      transport: createTransportState(),
-    };
-  }
 }
 
-/** Copies src into dst, reusing dst's allocations (hot path: once per tick). */
-function copyState(dst: SimulationState, src: SimulationState): void {
-  dst.tick = src.tick;
-  const p = src.player;
-  const d = dst.player;
-  copyVec(d.position, p.position);
-  copyVec(d.velocity, p.velocity);
-  d.yaw = p.yaw;
-  d.grounded = p.grounded;
-  d.board.edgeSide = p.board.edgeSide;
-  d.board.edgeAngleDeg = p.board.edgeAngleDeg;
-  d.board.edgePressure = p.board.edgePressure;
-  d.board.grip = p.board.grip;
-  d.board.skidRatio = p.board.skidRatio;
-  d.board.turnRadius = p.board.turnRadius;
-  d.board.boardHeadingDeg = p.board.boardHeadingDeg;
-  d.board.velocityHeadingDeg = p.board.velocityHeadingDeg;
-  d.board.slipAngleDeg = p.board.slipAngleDeg;
-  copyVec(d.groundNormal, p.groundNormal);
-  copyVec(d.groundPoint, p.groundPoint);
-  d.distanceFromGround = p.distanceFromGround;
-  d.slopeAngleDeg = p.slopeAngleDeg;
-  d.airtimeSec = p.airtimeSec;
-  copyVec(d.boardForward, p.boardForward);
-  copyVec(d.boardLateral, p.boardLateral);
-  copyVec(d.boardUp, p.boardUp);
-  dst.run.status = src.run.status;
-  dst.run.index = src.run.index;
-  dst.run.startTick = src.run.startTick;
-  dst.run.finishTick = src.run.finishTick;
-  dst.run.elapsedTicks = src.run.elapsedTicks;
-  dst.piste.currentPisteId = src.piste.currentPisteId;
-  dst.piste.nearestPisteId = src.piste.nearestPisteId;
-  dst.piste.distanceFromCenterline = src.piste.distanceFromCenterline;
-  dst.piste.insideKnownPiste = src.piste.insideKnownPiste;
-  dst.piste.offPiste = src.piste.offPiste;
-  dst.transport.status = src.transport.status;
-  dst.transport.liftId = src.transport.liftId;
-  dst.transport.speedScale = src.transport.speedScale;
-}
-
-function copyTracking(
-  dst: SimulationState['piste'],
-  src: Readonly<SimulationState['piste']>,
-): void {
-  dst.currentPisteId = src.currentPisteId;
-  dst.nearestPisteId = src.nearestPisteId;
-  dst.distanceFromCenterline = src.distanceFromCenterline;
-  dst.insideKnownPiste = src.insideKnownPiste;
-  dst.offPiste = src.offPiste;
-}
-
-function copyTransport(
-  dst: SimulationState['transport'],
-  src: Readonly<SimulationState['transport']>,
-): void {
-  dst.status = src.status;
-  dst.liftId = src.liftId;
-  dst.speedScale = src.speedScale;
-}
-
-function copyVec(dst: Vec3, src: Vec3): void {
-  dst.x = src.x;
-  dst.y = src.y;
-  dst.z = src.z;
-}

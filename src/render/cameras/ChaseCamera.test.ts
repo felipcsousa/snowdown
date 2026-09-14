@@ -5,11 +5,11 @@ import { grayboxTrackScenario } from '../../simulation/scenarios/definitions';
 import { RapierPhysicsAdapter } from '../../physics/RapierPhysicsAdapter';
 import { GRAVITY } from '../../simulation/config';
 import { ChaseCamera, type CameraFrameInput } from './ChaseCamera';
-import type { createPlayerState } from '../../../tests/helpers/createPlayerState';
+import type { testPlayerState } from '../../../tests/helpers/testPlayerState';
 
 const TICKS = 1400;
 
-function frameInput(p: ReturnType<typeof createPlayerState>): CameraFrameInput {
+function frameInput(p: ReturnType<typeof testPlayerState>): CameraFrameInput {
   return {
     position: p.position,
     velocity: p.velocity,

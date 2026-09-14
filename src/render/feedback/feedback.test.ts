@@ -4,16 +4,16 @@ import { Simulation } from '../../simulation/Simulation';
 import { landingScenario } from '../../simulation/scenarios/definitions';
 import { RapierPhysicsAdapter } from '../../physics/RapierPhysicsAdapter';
 import { GRAVITY } from '../../simulation/config';
-import { createPlayerState } from '../../../tests/helpers/createPlayerState';
+import { testPlayerState } from '../../../tests/helpers/testPlayerState';
 
 describe('detectImpact', () => {
   it('detecta pouso forte: intensidade = |vy| pré-contato', () => {
-    const previous = createPlayerState({
+    const previous = testPlayerState({
       grounded: false,
       airtimeSec: 0.5,
       velocity: { x: 0, y: -8, z: 0 },
     });
-    const current = createPlayerState({
+    const current = testPlayerState({
       grounded: true,
       airtimeSec: 0,
       velocity: { x: 0, y: 0, z: 0 },
@@ -25,28 +25,28 @@ describe('detectImpact', () => {
   });
 
   it('ignora pousos suaves', () => {
-    const previous = createPlayerState({
+    const previous = testPlayerState({
       grounded: false,
       airtimeSec: 0.5,
       velocity: { x: 0, y: -2, z: 0 },
     });
-    const current = createPlayerState({ grounded: true });
+    const current = testPlayerState({ grounded: true });
     expect(detectImpact(previous, current)).toBeNull();
   });
 
   it('ignora quicadas curtas demais para serem um pouso', () => {
-    const previous = createPlayerState({
+    const previous = testPlayerState({
       grounded: false,
       airtimeSec: 0.05,
       velocity: { x: 0, y: -9, z: 0 },
     });
-    const current = createPlayerState({ grounded: true });
+    const current = testPlayerState({ grounded: true });
     expect(detectImpact(previous, current)).toBeNull();
   });
 
   it('não gera impacto em contato contínuo (grounded→grounded)', () => {
-    const previous = createPlayerState({ grounded: true, velocity: { x: 0, y: -10, z: 0 } });
-    const current = createPlayerState({ grounded: true });
+    const previous = testPlayerState({ grounded: true, velocity: { x: 0, y: -10, z: 0 } });
+    const current = testPlayerState({ grounded: true });
     expect(detectImpact(previous, current)).toBeNull();
   });
 

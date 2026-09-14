@@ -1,46 +1,31 @@
 import { describe, expect, it } from 'vitest';
 import { TelemetryRecorder } from './TelemetryRecorder';
-import type { SimulationState } from '../state/SimulationState';
-import { createPisteTracking } from '../mountain/PisteTrackingSystem';
-import { createTransportState } from '../state/TransportState';
-import { createRunState } from '../state/RunState';
+import { createSimulationState, type SimulationState } from '../state/SimulationState';
 
 function fakeState(
   tick: number,
   overrides: Partial<SimulationState['player']> = {},
 ): SimulationState {
-  return {
-    tick,
-    player: {
-      position: { x: 0, y: 0.8, z: 0 },
-      velocity: { x: 1, y: 0, z: 2 },
-      yaw: 0,
-      grounded: true,
-      board: {
-        edgeSide: 'toe',
-        edgeAngleDeg: 5,
-        edgePressure: 0.4,
-        grip: 0.8,
-        skidRatio: 0.25,
-        turnRadius: 12,
-        boardHeadingDeg: 10,
-        velocityHeadingDeg: 17,
-        slipAngleDeg: 7,
-      },
-      groundNormal: { x: 0, y: 1, z: 0 },
-      groundPoint: { x: 0, y: 0, z: 0 },
-      distanceFromGround: 0,
-      slopeAngleDeg: 10,
-      airtimeSec: 0,
-      boardForward: { x: 0, y: 0, z: -1 },
-      boardLateral: { x: 1, y: 0, z: 0 },
-      boardUp: { x: 0, y: 1, z: 0 },
-      ...overrides,
+  const state = createSimulationState({ x: 0, y: 0.8, z: 0 });
+  state.tick = tick;
+  Object.assign(state.player, {
+    velocity: { x: 1, y: 0, z: 2 },
+    grounded: true,
+    board: {
+      edgeSide: 'toe',
+      edgeAngleDeg: 5,
+      edgePressure: 0.4,
+      grip: 0.8,
+      skidRatio: 0.25,
+      turnRadius: 12,
+      boardHeadingDeg: 10,
+      velocityHeadingDeg: 17,
+      slipAngleDeg: 7,
     },
-    run: createRunState(),
-    piste: createPisteTracking(),
-    transport: createTransportState(),
-  };
+    slopeAngleDeg: 10,
+    ...overrides,
+  });
+  return state;
 }
 
 describe('TelemetryRecorder', () => {

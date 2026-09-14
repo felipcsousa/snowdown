@@ -7,7 +7,7 @@ import { RapierPhysicsAdapter } from '../../physics/RapierPhysicsAdapter';
 import { GRAVITY } from '../config';
 import { SnowboardPhysicsSystem } from '../systems/SnowboardPhysicsSystem';
 import { StubPhysicsWorld } from '../../../tests/helpers/StubPhysicsWorld';
-import { createPlayerState } from '../../../tests/helpers/createPlayerState';
+import { testPlayerState } from '../../../tests/helpers/testPlayerState';
 import { TelemetryRecorder, type TelemetrySample } from '../telemetry/TelemetryRecorder';
 import type { ResolvedControls } from '../controls/ControlTypes';
 
@@ -71,8 +71,8 @@ describe('P3 — dois controladores, uma física', () => {
         brake01: t > 60 ? 0.5 : 0,
         stabilization: t > 90 ? 0.2 : 0.6,
       });
-      systemA.update(controls, 1 / 60, createPlayerState());
-      systemB.update(controls, 1 / 60, createPlayerState());
+      systemA.update(controls, 1 / 60, testPlayerState());
+      systemB.update(controls, 1 / 60, testPlayerState());
     }
 
     expect(worldA.getLinvel(1)).toEqual(worldB.getLinvel(1));

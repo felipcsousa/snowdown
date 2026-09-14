@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RunSystem } from './RunSystem';
 import { createRunState } from '../state/RunState';
-import { createPlayerState } from '../../../tests/helpers/createPlayerState';
+import { testPlayerState } from '../../../tests/helpers/testPlayerState';
 import { syntheticMountain } from '../../../tests/helpers/syntheticMountain';
 import { FIXED_DT } from '../config';
 import type { PisteTracking } from '../mountain/PisteTrackingSystem';
@@ -45,8 +45,8 @@ describe('RunSystem — estado da run', () => {
   it('READY(IDLE) → RUNNING ao cruzar start region; RUNNING → FINISHED no finish', () => {
     const system = new RunSystem(definition);
     const run = createRunState();
-    const outside = createPlayerState({ position: { x: 40, y: 500, z: 0 }, grounded: true });
-    const atStart = createPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
+    const outside = testPlayerState({ position: { x: 40, y: 500, z: 0 }, grounded: true });
+    const atStart = testPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
     tick(system, run, outside, atStart, trackingInside('blue-test'), 10);
     expect(run.status).toBe('RUNNING');
     expect(run.index).toBe(1);
@@ -55,7 +55,7 @@ describe('RunSystem — estado da run', () => {
     // desce alguns ticks
     let pos = atStart;
     for (let i = 0; i < 60; i++) {
-      const next = createPlayerState({
+      const next = testPlayerState({
         position: { x: pos.position.x, y: pos.position.y - 0.5, z: pos.position.z - 1 },
         velocity: { x: 0, y: -3, z: -10 },
         grounded: true,
@@ -67,7 +67,7 @@ describe('RunSystem — estado da run', () => {
     expect(run.elapsedTicks).toBe(60);
 
     // cruza o finish
-    const atFinish = createPlayerState({
+    const atFinish = testPlayerState({
       position: { x: 0, y: pos.position.y - 0.2, z: -900 },
       grounded: true,
     });
@@ -80,9 +80,9 @@ describe('RunSystem — estado da run', () => {
   it('stats congelam no FINISHED e o jogador continua fisicamente solto', () => {
     const system = new RunSystem(definition);
     const run = createRunState();
-    const start = createPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
+    const start = testPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
     tick(system, run, start, start, trackingInside('blue-test'), 1);
-    const atFinish = createPlayerState({
+    const atFinish = testPlayerState({
       position: { x: 0, y: 480, z: -900 },
       velocity: { x: 0, y: 0, z: -12 },
       grounded: true,
@@ -93,7 +93,7 @@ describe('RunSystem — estado da run', () => {
     const frozen = completed.stats.distanceM;
 
     // segue deslizando: stats NÃO mudam (freeze), sem novas runs
-    const later = createPlayerState({
+    const later = testPlayerState({
       position: { x: 5, y: 470, z: -960 },
       velocity: { x: 0, y: 0, z: -10 },
       grounded: true,
@@ -107,13 +107,13 @@ describe('RunSystem — estado da run', () => {
   it('cruzar finish e depois outro start inicia run nova com index incrementado', () => {
     const system = new RunSystem(definition);
     const run = createRunState();
-    const a = createPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
+    const a = testPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
     tick(system, run, a, a, trackingInside('blue-test'), 1);
-    const finish = createPlayerState({ position: { x: 0, y: 480, z: -900 }, grounded: true });
+    const finish = testPlayerState({ position: { x: 0, y: 480, z: -900 }, grounded: true });
     tick(system, run, a, finish, trackingInside('blue-test'), 2);
     expect(run.status).toBe('FINISHED');
 
-    const backAtStart = createPlayerState({ position: { x: 0, y: 500, z: -3 }, grounded: true });
+    const backAtStart = testPlayerState({ position: { x: 0, y: 500, z: -3 }, grounded: true });
     tick(system, run, finish, backAtStart, trackingInside('blue-test'), 3);
     expect(run.status).toBe('RUNNING');
     expect(run.index).toBe(2);
@@ -123,13 +123,13 @@ describe('RunSystem — estado da run', () => {
   it('queda: pouso com impacto vertical forte conta fall', () => {
     const system = new RunSystem(definition);
     const run = createRunState();
-    const start = createPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
+    const start = testPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
     tick(system, run, start, start, trackingInside('blue-test'), 1);
-    const airborne = createPlayerState({
+    const airborne = testPlayerState({
       position: { x: 0, y: 400, z: -30 },
       grounded: false,
     });
-    const landed = createPlayerState({
+    const landed = testPlayerState({
       position: { x: 0, y: 380, z: -35 },
       velocity: { x: 0, y: -9.5, z: -10 },
       grounded: true,
@@ -137,7 +137,7 @@ describe('RunSystem — estado da run', () => {
     tick(system, run, airborne, landed, trackingInside('blue-test'), 2);
     expect(system.completed[0]?.stats.falls ?? 0).toBe(0);
     // run ainda RUNNING: checa via continue até finish
-    const atFinish = createPlayerState({ position: { x: 0, y: 300, z: -900 }, grounded: true });
+    const atFinish = testPlayerState({ position: { x: 0, y: 300, z: -900 }, grounded: true });
     tick(system, run, landed, atFinish, trackingInside('blue-test'), 3);
     expect(system.completed[0]!.stats.falls).toBe(1);
   });
@@ -147,18 +147,18 @@ describe('RunSystem — rota (run ≠ piste)', () => {
   it('blue → off-piste → red é registrada nessa ordem', () => {
     const system = new RunSystem(definition);
     const run = createRunState();
-    const p = createPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
+    const p = testPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
 
     tick(system, run, p, p, trackingInside('blue-test'), 1);
     expect(run.status).toBe('RUNNING');
 
-    const q = createPlayerState({ position: { x: 90, y: 400, z: -300 }, grounded: true });
+    const q = testPlayerState({ position: { x: 90, y: 400, z: -300 }, grounded: true });
     tick(system, run, p, q, trackingOff('red-test'), 2); // sai da blue (off-piste)
-    const r = createPlayerState({ position: { x: 200, y: 300, z: -600 }, grounded: true });
+    const r = testPlayerState({ position: { x: 200, y: 300, z: -600 }, grounded: true });
     tick(system, run, q, r, trackingInside('red-test'), 3); // entra na red
 
     // o finish comum fica em (0, −900); o jogador chega nele vindo da red
-    const finish = createPlayerState({ position: { x: 0, y: 280, z: -905 }, grounded: true });
+    const finish = testPlayerState({ position: { x: 0, y: 280, z: -905 }, grounded: true });
     tick(system, run, r, finish, trackingInside('red-test'), 4);
 
     expect(system.completed).toHaveLength(1);
@@ -176,13 +176,13 @@ describe('RunSystem — stats', () => {
   it('distância, vertical, max/avg speed, carve/skid/airtime', () => {
     const system = new RunSystem(definition);
     const run = createRunState();
-    const start = createPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
+    const start = testPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
     tick(system, run, start, start, trackingInside('blue-test'), 1);
 
     // 1s carve limpo: 60 ticks a 10 m/s descendo reto
     let from = start;
     for (let i = 0; i < 60; i++) {
-      const to = createPlayerState({
+      const to = testPlayerState({
         position: { x: 0, y: from.position.y - 1, z: from.position.z - Math.sqrt(99) },
         velocity: { x: 0, y: -1, z: -Math.sqrt(99) },
         grounded: true,
@@ -194,11 +194,11 @@ describe('RunSystem — stats', () => {
 
     // 0.5s de skid
     for (let i = 0; i < 30; i++) {
-      const to = createPlayerState({
+      const to = testPlayerState({
         position: { x: 0, y: from.position.y - 0.5, z: from.position.z - Math.sqrt(56.25) },
         velocity: { x: 0, y: -0.5, z: -Math.sqrt(56.25) },
         grounded: true,
-        board: { ...createPlayerState().board, skidRatio: 0.8 },
+        board: { ...testPlayerState().board, skidRatio: 0.8 },
       });
       const prev = from;
       from = to;
@@ -207,7 +207,7 @@ describe('RunSystem — stats', () => {
 
     // 0.5s de ar (sem avanço em z para não cruzar o finish antes da hora)
     for (let i = 0; i < 30; i++) {
-      const to = createPlayerState({
+      const to = testPlayerState({
         position: { x: 0, y: from.position.y - 1, z: from.position.z },
         velocity: { x: 0, y: -2, z: -8 },
         grounded: false,
@@ -217,7 +217,7 @@ describe('RunSystem — stats', () => {
       tick(system, run, prev, to, trackingInside('blue-test'), 92 + i);
     }
 
-    const atFinish = createPlayerState({
+    const atFinish = testPlayerState({
       position: { x: 0, y: from.position.y, z: -905 },
       grounded: true,
     });
