@@ -52,7 +52,9 @@ export class ChaseCamera {
   private dipVel = 0;
 
   constructor(aspect: number) {
-    this.camera = new THREE.PerspectiveCamera(this.fov, aspect, 0.1, 3000);
+    // Far 9000: the El Colorado world spans ~4 km (P9); the summit must stay
+    // visible from the base valley.
+    this.camera = new THREE.PerspectiveCamera(this.fov, aspect, 0.1, 9000);
     this.camera.position.copy(this.pos);
   }
 

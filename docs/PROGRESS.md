@@ -248,3 +248,36 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
   terreno vier de GLB.
 - Sombras do sol seguem o jogador com frustum ±45 m — funciona, mas em
   vista do summit o terreno distante fica sem sombra (aceito no graybox).
+
+#### P9 — El Colorado World Authoring V1 ✅ (2026-09-15)
+
+> Terminologia correta: **topologia derivada dos trail maps + blockout autoral**
+> — não "El Colorado real". Ver docs/EL_COLORADO_BLOCKOUT.md.
+
+- [x] Fase A: topologia do resort interpretada dos 3 trail maps + vídeo do app
+      oficial → docs/EL_COLORADO_BLOCKOUT.md (grafo nós/arestas antes do terreno).
+- [x] Cena Blender reproduzível: `tools/blender/el_colorado_layout.py` (dados
+      puros) + `create_el_colorado_blockout.py` → `el_colorado.blend`
+      (TERRAIN_GAME 50.451 verts, TERRAIN_SKIRT, 40 pistes, 12 lifts, 83
+      gameplay empties, blockout da vila, câmeras/imagem de referência).
+      Terreno = campo de controle autoriado + detalhes gaussianos + grooming
+      por corredor (sem ruído como estratégia).
+- [x] `validate_el_colorado.py` (contrato §41: nomes, props, ganho de lift,
+      folga do cabo, z-vs-terreno, duplicatas) — 0 erros, 0 warnings.
+- [x] `export_el_colorado.py` → `public/assets/mountains/el-colorado/`:
+      terrain.glb (5,8 MB) + pistes/lifts/gameplay.json (~44 KB), determinístico.
+- [x] Runtime: `PhysicsWorld.createTrimeshCollider` (Rapier + stub) — visual e
+      collider dos MESMOS buffers (ADR-019); `MountainLoader` puro converte
+      Z-up→Y-up, normaliza ids e valida (ADR-020); `MeshMountainWorld` (world
+      setup); `MeshTerrain` extrai GLB → visual vertex-colored + collider +
+      groundY de carga; manifest ganha tipo `json`; Renderer carrega mundo GLB,
+      fog/far para 4 km, overview camera F5; F2 com estações/saídas/labels;
+      GameApp default = el-colorado, `#graybox` preserva a fixture.
+- [x] Testes: 188 no total (+42): conversões/validação do loader, integração
+      El Colorado com GLB real (terreno são, lifts acima do terreno, tracking,
+      conectividade starts/exits/finishes, loop run+lift por input), trimesh no
+      Rapier. tsc/lint/build verdes.
+- [x] Playtest ao vivo (§46/§49): spawn no summit → descida na 06 (tracking 1 m)
+      → run automática → embarque F no Cóndor → subida 4x → skip H →
+      desembarque no topo → nova descida. Sem reload/scene swap/teleporte.
+      75 FPS constante. Capturas em dev-captures/p9/.

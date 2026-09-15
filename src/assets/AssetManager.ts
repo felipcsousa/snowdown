@@ -2,7 +2,12 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { AssetEntry } from './AssetManifest';
 
-export type LoadedAsset = THREE.Group | THREE.Texture;
+export type LoadedAsset = THREE.Group | THREE.Texture | JsonAsset;
+
+/** Parsed JSON document (mountain metadata, P9). */
+export interface JsonAsset {
+  readonly [key: string]: unknown;
+}
 
 export type AssetProgress = (loaded: number, total: number) => void;
 
@@ -46,6 +51,13 @@ export class AssetManager {
       }
       case 'texture':
         return this.textureLoader.loadAsync(entry.url);
+      case 'json': {
+        const response = await fetch(entry.url);
+        if (!response.ok) {
+          throw new Error(`AssetManager: falha ao carregar "${entry.url}" (${response.status})`);
+        }
+        return (await response.json()) as JsonAsset;
+      }
     }
   }
 }

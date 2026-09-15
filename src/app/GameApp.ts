@@ -1,6 +1,7 @@
 import { GamepadInput } from '../input/GamepadInput';
 import { InputManager } from '../input/InputManager';
 import { KeyboardInput } from '../input/KeyboardInput';
+import type { Group as ThreeGroup } from 'three';
 import { RapierPhysicsAdapter } from '../physics/RapierPhysicsAdapter';
 import { Renderer } from '../render/Renderer';
 import { WindAudio } from '../render/feedback/WindAudio';
@@ -23,6 +24,7 @@ import {
   SIMULATION_HZ,
 } from '../simulation/config';
 import { Simulation } from '../simulation/Simulation';
+import type { WorldSetup } from '../simulation/Simulation';
 import { SimulationClock } from '../simulation/SimulationClock';
 import { TelemetryRecorder } from '../simulation/telemetry/TelemetryRecorder';
 import { desiredDirection, type InputSnapshot } from '../simulation/state/InputSnapshot';
@@ -30,21 +32,31 @@ import { buildGrayboxMountain } from '../simulation/mountain/graybox/grayboxMoun
 import {
   regionById,
   regionContains,
+  spawnById,
   type MountainDefinition,
   type RegionDefinition,
 } from '../simulation/mountain/MountainDefinition';
 import { createGrayboxMountainWorld } from '../simulation/mountain/graybox/grayboxWorld';
 import { terrainHeightAt } from '../simulation/mountain/TerrainGrid';
+import { buildMountainDefinition } from '../simulation/mountain/loader/MountainLoader';
+import { createMeshMountainWorld } from '../simulation/mountain/loader/MeshMountainWorld';
+import type {
+  GameplaySourceFile,
+  LiftsSourceFile,
+  PistesSourceFile,
+} from '../simulation/mountain/loader/MountainSourceData';
 import { MountainSession } from '../simulation/session/MountainSession';
 import { classifyEdgeState, type EdgeStateLabel } from '../simulation/tuning/SnowboardTuning';
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
-import { AssetManager } from '../assets/AssetManager';
-import { bootstrapManifest } from '../assets/AssetManifest';
+import { AssetManager, type JsonAsset } from '../assets/AssetManager';
+import { elColoradoManifest } from '../assets/AssetManifest';
+import { extractMeshTerrain, type MeshTerrain } from '../render/mountain/MeshTerrain';
 
-/** Boarding zone of the first lift (HUD prompt); null when absent. */
-function resolveBoardingZone(definition: MountainDefinition): RegionDefinition | null {
-  const lift = definition.lifts[0];
-  return lift ? regionById(definition, lift.boardingRegionId) : null;
+/** Boarding zones of ALL lifts (HUD prompt); empty when absent. */
+function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[] {
+  return definition.lifts
+    .map((lift) => regionById(definition, lift.boardingRegionId))
+    .filter((region): region is RegionDefinition => region !== null);
 }
 
 /** Single per-frame classification shared by HUD and debug overlay. */
@@ -140,35 +152,57 @@ export class GameApp {
 
   private async start(mode: ControlMode): Promise<void> {
     // ONE mountain, ONE world space, ONE terrain (P7 §1). Built once; every
-    // system consumes it as data. The graybox is replaceable content.
-    const mountain = buildGrayboxMountain({ cellSize: 5 });
-    this.boardingZone = resolveBoardingZone(mountain.definition);
+    // system consumes it as data. Default content is the Blender-authored El
+    // Colorado blockout (P9); `#graybox` keeps the old fixture for regression.
+    const useGraybox = window.location.hash.includes('graybox');
 
     this.physics = new RapierPhysicsAdapter(GRAVITY);
     this.renderer = new Renderer(this.container);
     this.resultOverlay = new ResultOverlay(this.container);
 
-    const assets = new AssetManager(bootstrapManifest);
-    await assets.loadAll();
+    let worldSetup: WorldSetup;
+    let definition: MountainDefinition;
+    if (useGraybox) {
+      const mountain = buildGrayboxMountain({ cellSize: 5 });
+      definition = mountain.definition;
+      worldSetup = createGrayboxMountainWorld(mountain);
+    } else {
+      const bundle = await this.loadElColorado();
+      definition = bundle.definition;
+      worldSetup = createMeshMountainWorld(
+        bundle.terrain.collider,
+        spawnById(definition, 'spawn-summit-plaza')!.position,
+      );
+    }
+    this.boardingZones = resolveBoardingZones(definition);
 
     await this.physics.init();
     this.simulation = new Simulation({
       physics: this.physics,
       seed: DEFAULT_SEED,
-      worldSetup: createGrayboxMountainWorld(mountain),
-      mountain: mountain.definition,
+      worldSetup,
+      mountain: definition,
       controlMode: mode,
       assist: ASSIST_BY_MODE[mode],
     });
     this.controlMode = mode;
 
     const liftSystem = this.simulation.mountainSystems!.liftSystem;
-    this.renderer.addMountainWorld(
-      mountain.terrain,
-      mountain.definition,
-      (x, z) => terrainHeightAt(mountain.terrain, x, z),
-      (liftId) => liftSystem.chairCount(liftId),
-    );
+    if (this.meshTerrain) {
+      this.renderer.addMeshMountainWorld(
+        this.meshTerrain,
+        definition,
+        (liftId) => liftSystem.chairCount(liftId),
+      );
+    } else {
+      const mountain = buildGrayboxMountain({ cellSize: 5 });
+      this.renderer.addMountainWorld(
+        mountain.terrain,
+        definition,
+        (x, z) => terrainHeightAt(mountain.terrain, x, z),
+        (liftId) => liftSystem.chairCount(liftId),
+      );
+    }
 
     this.renderer.setCollisionProbe((origin, dir, maxDist) => {
       const hit = this.physics?.raycast(origin, dir, maxDist, this.simulation?.playerBody);
@@ -179,17 +213,37 @@ export class GameApp {
 
     this.input = new InputManager([new KeyboardInput(window), new GamepadInput(navigator)]);
 
-    // Hook de debug/validação (nunca usado pelo gameplay): inspeção do estado
-    // e bombeamento de input sintético nos testes de navegador.
+    // Hook de debug/validação (nunca usado pelo gameplay): inspeção do estado,
+    // bombeamento de input sintético e teleportes de inspeção nos testes.
     (window as unknown as Record<string, unknown>).__snowdown = {
       simulation: this.simulation,
       input: this.input,
+      physics: this.physics,
     };
 
     this.lastFrameMs = performance.now();
     this.rafHandle = requestAnimationFrame(this.frame);
   }
 
+  /** Loads the Blender-exported El Colorado bundle via the manifest. */
+  private async loadElColorado(): Promise<{ definition: MountainDefinition; terrain: MeshTerrain }> {
+    const assets = new AssetManager(elColoradoManifest);
+    await assets.loadAll();
+
+    const definition = buildMountainDefinition({
+      mountainId: 'el-colorado',
+      pistes: assets.get('mountain-el-colorado-pistes') as JsonAsset as unknown as PistesSourceFile,
+      lifts: assets.get('mountain-el-colorado-lifts') as JsonAsset as unknown as LiftsSourceFile,
+      gameplay: assets
+        .get('mountain-el-colorado-gameplay') as JsonAsset as unknown as GameplaySourceFile,
+    });
+    const terrain = extractMeshTerrain(
+      assets.get('mountain-el-colorado-terrain') as ThreeGroup,
+      definition,
+    );
+    this.meshTerrain = terrain;
+    return { definition, terrain };
+  }
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -249,6 +303,7 @@ export class GameApp {
       }
     }
     this.renderer.setMountainDebugView(this.debugControls.mountainViewEnabled);
+    this.renderer.setOverviewCamera(this.debugControls.overviewEnabled);
 
     // --- Render (interpolated + optional debug gizmos) ---
     const renderStart = performance.now();
@@ -303,16 +358,16 @@ export class GameApp {
       case 'DISEMBARKING':
         return '';
       case 'RIDING': {
-        const zone = this.boardingZone;
-        if (!zone) return '';
         const p = state.player.position;
-        return regionContains(zone, p.x, p.z) ? 'CHAIRLIFT · press F to board' : '';
+        const inZone = this.boardingZones.some((zone) => regionContains(zone, p.x, p.z));
+        return inZone ? 'CHAIRLIFT · press F to board' : '';
       }
     }
   }
 
-  /** Boarding zone of the first lift, resolved once at start (HUD prompt). */
-  private boardingZone: RegionDefinition | null = null;
+  /** Boarding zones of all lifts, resolved once at start (HUD prompt). */
+  private boardingZones: RegionDefinition[] = [];
+  private meshTerrain: MeshTerrain | null = null;
 
   private hudData() {
     const state = this.simulation!.state;

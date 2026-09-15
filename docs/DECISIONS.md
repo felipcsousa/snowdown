@@ -278,3 +278,33 @@ adicionadas no fim; não reescreva entradas antigas.
 - **Consequências:** zero `Date.now()` no competitivo; rota
   `piste → off-piste → piste` com hysteresis reflete a descida real
   (run ≠ piste, P7 §6); HUD lê `run.status/elapsedTicks` diretamente.
+
+## ADR-019 — Terreno autorado (P9): malha do Blender é a fonte; trimesh do MESMO mesh
+
+- **Status:** aceita (2026-09-15)
+- **Contexto:** o P9 traz o El Colorado autoriado no Blender (`terrain.glb`).
+  Manter `TerrainGrid` como fonte separada da forma recriaria a divergência
+  visual/física que o contrato do P7 proíbe (§5 do P9).
+- **Decisão:** para montanhas autoradas, o collider do Rapier é um trimesh
+  construído dos MESMOS buffers `positions/indices` extraídos do GLB que o
+  renderer desenha (`TrimeshDesc` no port `PhysicsWorld`; `createTrimeshCollider`
+  no adapter e no stub). `TerrainGrid` permanece para graybox/fixtures (opção A
+  do §6) — não é mais fonte de forma de conteúdo real.
+- **Consequências:** consultas de terreno continuam 100% raycast do port
+  (`GroundProbeSystem` intocado); colocação de torres/placas usa raycast contra
+  o mesh em tempo de carga. Zero cache de alturas até medição exigir.
+
+## ADR-020 — Exporter/loader: JSONs em coords Blender, conversão no loader
+
+- **Status:** aceita (2026-09-15)
+- **Contexto:** §24 do P9 manda pôr a conversão "na fronteira exportador/loader"
+  e §43 pede testes de conversão. Blender exporta GLB já em Y-up (padrão glTF),
+  mas os JSONs autorais ficariam ambíguos.
+- **Decisão:** os JSONs carregam coordenadas Blender (Z-up, +Y = descida,
+  `coordinate_system: "blender-z-up"`) e nomes de objeto como ids crus; o
+  `MountainLoader` (TypeScript puro, sem THREE) normaliza ids, converte
+  `(x,y,z) → (x,z,−y)`, valida referências/metadata e monta a
+  `MountainDefinition`. Yaw passa inalterado (demonstrado em teste).
+- **Consequências:** conversões e validações são testáveis no Vitest; o
+  exporter Python fica burro e determinístico; validação dura falha alto
+  (dev/testes) em vez de corrigir silenciosamente.

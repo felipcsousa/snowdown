@@ -1,0 +1,643 @@
+{
+  "coordinate_system": "blender-z-up",
+  "lifts": [
+    {
+      "boarding_region": "LIFT_BOARD_colorado_chico",
+      "bottom_station": [
+        -580.0,
+        1000.0,
+        275.007
+      ],
+      "display_name": "Colorado Chico",
+      "exit_spawn": "LIFT_EXIT_colorado_chico",
+      "id": "LIFT_colorado_chico",
+      "path": [
+        [
+          -580.0,
+          1000.0,
+          283.007
+        ],
+        [
+          -587.5,
+          850.0,
+          361.249
+        ],
+        [
+          -595.0,
+          700.0,
+          438.884
+        ],
+        [
+          -602.5,
+          575.0,
+          454.915
+        ],
+        [
+          -610.0,
+          450.0,
+          480.448
+        ],
+        [
+          -615.0,
+          325.0,
+          491.422
+        ],
+        [
+          -620.0,
+          200.0,
+          488.431
+        ]
+      ],
+      "seat_drop_m": 4.0,
+      "speed_mps": 3.0,
+      "top_station": [
+        -620.0,
+        200.0,
+        480.431
+      ],
+      "type": "chairlift"
+    },
+    {
+      "boarding_region": "LIFT_BOARD_condor",
+      "bottom_station": [
+        300.0,
+        1080.0,
+        130.776
+      ],
+      "display_name": "Cóndor",
+      "exit_spawn": "LIFT_EXIT_condor",
+      "id": "LIFT_condor",
+      "path": [
+        [
+          300.0,
+          1080.0,
+          138.776
+        ],
+        [
+          300.0,
+          930.0,
+          251.284
+        ],
+        [
+          300.0,
+          780.0,
+          387.747
+        ],
+        [
+          275.0,
+          620.0,
+          431.509
+        ],
+        [
+          250.0,
+          460.0,
+          468.529
+        ],
+        [
+          210.0,
+          295.0,
+          542.798
+        ],
+        [
+          170.0,
+          130.0,
+          577.462
+        ],
+        [
+          145.0,
+          -25.0,
+          663.731
+        ],
+        [
+          120.0,
+          -180.0,
+          726.009
+        ],
+        [
+          110.0,
+          -330.0,
+          777.014
+        ],
+        [
+          100.0,
+          -480.0,
+          890.584
+        ]
+      ],
+      "seat_drop_m": 4.0,
+      "speed_mps": 3.0,
+      "top_station": [
+        100.0,
+        -480.0,
+        882.584
+      ],
+      "type": "chairlift"
+    },
+    {
+      "boarding_region": "LIFT_BOARD_cono_este",
+      "bottom_station": [
+        1080.0,
+        420.0,
+        547.305
+      ],
+      "display_name": "Cono Este",
+      "exit_spawn": "LIFT_EXIT_cono_este",
+      "id": "LIFT_cono_este",
+      "path": [
+        [
+          1080.0,
+          420.0,
+          555.305
+        ],
+        [
+          1110.0,
+          220.0,
+          607.614
+        ],
+        [
+          1150.0,
+          30.0,
+          677.033
+        ],
+        [
+          1190.0,
+          -120.0,
+          783.332
+        ]
+      ],
+      "seat_drop_m": 4.0,
+      "speed_mps": 3.0,
+      "top_station": [
+        1190.0,
+        -120.0,
+        775.332
+      ],
+      "type": "chairlift"
+    },
+    {
+      "boarding_region": "LIFT_BOARD_cornisa",
+      "bottom_station": [
+        1060.0,
+        -330.0,
+        779.986
+      ],
+      "display_name": "Cornisa",
+      "exit_spawn": "LIFT_EXIT_cornisa",
+      "id": "LIFT_cornisa",
+      "path": [
+        [
+          1060.0,
+          -330.0,
+          787.986
+        ],
+        [
+          890.0,
+          -450.0,
+          835.921
+        ],
+        [
+          700.0,
+          -530.0,
+          861.952
+        ],
+        [
+          600.0,
+          -565.0,
+          885.977
+        ],
+        [
+          500.0,
+          -600.0,
+          908.461
+        ],
+        [
+          400.0,
+          -635.0,
+          917.29
+        ],
+        [
+          300.0,
+          -670.0,
+          932.693
+        ],
+        [
+          120.0,
+          -710.0,
+          1001.623
+        ],
+        [
+          -80.0,
+          -660.0,
+          1027.011
+        ]
+      ],
+      "seat_drop_m": 4.0,
+      "speed_mps": 3.0,
+      "top_station": [
+        -80.0,
+        -660.0,
+        1019.011
+      ],
+      "type": "chairlift"
+    },
+    {
+      "boarding_region": "LIFT_BOARD_cururo",
+      "bottom_station": [
+        430.0,
+        1080.0,
+        202.572
+      ],
+      "display_name": "Cururo",
+      "exit_spawn": "LIFT_EXIT_cururo",
+      "id": "LIFT_cururo",
+      "path": [
+        [
+          430.0,
+          1080.0,
+          210.572
+        ],
+        [
+          422.5,
+          965.0,
+          287.756
+        ],
+        [
+          415.0,
+          850.0,
+          359.233
+        ],
+        [
+          395.0,
+          660.0,
+          423.354
+        ],
+        [
+          380.0,
+          520.0,
+          444.125
+        ]
+      ],
+      "seat_drop_m": 4.0,
+      "speed_mps": 3.0,
+      "top_station": [
+        380.0,
+        520.0,
+        436.125
+      ],
+      "type": "chairlift"
+    },
+    {
+      "boarding_region": "LIFT_BOARD_el_leon",
+      "bottom_station": [
+        -60.0,
+        480.0,
+        455.762
+      ],
+      "display_name": "El León",
+      "exit_spawn": "LIFT_EXIT_el_leon",
+      "id": "LIFT_el_leon",
+      "path": [
+        [
+          -60.0,
+          480.0,
+          463.762
+        ],
+        [
+          -75.0,
+          355.0,
+          516.745
+        ],
+        [
+          -90.0,
+          230.0,
+          571.848
+        ],
+        [
+          -110.0,
+          100.0,
+          606.422
+        ],
+        [
+          -130.0,
+          -30.0,
+          691.013
+        ],
+        [
+          -160.0,
+          -200.0,
+          765.329
+        ],
+        [
+          -180.0,
+          -350.0,
+          825.903
+        ]
+      ],
+      "seat_drop_m": 4.0,
+      "speed_mps": 3.0,
+      "top_station": [
+        -180.0,
+        -350.0,
+        817.903
+      ],
+      "type": "chairlift"
+    },
+    {
+      "boarding_region": "LIFT_BOARD_la_copa",
+      "bottom_station": [
+        1230.0,
+        1000.0,
+        302.908
+      ],
+      "display_name": "La Copa",
+      "exit_spawn": "LIFT_EXIT_la_copa",
+      "id": "LIFT_la_copa",
+      "path": [
+        [
+          1230.0,
+          1000.0,
+          310.908
+        ],
+        [
+          1222.5,
+          895.0,
+          321.118
+        ],
+        [
+          1215.0,
+          790.0,
+          442.461
+        ],
+        [
+          1205.0,
+          685.0,
+          528.844
+        ],
+        [
+          1195.0,
+          580.0,
+          538.807
+        ],
+        [
+          1170.0,
+          390.0,
+          611.247
+        ]
+      ],
+      "seat_drop_m": 4.0,
+      "speed_mps": 3.0,
+      "top_station": [
+        1170.0,
+        390.0,
+        603.247
+      ],
+      "type": "chairlift"
+    },
+    {
+      "boarding_region": "LIFT_BOARD_la_liebre",
+      "bottom_station": [
+        -340.0,
+        -140.0,
+        785.81
+      ],
+      "display_name": "La Liebre",
+      "exit_spawn": "LIFT_EXIT_la_liebre",
+      "id": "LIFT_la_liebre",
+      "path": [
+        [
+          -340.0,
+          -140.0,
+          793.81
+        ],
+        [
+          -345.0,
+          -330.0,
+          834.77
+        ],
+        [
+          -337.5,
+          -435.0,
+          896.441
+        ],
+        [
+          -330.0,
+          -540.0,
+          905.366
+        ]
+      ],
+      "seat_drop_m": 4.0,
+      "speed_mps": 3.0,
+      "top_station": [
+        -330.0,
+        -540.0,
+        897.366
+      ],
+      "type": "chairlift"
+    },
+    {
+      "boarding_region": "LIFT_BOARD_las_zorras",
+      "bottom_station": [
+        1230.0,
+        1400.0,
+        145.134
+      ],
+      "display_name": "Las Zorras",
+      "exit_spawn": "LIFT_EXIT_las_zorras",
+      "id": "LIFT_las_zorras",
+      "path": [
+        [
+          1230.0,
+          1400.0,
+          153.134
+        ],
+        [
+          1215.0,
+          1210.0,
+          286.224
+        ],
+        [
+          1195.0,
+          1030.0,
+          311.12
+        ],
+        [
+          1180.0,
+          860.0,
+          329.101
+        ]
+      ],
+      "seat_drop_m": 4.0,
+      "speed_mps": 3.0,
+      "top_station": [
+        1180.0,
+        860.0,
+        321.101
+      ],
+      "type": "chairlift"
+    },
+    {
+      "boarding_region": "LIFT_BOARD_los_pioneros",
+      "bottom_station": [
+        1480.0,
+        520.0,
+        466.664
+      ],
+      "display_name": "Los Pioneros",
+      "exit_spawn": "LIFT_EXIT_los_pioneros",
+      "id": "LIFT_los_pioneros",
+      "path": [
+        [
+          1480.0,
+          520.0,
+          474.664
+        ],
+        [
+          1487.5,
+          390.0,
+          498.565
+        ],
+        [
+          1495.0,
+          260.0,
+          513.912
+        ],
+        [
+          1502.5,
+          125.0,
+          523.397
+        ],
+        [
+          1510.0,
+          -10.0,
+          581.462
+        ],
+        [
+          1525.0,
+          -145.0,
+          641.158
+        ],
+        [
+          1540.0,
+          -280.0,
+          712.591
+        ]
+      ],
+      "seat_drop_m": 4.0,
+      "speed_mps": 3.0,
+      "top_station": [
+        1540.0,
+        -280.0,
+        704.591
+      ],
+      "type": "chairlift"
+    },
+    {
+      "boarding_region": "LIFT_BOARD_pinguino",
+      "bottom_station": [
+        -80.0,
+        1100.0,
+        128.493
+      ],
+      "display_name": "Pingüino",
+      "exit_spawn": "LIFT_EXIT_pinguino",
+      "id": "LIFT_pinguino",
+      "path": [
+        [
+          -80.0,
+          1100.0,
+          136.493
+        ],
+        [
+          -95.0,
+          980.0,
+          215.59
+        ],
+        [
+          -110.0,
+          860.0,
+          336.849
+        ],
+        [
+          -130.0,
+          660.0,
+          437.981
+        ],
+        [
+          -150.0,
+          480.0,
+          460.094
+        ]
+      ],
+      "seat_drop_m": 4.0,
+      "speed_mps": 3.0,
+      "top_station": [
+        -150.0,
+        480.0,
+        452.094
+      ],
+      "type": "chairlift"
+    },
+    {
+      "boarding_region": "LIFT_BOARD_yaretas",
+      "bottom_station": [
+        -1150.0,
+        780.0,
+        169.949
+      ],
+      "display_name": "Yaretas",
+      "exit_spawn": "LIFT_EXIT_yaretas",
+      "id": "LIFT_yaretas",
+      "path": [
+        [
+          -1150.0,
+          780.0,
+          177.949
+        ],
+        [
+          -1145.0,
+          650.0,
+          321.105
+        ],
+        [
+          -1140.0,
+          520.0,
+          362.06
+        ],
+        [
+          -1120.0,
+          380.0,
+          393.217
+        ],
+        [
+          -1100.0,
+          240.0,
+          469.799
+        ],
+        [
+          -1075.0,
+          115.0,
+          492.418
+        ],
+        [
+          -1050.0,
+          -10.0,
+          525.592
+        ],
+        [
+          -1020.0,
+          -120.0,
+          571.915
+        ]
+      ],
+      "seat_drop_m": 4.0,
+      "speed_mps": 3.0,
+      "top_station": [
+        -1020.0,
+        -120.0,
+        563.915
+      ],
+      "type": "chairlift"
+    }
+  ],
+  "mountain": "el-colorado"
+}

@@ -3,3 +3,9 @@ dist/
 coverage/
 *.log
 .DS_Store
+dev-captures/
+# referência pesada de P9 (fica local; os PNGs e o .blend vão pro git)
+assets/mountains/el-colorado/reference/*.mp4
+*.blend1
+
+__pycache__/

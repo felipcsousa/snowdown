@@ -59,6 +59,18 @@ export interface HeightfieldDesc {
 }
 
 /**
+ * Indexed triangle mesh in world space (Y-up), for terrain authored outside
+ * TypeScript (P9: the Blender TERRAIN_GAME mesh — the SAME geometry the
+ * renderer draws, so visual and physical surfaces cannot diverge).
+ */
+export interface TrimeshDesc {
+  /** xyz triplets, absolute world coordinates. */
+  positions: Float32Array;
+  /** Vertex indices, triangles of 3 (winding: +y-up front faces). */
+  indices: Uint32Array;
+}
+
+/**
  * Port for the physics engine. The simulation depends on this interface only:
  * Rapier stays swappable and tests can run against a stub. Rapier owns
  * gravity, integration, collisions and spatial queries; our layer owns
@@ -83,5 +95,10 @@ export interface PhysicsWorld {
    * cell-triangulation tolerance.
    */
   createTerrainCollider(desc: HeightfieldDesc): BodyHandle;
+  /**
+   * Adds static mesh terrain (P9). The raycast contract is that the surface
+   * matches the mesh exactly (same vertices the renderer draws).
+   */
+  createTrimeshCollider(desc: TrimeshDesc): BodyHandle;
   dispose(): void;
 }

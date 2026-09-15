@@ -98,4 +98,27 @@ describe('RapierPhysicsAdapter (integração WASM)', () => {
       }),
     ).toThrow(/init/);
   });
+
+  it('createTrimeshCollider (P9): raycast encontra o mesh GLB na altura esperada', async () => {
+    const adapter = new RapierPhysicsAdapter(GRAVITY);
+    await adapter.init();
+
+    // plano y=2 (dois triângulos +y-facing), como o TERRAIN_GAME do Blender
+    const positions = new Float32Array([
+      -10, 2, -10,
+      10, 2, -10,
+      -10, 2, 10,
+      10, 2, 10,
+    ]);
+    const indices = new Uint32Array([0, 2, 1, 1, 2, 3]);
+    adapter.createTrimeshCollider({ positions, indices });
+    adapter.step(1 / 60); // reconstrói o broad-phase
+
+    const hit = adapter.raycast({ x: 3, y: 8, z: 4 }, DOWN, 20);
+    expect(hit).not.toBeNull();
+    expect(hit!.distance).toBeCloseTo(6, 2);
+    expect(hit!.normal.y).toBeCloseTo(1, 2);
+
+    adapter.dispose();
+  });
 });

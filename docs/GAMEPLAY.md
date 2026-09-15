@@ -132,17 +132,21 @@ TOPO → escolher linha (espacial: ← BLUE · ↓ RED · → BLACK)
 | Velocidade do lift 1x ↔ 4x     | `G`     | —       |
 | Skip to top (dev, mesmo mundo) | `H`     | —       |
 
-### Conteúdo atual (graybox descartável)
+### Conteúdo atual (El Colorado blockout, P9)
 
-- Summit (556 m) com 3 linhas: **BLUE A** (22 m, suave), **RED A** (14 m,
-  hairpins), **BLACK A** (8 m, íngreme + compressão + kicker).
-- Bacia **freeride** off-piste ligando blue↔red (atalho registrado na rota;
-  a 20+ m/s as paredes da bacia dão voo real — feature de macro terreno).
-- **Chairlift** base→summit (F embarca; G/H são controles de dev).
-- P8: o runout na base é **plano de verdade** — sem funil de drenagem, quem
-  chega devagar **patina** até a zona de embarque. Pistas groomed com perfil
-  suave (PAVA + linha arredondada): rolos não viram saltos acidentais.
-- **F2** desenha o mapa debug no mundo (centerlines, regiões, lift path).
+- Resort autoriado no Blender a partir dos trail maps (topologia, não GPS):
+  ~4,0 × 3,2 km, ~880 m de vertical, summit dome + face frontal + setores
+  oeste (Yaretas), leste (Olimpo/Pioneros/Copa) e Las Zorras.
+- **40 pistes** numeradas dos mapas (03–100) com dificuldade/largura autorais;
+  **12 lifts** legíveis (Cóndor, El León, La Liebre, Cornisa, Yaretas,
+  Colorado Chico, Pingüino, Cururo, Cono Este, Los Pioneros, La Copa, Las
+  Zorras) — rede sem retorno único; offs-piste abertos entre linhas.
+- Runs por regiões (18 starts em hubs altos, 4 finishes de base); rota
+  piste→off-piste→piste continua livre. **F2** desenha a topologia no mundo
+  (centerlines, larguras, estações, saídas, labels); **F5** é a câmera de
+  overview dev. Detalhes: docs/EL_COLORADO_BLOCKOUT.md.
+- A graybox anterior permanece como fixture via `#graybox` na URL (regressão
+  de física/terreno; o app default carrega o El Colorado do manifest).
 
 ## Percepção de movimento (P3.5 — render only)
 

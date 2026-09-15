@@ -1,0 +1,608 @@
+{
+  "coordinate_system": "blender-z-up",
+  "mountain": "el-colorado",
+  "regions": [
+    {
+      "id": "LIFT_BOARD_colorado_chico",
+      "kind": "lift-boarding",
+      "position": [
+        -580.0,
+        1000.0,
+        275.507
+      ],
+      "radius": 22.0
+    },
+    {
+      "id": "LIFT_BOARD_condor",
+      "kind": "lift-boarding",
+      "position": [
+        300.0,
+        1080.0,
+        131.276
+      ],
+      "radius": 24.0
+    },
+    {
+      "id": "LIFT_BOARD_cono_este",
+      "kind": "lift-boarding",
+      "position": [
+        1080.0,
+        420.0,
+        547.805
+      ],
+      "radius": 22.0
+    },
+    {
+      "id": "LIFT_BOARD_cornisa",
+      "kind": "lift-boarding",
+      "position": [
+        1060.0,
+        -330.0,
+        780.486
+      ],
+      "radius": 24.0
+    },
+    {
+      "id": "LIFT_BOARD_cururo",
+      "kind": "lift-boarding",
+      "position": [
+        430.0,
+        1080.0,
+        203.072
+      ],
+      "radius": 22.0
+    },
+    {
+      "id": "LIFT_BOARD_el_leon",
+      "kind": "lift-boarding",
+      "position": [
+        -60.0,
+        480.0,
+        456.262
+      ],
+      "radius": 22.0
+    },
+    {
+      "id": "LIFT_BOARD_la_copa",
+      "kind": "lift-boarding",
+      "position": [
+        1230.0,
+        1000.0,
+        303.408
+      ],
+      "radius": 22.0
+    },
+    {
+      "id": "LIFT_BOARD_la_liebre",
+      "kind": "lift-boarding",
+      "position": [
+        -340.0,
+        -140.0,
+        786.31
+      ],
+      "radius": 22.0
+    },
+    {
+      "id": "LIFT_BOARD_las_zorras",
+      "kind": "lift-boarding",
+      "position": [
+        1230.0,
+        1400.0,
+        145.634
+      ],
+      "radius": 22.0
+    },
+    {
+      "id": "LIFT_BOARD_los_pioneros",
+      "kind": "lift-boarding",
+      "position": [
+        1480.0,
+        520.0,
+        467.164
+      ],
+      "radius": 22.0
+    },
+    {
+      "id": "LIFT_BOARD_pinguino",
+      "kind": "lift-boarding",
+      "position": [
+        -80.0,
+        1100.0,
+        128.993
+      ],
+      "radius": 22.0
+    },
+    {
+      "id": "LIFT_BOARD_yaretas",
+      "kind": "lift-boarding",
+      "position": [
+        -1150.0,
+        780.0,
+        170.449
+      ],
+      "radius": 22.0
+    },
+    {
+      "id": "RUN_FINISH_base_east",
+      "kind": "run-finish",
+      "position": [
+        452.0,
+        1150.0,
+        159.404
+      ],
+      "radius": 36.0
+    },
+    {
+      "id": "RUN_FINISH_base_main",
+      "kind": "run-finish",
+      "position": [
+        100.0,
+        1265.0,
+        128.5
+      ],
+      "radius": 42.0
+    },
+    {
+      "id": "RUN_FINISH_base_west",
+      "kind": "run-finish",
+      "position": [
+        -420.0,
+        1160.0,
+        300.837
+      ],
+      "radius": 36.0
+    },
+    {
+      "id": "RUN_FINISH_las_zorras",
+      "kind": "run-finish",
+      "position": [
+        1205.0,
+        1415.0,
+        145.751
+      ],
+      "radius": 42.0
+    },
+    {
+      "id": "RUN_START_chico",
+      "kind": "run-start",
+      "position": [
+        -618.0,
+        205.0,
+        481.428
+      ],
+      "radius": 30.0
+    },
+    {
+      "id": "RUN_START_condor_top",
+      "kind": "run-start",
+      "position": [
+        95.0,
+        -490.0,
+        892.491
+      ],
+      "radius": 32.0
+    },
+    {
+      "id": "RUN_START_copa_base",
+      "kind": "run-start",
+      "position": [
+        1232.0,
+        1005.0,
+        303.491
+      ],
+      "radius": 32.0
+    },
+    {
+      "id": "RUN_START_cornisa_mid",
+      "kind": "run-start",
+      "position": [
+        505.0,
+        -500.0,
+        872.803
+      ],
+      "radius": 28.0
+    },
+    {
+      "id": "RUN_START_cornisa_top",
+      "kind": "run-start",
+      "position": [
+        1055.0,
+        -325.0,
+        783.507
+      ],
+      "radius": 30.0
+    },
+    {
+      "id": "RUN_START_cornisa_west",
+      "kind": "run-start",
+      "position": [
+        -25.0,
+        -700.0,
+        1025.958
+      ],
+      "radius": 32.0
+    },
+    {
+      "id": "RUN_START_cururo",
+      "kind": "run-start",
+      "position": [
+        382.0,
+        515.0,
+        436.944
+      ],
+      "radius": 28.0
+    },
+    {
+      "id": "RUN_START_face_east",
+      "kind": "run-start",
+      "position": [
+        545.0,
+        -150.0,
+        699.255
+      ],
+      "radius": 30.0
+    },
+    {
+      "id": "RUN_START_mid_east",
+      "kind": "run-start",
+      "position": [
+        215.0,
+        415.0,
+        469.356
+      ],
+      "radius": 30.0
+    },
+    {
+      "id": "RUN_START_mirador",
+      "kind": "run-start",
+      "position": [
+        -18.0,
+        565.0,
+        406.775
+      ],
+      "radius": 32.0
+    },
+    {
+      "id": "RUN_START_olimpo",
+      "kind": "run-start",
+      "position": [
+        1140.0,
+        185.0,
+        608.102
+      ],
+      "radius": 30.0
+    },
+    {
+      "id": "RUN_START_pinguino",
+      "kind": "run-start",
+      "position": [
+        -148.0,
+        475.0,
+        452.715
+      ],
+      "radius": 28.0
+    },
+    {
+      "id": "RUN_START_pioneros",
+      "kind": "run-start",
+      "position": [
+        1538.0,
+        -285.0,
+        720.034
+      ],
+      "radius": 30.0
+    },
+    {
+      "id": "RUN_START_summit_central",
+      "kind": "run-start",
+      "position": [
+        -35.0,
+        -545.0,
+        908.354
+      ],
+      "radius": 34.0
+    },
+    {
+      "id": "RUN_START_summit_east",
+      "kind": "run-start",
+      "position": [
+        175.0,
+        -465.0,
+        865.833
+      ],
+      "radius": 34.0
+    },
+    {
+      "id": "RUN_START_summit_west",
+      "kind": "run-start",
+      "position": [
+        -340.0,
+        -565.0,
+        913.615
+      ],
+      "radius": 34.0
+    },
+    {
+      "id": "RUN_START_valley_east",
+      "kind": "run-start",
+      "position": [
+        432.0,
+        1085.0,
+        202.807
+      ],
+      "radius": 30.0
+    },
+    {
+      "id": "RUN_START_yaretas",
+      "kind": "run-start",
+      "position": [
+        -1020.0,
+        -115.0,
+        563.885
+      ],
+      "radius": 30.0
+    }
+  ],
+  "signs": [
+    {
+      "difficulty": "blue",
+      "id": "SIGN_chico",
+      "label": "↓ 76 · 78",
+      "position": [
+        -590.0,
+        250.0,
+        511.366
+      ],
+      "yaw_deg": -6.0
+    },
+    {
+      "difficulty": "red",
+      "id": "SIGN_cornisa_top_east",
+      "label": "→ 31 OLIMPO",
+      "position": [
+        1020.0,
+        -290.0,
+        800.038
+      ],
+      "yaw_deg": 40.0
+    },
+    {
+      "difficulty": "black",
+      "id": "SIGN_cornisa_top_west",
+      "label": "↑ CORNISA",
+      "position": [
+        1000.0,
+        -350.0,
+        803.161
+      ],
+      "yaw_deg": 220.0
+    },
+    {
+      "difficulty": "blue",
+      "id": "SIGN_cururo",
+      "label": "↓ 85 · 86 · 89",
+      "position": [
+        402.0,
+        545.0,
+        433.832
+      ],
+      "yaw_deg": 6.0
+    },
+    {
+      "difficulty": "green",
+      "id": "SIGN_mirador",
+      "label": "↓ 79 · 80 · 82",
+      "position": [
+        -45.0,
+        545.0,
+        414.1
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "difficulty": "blue",
+      "id": "SIGN_olimpo",
+      "label": "↓ 38 · 44",
+      "position": [
+        1150.0,
+        220.0,
+        597.832
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "difficulty": "blue",
+      "id": "SIGN_pioneros",
+      "label": "↓ 50 · 56 · 67",
+      "position": [
+        1510.0,
+        -250.0,
+        676.889
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "difficulty": "blue",
+      "id": "SIGN_summit_central",
+      "label": "↓ 5·6·7",
+      "position": [
+        -150.0,
+        -585.0,
+        969.075
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "difficulty": "black",
+      "id": "SIGN_summit_cornisa",
+      "label": "↗ CORNISA 25·26",
+      "position": [
+        -60.0,
+        -585.0,
+        926.5
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "difficulty": "blue",
+      "id": "SIGN_summit_east",
+      "label": "→ 8-15",
+      "position": [
+        -104.0,
+        -585.0,
+        957.881
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "difficulty": "red",
+      "id": "SIGN_summit_west",
+      "label": "← 3·4",
+      "position": [
+        -196.0,
+        -585.0,
+        956.655
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "difficulty": "blue",
+      "id": "SIGN_yaretas",
+      "label": "↓ 73 · 74 · 75",
+      "position": [
+        -990.0,
+        -80.0,
+        555.782
+      ],
+      "yaw_deg": 8.0
+    }
+  ],
+  "spawns": [
+    {
+      "id": "LIFT_EXIT_colorado_chico",
+      "position": [
+        -606.0,
+        216.0,
+        483.929
+      ],
+      "yaw_deg": -6.0
+    },
+    {
+      "id": "LIFT_EXIT_condor",
+      "position": [
+        88.0,
+        -462.0,
+        867.321
+      ],
+      "yaw_deg": 4.0
+    },
+    {
+      "id": "LIFT_EXIT_cono_este",
+      "position": [
+        1202.0,
+        -108.0,
+        768.927
+      ],
+      "yaw_deg": 22.0
+    },
+    {
+      "id": "LIFT_EXIT_cornisa",
+      "position": [
+        -68.0,
+        -646.0,
+        1015.307
+      ],
+      "yaw_deg": -5.0
+    },
+    {
+      "id": "LIFT_EXIT_cururo",
+      "position": [
+        368.0,
+        505.0,
+        438.024
+      ],
+      "yaw_deg": 6.0
+    },
+    {
+      "id": "LIFT_EXIT_el_leon",
+      "position": [
+        -192.0,
+        -332.0,
+        809.779
+      ],
+      "yaw_deg": -8.0
+    },
+    {
+      "id": "LIFT_EXIT_la_copa",
+      "position": [
+        1160.0,
+        376.0,
+        597.818
+      ],
+      "yaw_deg": -10.0
+    },
+    {
+      "id": "LIFT_EXIT_la_liebre",
+      "position": [
+        -318.0,
+        -522.0,
+        894.327
+      ],
+      "yaw_deg": -4.0
+    },
+    {
+      "id": "LIFT_EXIT_las_zorras",
+      "position": [
+        1168.0,
+        848.0,
+        338.884
+      ],
+      "yaw_deg": 2.0
+    },
+    {
+      "id": "LIFT_EXIT_los_pioneros",
+      "position": [
+        1552.0,
+        -268.0,
+        683.038
+      ],
+      "yaw_deg": -18.0
+    },
+    {
+      "id": "LIFT_EXIT_pinguino",
+      "position": [
+        -162.0,
+        462.0,
+        454.985
+      ],
+      "yaw_deg": 4.0
+    },
+    {
+      "id": "LIFT_EXIT_yaretas",
+      "position": [
+        -1008.0,
+        -102.0,
+        559.993
+      ],
+      "yaw_deg": 12.0
+    },
+    {
+      "id": "SPAWN_base_main",
+      "position": [
+        60.0,
+        1240.0,
+        127.688
+      ],
+      "yaw_deg": 180.0
+    },
+    {
+      "id": "SPAWN_summit_plaza",
+      "position": [
+        -150.0,
+        -600.0,
+        971.55
+      ],
+      "yaw_deg": 0.0
+    }
+  ]
+}

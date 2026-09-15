@@ -9,6 +9,7 @@ import { buildTerrainMesh } from './mountain/TerrainMesh';
 import { LiftVisuals } from './mountain/LiftVisuals';
 import { buildSigns } from './mountain/Signs';
 import { MountainDebugView } from './mountain/MountainDebugView';
+import type { MeshTerrain } from './mountain/MeshTerrain';
 import { SnowboarderAvatar } from './objects/SnowboarderAvatar';
 import { ChaseCamera, type CollisionProbe } from './cameras/ChaseCamera';
 import { DebugGizmos, type DebugGizmoData, type DebugGizmoToggles } from './debug/DebugGizmos';
@@ -48,9 +49,12 @@ export class Renderer {
   private readonly sun: THREE.DirectionalLight;
   private readonly sunOffset = new THREE.Vector3(25, 40, 15);
   private terrainMesh: THREE.Mesh | null = null;
+  private meshTerrain: MeshTerrain | null = null;
   private readonly liftVisuals = new Map<string, LiftVisuals>();
   private signsGroup: THREE.Group | null = null;
   private debugView: MountainDebugView | null = null;
+  private overviewCamera: THREE.PerspectiveCamera | null = null;
+  private overviewEnabled = false;
 
   constructor(private readonly container: HTMLElement) {
     try {
@@ -73,10 +77,11 @@ export class Renderer {
     this.gl.domElement.style.height = '100%';
     container.appendChild(this.gl.domElement);
 
-    // Cena: céu, névoa longa o bastante para ler o vale (P7), luzes, avatar.
+    // Cena: céu, névoa longa o bastante para ler o vale (P7) e o mundo de 4 km
+    // do El Colorado (P9), luzes, avatar.
     const skyColor = 0x9ec5e8;
     this.scene.background = new THREE.Color(skyColor);
-    this.scene.fog = new THREE.Fog(skyColor, 180, 2100);
+    this.scene.fog = new THREE.Fog(skyColor, 350, 5200);
 
     const hemi = new THREE.HemisphereLight(0xdfefff, 0x8fa3b5, 0.9);
     this.scene.add(hemi);
@@ -149,7 +154,9 @@ export class Renderer {
       this.debugGizmos.update({ position: this.interpolated, ...visuals.debug });
     }
 
-    this.gl.render(this.scene, this.camera.camera);
+    const camera =
+      this.overviewEnabled && this.overviewCamera ? this.overviewCamera : this.camera.camera;
+    this.gl.render(this.scene, camera);
   }
 
   /** Terrain + lift + signs + debug view for the continuous mountain (P7). */
@@ -177,6 +184,80 @@ export class Renderer {
     this.debugView = new MountainDebugView(definition);
     this.scene.add(this.debugView.group);
   }
+
+  /**
+   * GLB-authored mountain world (P9): the extracted TERRAIN_GAME visual (same
+   * buffers as the collider), horizon skirt, lifts, signs and debug view.
+   */
+  addMeshMountainWorld(
+    terrain: MeshTerrain,
+    definition: MountainDefinition,
+    chairCountOf: (liftId: string) => number,
+  ): void {
+    this.meshTerrain = terrain;
+    this.scene.add(terrain.mesh);
+    this.scene.add(terrain.horizon);
+
+    for (const lift of definition.lifts) {
+      const visuals = new LiftVisuals(lift, chairCountOf(lift.id), terrain.groundYAt);
+      this.liftVisuals.set(lift.id, visuals);
+      this.scene.add(visuals.group);
+    }
+
+    this.signsGroup = buildSigns(definition.signs);
+    this.scene.add(this.signsGroup);
+
+    this.debugView = new MountainDebugView(definition);
+    this.scene.add(this.debugView.group);
+
+    this.overviewCamera = this.buildOverviewCamera(terrain.bounds);
+  }
+
+  /** F5 dev overview: high oblique framing of the whole mountain. */
+  private buildOverviewCamera(bounds: {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    minZ: number;
+    maxZ: number;
+  }): THREE.PerspectiveCamera {
+    const camera = new THREE.PerspectiveCamera(50, 1, 1, 16000);
+    const centerX = (bounds.minX + bounds.maxX) / 2;
+    const centerZ = (bounds.minZ + bounds.maxZ) / 2;
+    const spanX = bounds.maxX - bounds.minX;
+    const spanZ = bounds.maxZ - bounds.minZ;
+    const span = Math.max(spanX, spanZ);
+    // South-east oblique, high enough to read sectors and lift corridors.
+    camera.position.set(centerX + span * 0.42, bounds.maxY + span * 0.52, centerZ + span * 0.6);
+    camera.lookAt(centerX, bounds.minY + (bounds.maxY - bounds.minY) * 0.25, centerZ);
+    return camera;
+  }
+
+  /** Toggles the dev overview camera (does not touch the chase camera).
+   *  Pushes the fog with it: the overview sits kilometers away from the massif. */
+  setOverviewCamera(enabled: boolean): void {
+    this.overviewEnabled = enabled;
+    const camera = this.overviewCamera;
+    if (enabled && camera) {
+      camera.aspect = this.containerSize.width / this.containerSize.height;
+      camera.updateProjectionMatrix();
+    }
+    const fog = this.scene.fog;
+    if (fog instanceof THREE.Fog) {
+      if (enabled) {
+        this.fogNear = fog.near;
+        this.fogFar = fog.far;
+        fog.near = 2500;
+        fog.far = 16000;
+      } else if (this.fogFar > 0) {
+        fog.near = this.fogNear;
+        fog.far = this.fogFar;
+      }
+    }
+  }
+  private fogNear = 0;
+  private fogFar = 0;
 
   /** Per-frame chair sync (simulation poses, same order/count). */
   updateLiftChairs(liftId: string, poses: readonly ChairPose[]): void {
@@ -240,6 +321,12 @@ export class Renderer {
       (this.terrainMesh.material as THREE.Material).dispose();
       this.scene.remove(this.terrainMesh);
       this.terrainMesh = null;
+    }
+    if (this.meshTerrain) {
+      this.scene.remove(this.meshTerrain.mesh);
+      this.scene.remove(this.meshTerrain.horizon);
+      this.meshTerrain.dispose();
+      this.meshTerrain = null;
     }
     for (const visuals of this.liftVisuals.values()) visuals.dispose();
     this.liftVisuals.clear();

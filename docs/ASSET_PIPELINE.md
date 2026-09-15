@@ -34,3 +34,13 @@
   componentes de gameplay.
 - Assets não carregam regras: metadados de gameplay (ex.: score de um pickup)
   vêm de dados da simulação, não do glTF.
+
+## Estado P9 (El Colorado)
+
+- `AssetType` ganhou `json` (mountain metadata); `LoadedAsset` = Group | Texture | JsonAsset.
+- `elColoradoManifest`: terrain.glb (5,8 MB) + 3 JSONs (~44 KB) de
+  `public/assets/mountains/el-colorado/` (gerados do Blender — não editar).
+- O mundo El Colorado carrega por esse manifesto no boot do jogo
+  (`#graybox` mantém a cena 100% procedural para regressão).
+- Draco/meshopt/KTX2 continuam fora do escopo; GLB atual está sob budget
+  (5,8 MB one-shot, sem streaming — medido em PERFORMANCE.md).

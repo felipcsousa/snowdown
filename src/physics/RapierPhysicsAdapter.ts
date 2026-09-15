@@ -1,5 +1,12 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import type { BodyDesc, BodyHandle, HeightfieldDesc, PhysicsWorld, RayHit } from './PhysicsWorld';
+import type {
+  BodyDesc,
+  BodyHandle,
+  HeightfieldDesc,
+  PhysicsWorld,
+  RayHit,
+  TrimeshDesc,
+} from './PhysicsWorld';
 import type { Vec3 } from '../simulation/state/Vec3';
 
 let initPromise: Promise<void> | null = null;
@@ -154,10 +161,22 @@ export class RapierPhysicsAdapter implements PhysicsWorld {
       }
     }
 
+    return this.addStaticTrimesh(world, { positions: vertices, indices });
+  }
+
+  /**
+   * Mesh terrain (P9): the Blender TERRAIN_GAME geometry, verbatim. Visual
+   * mesh and collider share the same buffers by construction (ADR-019).
+   */
+  createTrimeshCollider(desc: TrimeshDesc): BodyHandle {
+    return this.addStaticTrimesh(this.assertWorld(), desc);
+  }
+
+  private addStaticTrimesh(world: RAPIER.World, desc: TrimeshDesc): BodyHandle {
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
     const colliderDesc = RAPIER.ColliderDesc.trimesh(
-      vertices,
-      indices,
+      desc.positions,
+      desc.indices,
       RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES,
     );
     colliderDesc.setFriction(0).setRestitution(0);

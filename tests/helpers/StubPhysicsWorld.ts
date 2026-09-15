@@ -4,6 +4,7 @@ import type {
   HeightfieldDesc,
   PhysicsWorld,
   RayHit,
+  TrimeshDesc,
 } from '../../src/physics/PhysicsWorld';
 import { terrainHeightAt, terrainNormalAt } from '../../src/simulation/mountain/TerrainGrid';
 import type { Vec3 } from '../../src/simulation/state/Vec3';
@@ -12,6 +13,59 @@ interface Body {
   desc: BodyDesc;
   position: Vec3;
   velocity: Vec3;
+}
+
+/** Möller–Trumbore ray/triangle; returns hit distance or null. */
+function rayTriangle(
+  origin: Vec3,
+  dir: Vec3,
+  positions: Float32Array,
+  ia: number,
+  ib: number,
+  ic: number,
+): number | null {
+  const e1x = positions[ib]! - positions[ia]!;
+  const e1y = positions[ib + 1]! - positions[ia + 1]!;
+  const e1z = positions[ib + 2]! - positions[ia + 2]!;
+  const e2x = positions[ic]! - positions[ia]!;
+  const e2y = positions[ic + 1]! - positions[ia + 1]!;
+  const e2z = positions[ic + 2]! - positions[ia + 2]!;
+  const px = dir.y * e2z - dir.z * e2y;
+  const py = dir.z * e2x - dir.x * e2z;
+  const pz = dir.x * e2y - dir.y * e2x;
+  const det = e1x * px + e1y * py + e1z * pz;
+  if (Math.abs(det) < 1e-10) return null;
+  const inv = 1 / det;
+  const tx = origin.x - positions[ia]!;
+  const ty = origin.y - positions[ia + 1]!;
+  const tz = origin.z - positions[ia + 2]!;
+  const u = (tx * px + ty * py + tz * pz) * inv;
+  if (u < 0 || u > 1) return null;
+  const qx = ty * e1z - tz * e1y;
+  const qy = tz * e1x - tx * e1z;
+  const qz = tx * e1y - ty * e1x;
+  const v = (dir.x * qx + dir.y * qy + dir.z * qz) * inv;
+  if (v < 0 || u + v > 1) return null;
+  return (e2x * qx + e2y * qy + e2z * qz) * inv;
+}
+
+function triangleNormal(
+  positions: Float32Array,
+  ia: number,
+  ib: number,
+  ic: number,
+): Vec3 {
+  const e1x = positions[ib]! - positions[ia]!;
+  const e1y = positions[ib + 1]! - positions[ia + 1]!;
+  const e1z = positions[ib + 2]! - positions[ia + 2]!;
+  const e2x = positions[ic]! - positions[ia]!;
+  const e2y = positions[ic + 1]! - positions[ia + 1]!;
+  const e2z = positions[ic + 2]! - positions[ia + 2]!;
+  const nx = e1y * e2z - e1z * e2y;
+  const ny = e1z * e2x - e1x * e2z;
+  const nz = e1x * e2y - e1y * e2x;
+  const len = Math.hypot(nx, ny, nz) || 1;
+  return { x: nx / len, y: ny / len, z: nz / len };
 }
 
 /**
@@ -30,6 +84,7 @@ export class StubPhysicsWorld implements PhysicsWorld {
 
   private readonly bodies = new Map<BodyHandle, Body>();
   private heightfield: HeightfieldDesc | null = null;
+  private trimesh: TrimeshDesc | null = null;
   private nextHandle = 1;
 
   async init(): Promise<void> {}
@@ -37,6 +92,7 @@ export class StubPhysicsWorld implements PhysicsWorld {
   dispose(): void {
     this.bodies.clear();
     this.heightfield = null;
+    this.trimesh = null;
   }
 
   createTerrainCollider(desc: HeightfieldDesc): BodyHandle {
@@ -44,6 +100,37 @@ export class StubPhysicsWorld implements PhysicsWorld {
     const handle = this.nextHandle;
     this.nextHandle += 1;
     return handle;
+  }
+
+  /**
+   * Mesh terrain (P9). Sampled by brute-force ray/triangle intersection —
+   * exact, and fast enough for tests (tick-heavy tests use teleport scripts
+   * that never raycast the terrain).
+   */
+  createTrimeshCollider(desc: TrimeshDesc): BodyHandle {
+    this.trimesh = desc;
+    const handle = this.nextHandle;
+    this.nextHandle += 1;
+    return handle;
+  }
+
+  /** Highest intersection of a downward ray with the stored trimesh. */
+  private trimeshHit(origin: Vec3, maxDist: number): RayHit | null {
+    const mesh = this.trimesh;
+    if (!mesh) return null;
+    const { positions, indices } = mesh;
+    const d = { x: 0, y: -1, z: 0 };
+    let best: RayHit | null = null;
+    for (let i = 0; i < indices.length; i += 3) {
+      const ia = indices[i]! * 3;
+      const ib = indices[i + 1]! * 3;
+      const ic = indices[i + 2]! * 3;
+      const hit = rayTriangle(origin, d, positions, ia, ib, ic);
+      if (hit !== null && hit >= 0 && hit <= maxDist && (!best || hit < best.distance)) {
+        best = { distance: hit, normal: triangleNormal(positions, ia, ib, ic) };
+      }
+    }
+    return best;
   }
 
   step(dtSec: number): void {
@@ -99,8 +186,7 @@ export class StubPhysicsWorld implements PhysicsWorld {
 
   raycast(origin: Vec3, dir: Vec3, maxDist: number, _exclude?: BodyHandle): RayHit | null {
     if (dir.y >= 0) return null;
-    let best: RayHit | null = null;
-    for (const body of this.bodies.values()) {
+    let best: RayHit | null = null;    for (const body of this.bodies.values()) {
       if (body.desc.bodyType !== 'fixed' || body.desc.shape.kind !== 'cuboid') continue;
       const topY = body.desc.position.y + body.desc.shape.halfExtents.y;
       if (origin.y <= topY) continue;
@@ -125,6 +211,11 @@ export class StubPhysicsWorld implements PhysicsWorld {
       if (dist >= 0 && dist <= maxDist && (!best || dist < best.distance)) {
         best = { distance: dist, normal: { ...terrainNormalAt(hf, origin.x, origin.z) } };
       }
+    }
+
+    const meshHit = this.trimeshHit(origin, maxDist);
+    if (meshHit && (!best || meshHit.distance < best.distance)) {
+      best = meshHit;
     }
     return best;
   }

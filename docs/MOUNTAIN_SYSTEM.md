@@ -125,3 +125,23 @@ totais (distância/vertical/airtime/falls). Nada persiste em servidor ainda.
 Ver `docs/MOUNTAIN_BLENDER_CONTRACT.md` — o runtime já consome exatamente os
 dados que o export futuro produzirá (`pistes.json`, `lifts.json`,
 `gameplay.json` + `terrain.glb`).
+
+## Fontes de terreno (P9)
+
+Duas fontes, mesma camada de consumo:
+
+1. **Procedural (graybox/sintéticas):** `TerrainGrid` assado → trimesh do grid
+   (`createTerrainCollider`). Permanece como fixture de testes/regressão
+   (`#graybox` no app).
+2. **Autorada (El Colorado, default):** `terrain.glb` → `MeshTerrain`
+   (src/render/mountain/MeshTerrain.ts) extrai TERRAIN_GAME e entrega o MESMO
+   buffer para o visual e para `createTrimeshCollider` (ADR-019). Para
+   montanhas autoradas o TerrainGrid NÃO é fonte de forma.
+
+O `MountainLoader` (src/simulation/mountain/loader/) converte os JSONs do
+Blender (Z-up, nomes crus) em `MountainDefinition` validada (ADR-020); os
+sistemas (PisteTracking/Run/Lift/Session) não mudaram.
+
+Consultas de terreno: gameplay consulta só via raycast do port; torres/placas
+usam raycast do mesh em tempo de carga. Debug: F2 (topologia completa com
+estações/saídas/labels), F5 (overview dev).

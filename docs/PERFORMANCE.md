@@ -47,3 +47,13 @@
 - Otimizar somente com medição (overlay F3), nunca por especulação.
 - Qualquer feature nova de render precisa manter o budget da tabela acima ou
   registrar exceção aqui.
+
+## P9 (El Colorado blockout) — medições
+
+- Terreno: 50.451 vértices / 100.000 triângulos; terrain.glb 5,8 MB; JSONs ~44 KB.
+- Collider: trimesh 100k triângulos (mesmo mesh do visual); raycasts de gameplay
+  inalterados (port). Construção do collider no boot: imperceptível na carga.
+- Carga dev local: ~2–3 s do modo até o primeiro frame (GLB + 3 JSONs).
+- FPS: 75 constante (summit, face, base, overview F5, corredor de lift).
+- Draw calls: dezenas (terreno 1, skirt 1, ~12 lifts instanciados, placas, F2).
+- Budget de 16,6 ms mantido; sem streaming/LOD (não exigido na medição).
