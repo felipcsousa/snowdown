@@ -1,4 +1,5 @@
 import type { BoardState } from './BoardState';
+import type { RiderCondition } from './RiderCondition';
 import type { Vec3 } from './Vec3';
 
 /**
@@ -31,6 +32,17 @@ export interface PlayerState {
   boardLateral: Vec3;
   /** Board up axis: aligns to surfaceNormal when grounded, freezes in air. */
   boardUp: Vec3;
+
+  /** Rider condition FSM (P8): RIDING → FALLEN → RECOVERING → RIDING. */
+  condition: RiderCondition;
+  /** Seconds inside the current condition. */
+  conditionSec: number;
+  /** 0..1 — how much board control the rider has right now (0 = down). */
+  controlAuthority: number;
+  /** Feel-only terrain roughness 0..1 from the probe (grip/drag feedback). */
+  surfaceRoughness: number;
+  /** Skate push cooldown countdown (s). */
+  skateCooldownSec: number;
 }
 
 /**
@@ -63,6 +75,11 @@ export function createPlayerState(spawn: Vec3): PlayerState {
     boardForward: { x: 0, y: 0, z: -1 },
     boardLateral: { x: 1, y: 0, z: 0 },
     boardUp: { x: 0, y: 1, z: 0 },
+    condition: 'RIDING',
+    conditionSec: 0,
+    controlAuthority: 1,
+    surfaceRoughness: 0,
+    skateCooldownSec: 0,
   };
 }
 
@@ -91,6 +108,11 @@ export function copyPlayerState(dst: PlayerState, src: PlayerState): void {
   copyVec(dst.boardForward, src.boardForward);
   copyVec(dst.boardLateral, src.boardLateral);
   copyVec(dst.boardUp, src.boardUp);
+  dst.condition = src.condition;
+  dst.conditionSec = src.conditionSec;
+  dst.controlAuthority = src.controlAuthority;
+  dst.surfaceRoughness = src.surfaceRoughness;
+  dst.skateCooldownSec = src.skateCooldownSec;
 }
 
 function copyVec(dst: Vec3, src: Vec3): void {

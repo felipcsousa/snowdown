@@ -25,6 +25,8 @@ export interface SnowboardControlIntent {
   brake: number;
   /** Pop (jump) edge. */
   pop: boolean;
+  /** Skate push edge (P8: propulsion on flats). */
+  skate: boolean;
 }
 
 /** How much the game plays for the player. Mode presets below. */
@@ -77,6 +79,8 @@ export interface ResolvedControls {
   tuck01: number;
   /** Pop edge this tick. */
   pop: boolean;
+  /** Skate push edge this tick (P8). */
+  skate: boolean;
   /** Effective stabilization 0..1 (mode preset, minus tuck tradeoff in physics). */
   stabilization: number;
 }
@@ -130,6 +134,7 @@ export function resolveControls(
       brake01: clamp01(intent.brake),
       tuck01: clamp01(intent.tuck),
       pop: intent.pop,
+      skate: intent.skate,
       stabilization: ctx.assist.turnStabilization,
     };
   }
@@ -148,6 +153,7 @@ export function resolveControls(
     brake01: clamp01(intent.brake),
     tuck01: clamp01(intent.tuck),
     pop: intent.pop,
+    skate: intent.skate,
     stabilization: ctx.assist.turnStabilization,
   };
 }

@@ -95,19 +95,28 @@ export function constantInput(
 
 /**
  * Deterministic pseudo-random intent stream (fixed seed), including correct
- * jumpPressed edges. Use whenever a scenario needs "arbitrary" input.
+ * jump/skate pressed edges. Use whenever a scenario needs "arbitrary" input.
  */
-export function randomInput(seed: number, jumpChance = 0.1): (tick: number) => InputSnapshot {
+export function randomInput(
+  seed: number,
+  jumpChance = 0.1,
+  skateChance = 0.1,
+): (tick: number) => InputSnapshot {
   const rng = new Rng(seed);
   let previousJump = false;
+  let previousSkate = false;
   return () => {
     const jump = rng.next() < jumpChance;
+    const skate = rng.next() < skateChance;
     const snapshot = createInputSnapshot(0);
     snapshot.moveForward = rng.range(-1, 1);
     snapshot.moveRight = rng.range(-1, 1);
     snapshot.jump = jump;
     snapshot.jumpPressed = jump && !previousJump;
+    snapshot.skate = skate;
+    snapshot.skatePressed = skate && !previousSkate;
     previousJump = jump;
+    previousSkate = skate;
     return snapshot;
   };
 }

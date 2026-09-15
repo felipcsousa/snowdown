@@ -4,7 +4,7 @@ import type { PisteTracking } from '../mountain/PisteTrackingSystem';
 import type { PlayerState } from '../state/PlayerState';
 import type { RunState } from '../state/RunState';
 import { RunRouteTracker, type RunRouteSegment } from './RunRoute';
-import { createRunStats, detectFall, CARVE_SKID_MAX, SKID_MIN, type RunStats } from './RunStats';
+import { createRunStats, CARVE_SKID_MAX, SKID_MIN, type RunStats } from './RunStats';
 
 /** A finished (frozen) run, ready for the result overlay and the session. */
 export interface CompletedRun {
@@ -115,7 +115,9 @@ export class RunSystem {
       stats.airtimeSec += dt;
     }
 
-    if (detectFall(prev, curr)) stats.falls += 1;
+    // Falls are observed from the rider condition FSM (P8): the tick a rider
+    // transitions into FALLEN counts exactly once, here and nowhere else.
+    if (curr.condition === 'FALLEN' && prev.condition !== 'FALLEN') stats.falls += 1;
   }
 
   private finishRun(run: RunState, tick: number): void {

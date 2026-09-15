@@ -32,6 +32,10 @@ export interface InputSnapshot {
   jump: boolean;
   /** Edge-detected press: true only on the transition to pressed. */
   jumpPressed: boolean;
+  /** Skate push held during this sample (P8: propulsion on flats). */
+  skate: boolean;
+  /** Edge-detected skate press. */
+  skatePressed: boolean;
   /** Interact held (board a lift when in a boarding zone). */
   interact: boolean;
   /** Edge-detected interact press. */
@@ -53,6 +57,8 @@ export function createInputSnapshot(seq = 0): InputSnapshot {
     tuck: 0,
     jump: false,
     jumpPressed: false,
+    skate: false,
+    skatePressed: false,
     interact: false,
     interactPressed: false,
     liftSpeedToggle: false,

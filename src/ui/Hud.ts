@@ -16,6 +16,9 @@ export interface HudData {
   /** e.g. CLEAN CARVE / PARTIAL SKID / FULL SKID. */
   edgeState: string;
   edgeStateTone: 'good' | 'warn' | 'bad' | 'info';
+  /** Rider condition (P8): RIDING / FALLEN / RECOVERING. */
+  condition: string;
+  conditionTone: 'good' | 'warn' | 'bad' | 'info';
   /** Current controller mode: SIMPLE or PRO. */
   mode: string;
   /** Piste context line (current/nearest + distance). */
@@ -35,6 +38,7 @@ export class Hud {
   private readonly velEl: HTMLSpanElement;
   private readonly groundedEl: HTMLSpanElement;
   private readonly edgeEl: HTMLSpanElement;
+  private readonly conditionEl: HTMLSpanElement;
   private readonly modeEl: HTMLSpanElement;
   private readonly pisteEl: HTMLSpanElement;
   private readonly runEl: HTMLSpanElement;
@@ -58,6 +62,7 @@ export class Hud {
     this.velEl = row(bottomLeft, 'VEL');
     this.groundedEl = row(bottomLeft, 'GND');
     this.edgeEl = row(bottomLeft, 'EDGE');
+    this.conditionEl = row(bottomLeft, 'RIDER');
 
     this.promptEl = document.createElement('div');
     this.promptEl.className = 'hud-prompt';
@@ -81,6 +86,8 @@ export class Hud {
     this.groundedEl.style.color = data.grounded ? '#9fe6a0' : '#f2c98a';
     this.edgeEl.textContent = data.edgeState;
     this.edgeEl.className = `hud-value tone-${data.edgeStateTone}`;
+    this.conditionEl.textContent = data.condition;
+    this.conditionEl.className = `hud-value tone-${data.conditionTone}`;
     this.modeEl.textContent = data.mode.toUpperCase();
     this.pisteEl.textContent = data.pisteLine;
     this.runEl.textContent = data.runLine;

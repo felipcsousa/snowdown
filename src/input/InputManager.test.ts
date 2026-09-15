@@ -36,6 +36,8 @@ describe('InputManager', () => {
         'interactPressed',
         'jump',
         'jumpPressed',
+        'skate',
+        'skatePressed',
         'liftSkipToTop',
         'liftSpeedToggle',
         'moveForward',
@@ -45,6 +47,21 @@ describe('InputManager', () => {
         'tuck',
       ].sort(),
     );
+  });
+
+  it('skatePressed só é true na transição para pressionado', () => {
+    const source = new StubSource(zeroActions());
+    const manager = new InputManager([source]);
+
+    expect(manager.sample().skatePressed).toBe(false);
+
+    source.actions = { ...zeroActions(), skate: true };
+    expect(manager.sample().skatePressed).toBe(true); // press
+    expect(manager.sample().skatePressed).toBe(false); // hold
+    expect(manager.sample().skatePressed).toBe(false);
+
+    source.actions = zeroActions();
+    expect(manager.sample().skatePressed).toBe(false); // release
   });
 
   it('jumpPressed só é true na transição para pressionado', () => {

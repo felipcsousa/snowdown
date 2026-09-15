@@ -21,6 +21,7 @@ function intent(partial: Partial<SnowboardControlIntent> = {}): SnowboardControl
     tuck: 0,
     brake: 0,
     pop: false,
+    skate: false,
     ...partial,
   };
 }

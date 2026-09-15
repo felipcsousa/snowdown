@@ -1,0 +1,103 @@
+import { smoothstep01, type SnowboardTuning, DEFAULT_TUNING } from '../tuning/SnowboardTuning';
+import type { PlayerState } from '../state/PlayerState';
+import type { RiderCondition } from '../state/RiderCondition';
+
+/**
+ * Pure fall-trigger evaluation (P8). Extensible: future obstacle/collision
+ * falls are new clauses here, nothing else changes.
+ *
+ * Hard-landing signal (the P8 audit): `prev.velocity` is the LAST AIRBORNE
+ * readback — captured before this tick's physics contact resolution —
+ * projected onto the landing normal. Reading post-contact `curr.velocity.y`
+ * (the old detector) saw the resolved ≈0 velocity and missed real impacts.
+ * Normal projection keeps steep landings matched with forward speed soft
+ * (the kicker stays landable) while flat drops still count as hard.
+ */
+export function evaluateFallTriggers(
+  prev: Readonly<PlayerState>,
+  curr: Readonly<PlayerState>,
+  instabilitySec: number,
+  tuning: SnowboardTuning,
+): boolean {
+  if (!prev.grounded && curr.grounded) {
+    const impact = -(
+      prev.velocity.x * curr.groundNormal.x +
+      prev.velocity.y * curr.groundNormal.y +
+      prev.velocity.z * curr.groundNormal.z
+    );
+    if (impact >= tuning.fallImpactMs) return true;
+  }
+  return instabilitySec >= tuning.fallSkidMinSec;
+}
+
+/** Sustained unstable-skid condition (edge catch at speed), 0 or dt per tick. */
+function skidInstability(curr: Readonly<PlayerState>, tuning: SnowboardTuning): boolean {
+  if (!curr.grounded) return false;
+  const speed = Math.hypot(curr.velocity.x, curr.velocity.y, curr.velocity.z);
+  return (
+    speed >= tuning.fallSkidMinSpeedMs &&
+    Math.abs(curr.board.slipAngleDeg) >= tuning.fallSkidSlipDeg &&
+    curr.board.skidRatio >= tuning.fallSkidRatioMin
+  );
+}
+
+/** Control authority of a condition: full, none, or a smooth recovery ramp. */
+export function controlAuthorityOf(
+  condition: RiderCondition,
+  conditionSec: number,
+  tuning: SnowboardTuning,
+): number {
+  if (condition === 'RIDING') return 1;
+  if (condition === 'FALLEN') return 0;
+  return smoothstep01(conditionSec, tuning.fallDownSec * 0.3, tuning.fallRecoverSec);
+}
+
+/**
+ * Rider condition FSM (P8): RIDING → FALLEN → RECOVERING → RIDING.
+ * Deterministic, tick-driven; timers are plain state on PlayerState. The
+ * transport transition (boarding a lift) resets the condition via reset().
+ */
+export class RiderConditionSystem {
+  private instabilitySec = 0;
+
+  constructor(private readonly tuning: SnowboardTuning = DEFAULT_TUNING) {}
+
+  /** Called after surface follow, before mountain systems, while RIDING. */
+  update(prev: Readonly<PlayerState>, curr: PlayerState, dtSec: number): void {
+    curr.conditionSec += dtSec;
+
+    switch (curr.condition) {
+      case 'RIDING':
+        this.instabilitySec = skidInstability(curr, this.tuning) ? this.instabilitySec + dtSec : 0;
+        if (evaluateFallTriggers(prev, curr, this.instabilitySec, this.tuning)) {
+          this.transition(curr, 'FALLEN');
+        }
+        break;
+      case 'FALLEN':
+        if (curr.conditionSec >= this.tuning.fallDownSec) {
+          this.transition(curr, 'RECOVERING');
+        }
+        break;
+      case 'RECOVERING':
+        if (curr.conditionSec >= this.tuning.fallRecoverSec) {
+          this.transition(curr, 'RIDING');
+        }
+        break;
+    }
+
+    curr.controlAuthority = controlAuthorityOf(curr.condition, curr.conditionSec, this.tuning);
+  }
+
+  /** Lift/board transitions clear any fall (transport owns the body then). */
+  reset(player: PlayerState): void {
+    this.instabilitySec = 0;
+    this.transition(player, 'RIDING');
+    player.controlAuthority = 1;
+  }
+
+  private transition(player: PlayerState, condition: RiderCondition): void {
+    player.condition = condition;
+    player.conditionSec = 0;
+    if (condition === 'FALLEN') this.instabilitySec = 0;
+  }
+}

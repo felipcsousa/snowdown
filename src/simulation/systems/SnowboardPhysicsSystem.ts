@@ -51,10 +51,13 @@ export class SnowboardPhysicsSystem {
     const grounded = player.grounded;
     const normal = player.groundNormal;
     const speed = vecLength(velocity);
+    // Rider condition gate (P8): FALLEN suspends control, RECOVERING ramps
+    // it back. The board keeps its friction/alignment loop (slides naturally).
+    const control = player.controlAuthority;
 
     // --- 1. edge angle tracks the resolved target (rate-limited) ---
     const maxEdge = this.tuning.maxEdgeAngleDeg;
-    const edgeTargetDeg = Math.max(-maxEdge, Math.min(maxEdge, controls.edgeTargetDeg));
+    const edgeTargetDeg = Math.max(-maxEdge, Math.min(maxEdge, controls.edgeTargetDeg)) * control;
     const edgeBlend = rateBlend(this.tuning.edgeResponseRate, dtSec);
     player.board.edgeAngleDeg += (edgeTargetDeg - player.board.edgeAngleDeg) * edgeBlend;
     player.board.edgeSide =
@@ -72,7 +75,8 @@ export class SnowboardPhysicsSystem {
       edgeAuthority *
       (1 + 0.15 * tailness) *
       (grounded ? 1 : this.tuning.airSteerFactor);
-    const yawRate = controls.steerYaw * this.tuning.yawRateMax * authority * stabilityDamp;
+    const yawRate =
+      controls.steerYaw * this.tuning.yawRateMax * authority * stabilityDamp * control;
     player.yaw += yawRate * dtSec;
 
     // --- 3. board frame from yaw + surface ---
@@ -109,12 +113,16 @@ export class SnowboardPhysicsSystem {
       1,
       Math.max(controls.pressure01, player.board.edgePressure) + 0.08 * nosiness,
     );
+    // Surface roughness (P8) is feel-only: it bleeds grip, never launches.
+    const roughGrip = 1 - player.surfaceRoughness * this.tuning.roughGripLoss;
     const aMax = grounded
       ? availableLateralGrip(
           { edgeAngleDeg: edgeMagnitude, slipAngleDeg, speed: horizontalSpeed, pressure01 },
           this.tuning,
         ) *
-        (1 - 0.45 * controls.brake01) // brake breaks traction earlier (skid tool)
+        (1 - 0.45 * controls.brake01) * // brake breaks traction earlier (skid tool)
+        roughGrip *
+        control
       : 0;
 
     const deltaYaw = yawRate * dtSec;
@@ -161,9 +169,13 @@ export class SnowboardPhysicsSystem {
     if (grounded) {
       const now = decomposeVelocity(next, normal, forward, lateral);
       let longSpeed = now.longSpeed;
+      // Rough snow scrubs the base (P8 feel channel); a fallen rider slides
+      // on the deck — extra scrub brings the tumble to a stop.
       const mu =
         this.tuning.glideFriction +
-        (this.tuning.plowFriction - this.tuning.glideFriction) * controls.brake01;
+        (this.tuning.plowFriction - this.tuning.glideFriction) * controls.brake01 +
+        player.surfaceRoughness * this.tuning.roughFrictionAdd +
+        this.tuning.fallSlideFriction * (1 - control);
       const frictionDelta = mu * gN * dtSec;
       if (Math.abs(longSpeed) <= frictionDelta) {
         longSpeed = 0;
@@ -189,11 +201,37 @@ export class SnowboardPhysicsSystem {
       next = addVec(addVec(now.normalV, scaleVec(forward, longSpeed)), scaleVec(lateral, latSpeed));
     }
 
-    // --- 9. drag (tuck analog) + pop ---
+    // --- 9. drag (tuck analog) + pop + skating ---
     const dragK = this.tuning.drag * (1 - (1 - this.tuning.tuckDragFactor) * controls.tuck01);
     next = scaleVec(next, Math.max(0, 1 - dragK * vecLength(next) * dtSec));
-    if (controls.pop && grounded) {
+    if (controls.pop && grounded && control > 0.99) {
       next = addVec(next, scaleVec(player.boardUp, this.tuning.jumpSpeed));
+    }
+
+    // Skating (P8): propulsion on flats — an impulse along boardForward, not
+    // a velocity set. Only while RIDING (full authority), grounded, slow and
+    // on approximately flat terrain; cooldown paces repeated pushes.
+    player.skateCooldownSec = Math.max(0, player.skateCooldownSec - dtSec);
+    if (
+      controls.skate &&
+      grounded &&
+      player.condition === 'RIDING' &&
+      player.skateCooldownSec <= 0 &&
+      speed <= this.tuning.skateMaxSpeedMs &&
+      player.slopeAngleDeg <= this.tuning.skateMaxSlopeDeg
+    ) {
+      const speedFactor = Math.max(0, 1 - speed / this.tuning.skateMaxSpeedMs);
+      // Pushes lose bite as the grade rises: skating a gentle incline is
+      // possible but slow, and past skateMaxSlopeDeg it is gone entirely.
+      const slopeFactor = Math.max(
+        0,
+        1 - (player.slopeAngleDeg / this.tuning.skateMaxSlopeDeg) * 0.7,
+      );
+      next = addVec(
+        next,
+        scaleVec(forward, this.tuning.skateImpulseMs * speedFactor * slopeFactor),
+      );
+      player.skateCooldownSec = this.tuning.skateCooldownSec;
     }
 
     this.physics.setLinvel(this.handle, next);

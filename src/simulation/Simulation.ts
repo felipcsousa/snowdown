@@ -2,13 +2,14 @@ import type { ArenaHandles } from './systems/WorldSetup';
 import type { BodyHandle, PhysicsWorld } from '../physics/PhysicsWorld';
 import { createInputSnapshot, type InputSnapshot } from './state/InputSnapshot';
 import type { SimulationState } from './state/SimulationState';
-import type { Vec3 } from './state/Vec3';
 import type { SnowboardControlIntent } from './controls/ControlTypes';
 import { createBootstrapArena } from './systems/WorldSetup';
 import { DEFAULT_SEED, FIXED_DT } from './config';
 import { Rng } from './Rng';
 import { SnowboardPhysicsSystem } from './systems/SnowboardPhysicsSystem';
 import { GroundProbeSystem } from './systems/GroundProbeSystem';
+import { SurfaceFollowSystem } from './systems/SurfaceFollowSystem';
+import { RiderConditionSystem } from './systems/RiderConditionSystem';
 import { DEFAULT_TUNING, type SnowboardTuning } from './tuning/SnowboardTuning';
 import { ASSIST_BY_MODE, type AssistSettings, type ControlMode } from './controls/ControlTypes';
 import { ControlIntentResolver } from './controls/ControlIntentResolver';
@@ -16,10 +17,7 @@ import type { MountainDefinition } from './mountain/MountainDefinition';
 import { PisteTrackingSystem } from './mountain/PisteTrackingSystem';
 import { RunSystem } from './runs/RunSystem';
 import { LiftSystem, type LiftInput } from './mountain/LiftSystem';
-import {
-  copySimulationState,
-  createSimulationState,
-} from './state/SimulationState';
+import { copySimulationState, createSimulationState } from './state/SimulationState';
 
 export type WorldSetup = (physics: PhysicsWorld) => ArenaHandles;
 
@@ -68,6 +66,8 @@ export class Simulation {
   private readonly playerHandle: BodyHandle;
   private readonly snowboard: SnowboardPhysicsSystem;
   private readonly probe: GroundProbeSystem;
+  private readonly surfaceFollow: SurfaceFollowSystem;
+  private readonly riderCondition: RiderConditionSystem;
   private readonly resolver = new ControlIntentResolver();
   readonly controlMode: ControlMode;
   readonly assist: AssistSettings;
@@ -86,6 +86,7 @@ export class Simulation {
     tuck: 0,
     brake: 0,
     pop: false,
+    skate: false,
   };
   /** Mountain systems; null when no mountain definition was provided. */
   readonly mountainSystems: MountainSystems | null = null;
@@ -102,6 +103,8 @@ export class Simulation {
     this.playerHandle = arena.player;
     this.snowboard = new SnowboardPhysicsSystem(this.physics, arena.player, tuning);
     this.probe = new GroundProbeSystem(this.physics, arena.player, tuning);
+    this.surfaceFollow = new SurfaceFollowSystem(this.physics, arena.player, this.probe, tuning);
+    this.riderCondition = new RiderConditionSystem(tuning);
 
     if (options.mountain) {
       this.mountainSystems = {
@@ -150,6 +153,7 @@ export class Simulation {
     intent.tuck = i.tuck;
     intent.brake = i.brake;
     intent.pop = i.jumpPressed;
+    intent.skate = i.skatePressed;
     return intent;
   }
 
@@ -185,11 +189,23 @@ export class Simulation {
 
     this.probe.sense(curr.player.position, this.fixedDt, curr.player);
 
+    // P8: contact retention over rollers + rider condition FSM. Both only
+    // while actually riding (the lift owns the body otherwise); they run
+    // before the mountain systems so RunStats observes final tick state.
+    if (riding) {
+      this.surfaceFollow.retain(prev.player, curr.player, this.fixedDt);
+      this.riderCondition.update(prev.player, curr.player, this.fixedDt);
+    }
+
     curr.tick = prev.tick + 1;
 
     if (this.mountainSystems) {
       const { pisteTracker, runSystem, liftSystem } = this.mountainSystems;
-      const tracking = pisteTracker.update(curr.player.position.x, curr.player.position.z, curr.piste);
+      const tracking = pisteTracker.update(
+        curr.player.position.x,
+        curr.player.position.z,
+        curr.piste,
+      );
       runSystem.update(curr.run, prev.player, curr.player, tracking, curr.tick, this.fixedDt);
       liftSystem.update(curr.tick, this.fixedDt, curr.player, this.liftCommand(), curr.run);
       curr.transport.status = liftSystem.transport.status;
@@ -198,8 +214,10 @@ export class Simulation {
 
       const ridingNow = curr.transport.status === 'RIDING';
       if (ridingNow !== riding) {
-        // Assist pressure state doesn't survive a lift round trip.
+        // Assist pressure state doesn't survive a lift round trip; neither
+        // does a fall — the transport owns the body while suspended.
         this.resolver.reset();
+        this.riderCondition.reset(curr.player);
       }
       if (!ridingNow) {
         // Suspended above the ground: not real airtime.
@@ -232,7 +250,6 @@ export class Simulation {
     this.intent.tuck = 0;
     this.intent.brake = 0;
     this.intent.pop = false;
+    this.intent.skate = false;
   }
-
 }
-

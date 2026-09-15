@@ -100,6 +100,51 @@ export interface SnowboardTuning {
   boardAlignRate: number;
   /** 1/s — velocity realignment onto the surface plane when landing. */
   alignRate: number;
+
+  // --- surface follow (P8: contact retention over rollers) ---
+  /** Max clearance (m) above the surface where a lost contact is reattached. */
+  surfaceFollowClearance: number;
+  /** Velocity along the contact normal (m/s) above which a takeoff is REAL
+   *  (no retention) — world vy is meaningless on steep pitches. */
+  surfaceFollowMaxRiseMs: number;
+
+  // --- surface roughness (P8: feel-only channel, never launches) ---
+  /** Radius (m) of the roughness sampling cross in GroundProbeSystem. */
+  roughnessSampleRadius: number;
+  /** Height residual (m) that maps to full roughness (0..1). */
+  roughnessNormalization: number;
+  /** Fraction of lateral grip lost at full roughness (0..1). */
+  roughGripLoss: number;
+  /** Extra longitudinal μ at full roughness. */
+  roughFrictionAdd: number;
+
+  // --- rider condition (P8: RIDING → FALLEN → RECOVERING → RIDING) ---
+  /** Pre-impact speed along the landing normal (m/s) that counts as hard. */
+  fallImpactMs: number;
+  /** Edge-catch trigger: min speed (m/s) for an unstable skid. */
+  fallSkidMinSpeedMs: number;
+  /** Edge-catch trigger: slip angle (deg) past grip release. */
+  fallSkidSlipDeg: number;
+  /** Edge-catch trigger: min (smoothed) skidRatio. */
+  fallSkidRatioMin: number;
+  /** Edge-catch trigger: how long (s) the unstable skid must persist. */
+  fallSkidMinSec: number;
+  /** Seconds down before recovery starts. */
+  fallDownSec: number;
+  /** Recovery duration (s); control authority ramps back across it. */
+  fallRecoverSec: number;
+  /** Extra longitudinal μ while down (tumble/slide decay). */
+  fallSlideFriction: number;
+
+  // --- skating (P8: propulsion on flats) ---
+  /** Forward impulse per push (m/s) at rest, along boardForward. */
+  skateImpulseMs: number;
+  /** Skating is dead above this speed (m/s). */
+  skateMaxSpeedMs: number;
+  /** Skating requires terrain at or below this slope (deg). */
+  skateMaxSlopeDeg: number;
+  /** Cooldown between pushes (s). */
+  skateCooldownSec: number;
 }
 
 export const DEFAULT_TUNING: SnowboardTuning = {
@@ -145,6 +190,31 @@ export const DEFAULT_TUNING: SnowboardTuning = {
   probeSpread: 0.5,
   boardAlignRate: 12,
   alignRate: 10,
+
+  surfaceFollowClearance: 0.45,
+  // 2.2 m/s: absorve os micro-impulsos das emendas do trimesh (a sonda só
+  // perde o contato depois de atravessar a margem de 0.25 m, já com −0.8);
+  // pop (4.5·N) e lip de kicker (≥ 2.6 no normal) seguem reais.
+  surfaceFollowMaxRiseMs: 2.2,
+
+  roughnessSampleRadius: 2,
+  roughnessNormalization: 0.35,
+  roughGripLoss: 0.15,
+  roughFrictionAdd: 0.05,
+
+  fallImpactMs: 8.5,
+  fallSkidMinSpeedMs: 11,
+  fallSkidSlipDeg: 40,
+  fallSkidRatioMin: 0.85,
+  fallSkidMinSec: 0.25,
+  fallDownSec: 0.9,
+  fallRecoverSec: 1.2,
+  fallSlideFriction: 0.12,
+
+  skateImpulseMs: 2,
+  skateMaxSpeedMs: 8,
+  skateMaxSlopeDeg: 4,
+  skateCooldownSec: 0.7,
 };
 
 // ---------------------------------------------------------------------------

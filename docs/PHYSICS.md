@@ -147,7 +147,10 @@ SnowboardPhysicsSystem.update(input, dt, player)   # molda a velocidade (setLinv
 physics.step(dt)                                    # Rapier: gravidade + contatos
 readback posição/velocidade
 GroundProbeSystem.sense(position, dt, player)       # grounded, normal, frame, airtime
+SurfaceFollowSystem.retain(prev, curr, dt)          # P8: retenção de contato (só RIDING)
+RiderConditionSystem.update(prev, curr, dt)         # P8: FSM RIDING→FALLEN→RECOVERING
 tick++, elapsedSec += dt
+sistemas de montanha (piste/run/lift)               # RunStats observa a FSM
 ```
 
 Arquivos:
@@ -157,7 +160,9 @@ Arquivos:
 | `simulation/physics/snowboardMath.ts`          | matemática pura (dot/cross/projeções/decomposição) — 100% testada |
 | `simulation/tuning/SnowboardTuning.ts`         | TODAS as constantes e curvas + superfícies + classificação        |
 | `simulation/systems/SnowboardPhysicsSystem.ts` | o modelo (steering, edge, orçamento de rotação, fricções, pop)    |
-| `simulation/systems/GroundProbeSystem.ts`      | probing + board frame                                             |
+| `simulation/systems/GroundProbeSystem.ts`      | probing + board frame + roughness (canal de sensação)             |
+| `simulation/systems/SurfaceFollowSystem.ts`    | P8: retenção conservadora de contato sobre rolos                  |
+| `simulation/systems/RiderConditionSystem.ts`   | P8: FSM de condição do rider + gatilhos de queda                  |
 | `simulation/systems/GrayboxTrack.ts`           | pista graybox (dados → colliders/meshes)                          |
 | `simulation/analysis/JTurnDetector.ts`         | reconhecimento de J-turn na telemetria                            |
 
@@ -165,6 +170,94 @@ Regras: **nenhuma** constante mecânica vive fora de `SnowboardTuning`; **nenhum
 desses valores vive em meshes/Three.js; ADR-010 mantém `friction: 0` nos
 colliders (o grip é nosso). Cenários (`graybox-track`, `mechanics.*`) validam
 tudo headless com Rapier.
+
+---
+
+## P8 — Rideability: separação de conceitos de terreno
+
+Três conceitos separados — só o terceiro gera artime de propósito:
+
+1. **Macro terreno**: colisão/trajectory de verdade. Pistas groomed suaves
+   (perfil PAVA monotônico + doglegs da linha arredondados na graybox);
+   off-piste pode ter features legíveis (bacia, headwall) sem ruído
+   colisor aleatório de metros.
+2. **Rugosidade de superfície**: canal SÓ de sensação — o probe mede o
+   residual de altura de uma cruz de 4 raycasts extras (raio
+   `roughnessSampleRadius` 2 m) contra o plano de contato e suaviza em
+   `player.surfaceRoughness` (0..1). Efeito: perde até `roughGripLoss`
+   (15%) de grip lateral e soma `roughFrictionAdd` (0,05) no μ
+   longitudinal. **Nunca toca colisão — não lança.**
+3. **Features explícitas de salto**: kicker do black (`bakeKicker`) e futuros
+   park features — artime intencional, intactos.
+
+### Surface follow (retenção de contato)
+
+`SurfaceFollowSystem`, depois do probe, só com transporte RIDING. Gatilho
+(todos obrigatórios): tick anterior grounded · probe acabou de perder o
+chão · hit de raio extra com clearance ≤ `surfaceFollowClearance` (0,45 m) ·
+**velocidade no NORMAL do contato ≤ `surfaceFollowMaxRiseMs` (2,2 m/s)**.
+Efeito: snapping do corpo de volta à neve + remoção da componente normal de
+saída + `grounded/airtimeSec` atualizados.
+
+- O limiar é medido **no normal do contato** — em encosta íngreme um lançado
+  real ainda tem `vy` mundial fortemente negativo; só a componente normal
+  distingue decolagem de terreno-follow.
+- O limiar 2,2 absorve os micro-impulsos das emendas do trimesh (a sonda só
+  perde o contato depois de atravessar a margem de 0,25 m, já com −0,8 de
+  perda).
+- **Pop e lip de kicker nunca são absorvidos**: pop sai com 4,5·boardUp no
+  normal; o lip de kicker deixa ≥ ~2,6 no normal em qualquer velocidade que
+  produza voo real. E uma vez no ar (`prev.grounded = false`) o sistema é
+  inerte.
+- Resultado: RunSystem vê `grounded` nos ticks retidos → rolos não acumulam
+  airtime nem disparam queda.
+
+### Rider condition (FSM de queda)
+
+`RiderCondition = 'RIDING' | 'FALLEN' | 'RECOVERING'` em `PlayerState`
+(`condition`, `conditionSec`, `controlAuthority`). FSM por tick, determinística:
+
+- **RIDING → FALLEN** (`evaluateFallTriggers`, função pura extensível):
+  - _Hard landing_: `!prev.grounded && curr.grounded` com
+    **`−(prev.velocity · curr.groundNormal) ≥ fallImpactMs (8,5)`**. O sinal
+    é a velocidade do ÚLTIMO tick no ar — ANTES da resolução de contato
+    deste tick (o detector antigo lia `curr.velocity.y` pós-contato e
+    perdia o impacto). Projeção no normal mantém pousos íngremes casados
+    com velocidade macios (o kicker continua pousável) e quedas planas duras.
+  - _Edge catch / skid instável_: grounded, `speed ≥ 11`, `|slip| ≥ 40°`
+    (passado o release do grip), `skidRatio ≥ 0,85`, sustentado ≥ 0,25 s.
+- **FALLEN → RECOVERING** após `fallDownSec` (0,9 s) · **RECOVERING → RIDING**
+  após `fallRecoverSec` (1,2 s), com `controlAuthority` rampeando 0→1
+  (smoothstep) — devolução suave de controle.
+- Efeitos na física (escalados por `controlAuthority`): edge target, yawRate
+  e `aMax` → 0 quando FALLEN (o board libera, a velocidade desliza), μ
+  longitudinal ganha `fallSlideFriction (0,12)·(1 − authority)` (a queda
+  desacelera), pop exige autoridade plena. No render, o banking é
+  multiplicado pela autoridade (board achata na neve — sem ragdoll).
+- **RunStats.falls observa a transição** (`curr FALLEN && prev ≠ FALLEN`,
+  uma única vez, em `RunSystem`) — não detecta nada por conta própria.
+- Embarque no lift reseta a condição (o transporte domina o corpo);
+  surface follow e FSM só rodam com transporte RIDING.
+
+### Skating (propulsão em trechos planos)
+
+Ação replayável `skate/skatePressed` no `InputSnapshot` (teclado **V**,
+gamepad **RB**), passando por intent/resolver como os demais. Em
+`SnowboardPhysicsSystem`, um impulso — **propulsão, nunca velocity set** —
+quando TUDO vale: grounded · condição RIDING · cooldown ≤ 0 ·
+`speed ≤ skateMaxSpeedMs (8)` · `slopeAngleDeg ≤ skateMaxSlopeDeg (4)`:
+
+```
+v += boardForward · skateImpulseMs (2,0) · (1 − v/8) · (1 − 0,7·slope/4)
+player.skateCooldownSec = skateCooldownSec (0,7 s)
+```
+
+- `boardForward` é projetado no plano da superfície → subir rampas suaves é
+  possível porém lento (o fator de inclinação corta 70% da mordida a 4°, e
+  acima de 4° o skate desliga).
+- A efetividade cai linearmente com a velocidade →Zero em 8 m/s: repetidos
+  empurrões atravessam o plano (~40–60 m), e descendo rápido não compra nada.
+- "Fora do lift" é de graça: a física do board só roda com transporte RIDING.
 
 ---
 

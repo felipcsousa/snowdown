@@ -120,7 +120,7 @@ describe('RunSystem — estado da run', () => {
     expect(run.elapsedTicks).toBe(0);
   });
 
-  it('queda: pouso com impacto vertical forte conta fall', () => {
+  it('queda: transição para FALLEN conta fall exatamente uma vez', () => {
     const system = new RunSystem(definition);
     const run = createRunState();
     const start = testPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
@@ -129,16 +129,24 @@ describe('RunSystem — estado da run', () => {
       position: { x: 0, y: 400, z: -30 },
       grounded: false,
     });
-    const landed = testPlayerState({
+    // P8: quem detecta a queda é o RiderConditionSystem (FSM); o RunSystem
+    // apenas OBSERVA a transição RIDING → FALLEN — exatamente um evento.
+    const fallen = testPlayerState({
       position: { x: 0, y: 380, z: -35 },
-      velocity: { x: 0, y: -9.5, z: -10 },
+      velocity: { x: 0, y: -1, z: -10 },
       grounded: true,
+      condition: 'FALLEN',
     });
-    tick(system, run, airborne, landed, trackingInside('blue-test'), 2);
-    expect(system.completed[0]?.stats.falls ?? 0).toBe(0);
-    // run ainda RUNNING: checa via continue até finish
+    tick(system, run, airborne, fallen, trackingInside('blue-test'), 2);
+    // run ainda RUNNING: checa via continue até finish (já recuperado)
+    const recovered = testPlayerState({
+      position: { x: 0, y: 370, z: -40 },
+      grounded: true,
+      condition: 'RIDING',
+    });
+    tick(system, run, fallen, recovered, trackingInside('blue-test'), 3);
     const atFinish = testPlayerState({ position: { x: 0, y: 300, z: -900 }, grounded: true });
-    tick(system, run, landed, atFinish, trackingInside('blue-test'), 3);
+    tick(system, run, recovered, atFinish, trackingInside('blue-test'), 4);
     expect(system.completed[0]!.stats.falls).toBe(1);
   });
 });

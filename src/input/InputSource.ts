@@ -10,6 +10,8 @@ export interface RawActions {
   brake: number;
   tuck: number;
   jump: boolean;
+  /** Skate push (P8: propulsion on flats). */
+  skate: boolean;
   /** Contextual interaction (board a lift) — P7. */
   interact: boolean;
   /** Dev lift controls (cable speed / skip to top) — replayable via input stream. */
@@ -32,6 +34,7 @@ export function zeroActions(): RawActions {
     brake: 0,
     tuck: 0,
     jump: false,
+    skate: false,
     interact: false,
     liftSpeedToggle: false,
     liftSkipToTop: false,
@@ -47,6 +50,7 @@ export function isActionsActive(actions: RawActions): boolean {
     actions.brake > 0.01 ||
     actions.tuck > 0.01 ||
     actions.jump ||
+    actions.skate ||
     actions.interact ||
     actions.liftSpeedToggle ||
     actions.liftSkipToTop

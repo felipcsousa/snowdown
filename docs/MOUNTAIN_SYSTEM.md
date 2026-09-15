@@ -59,12 +59,14 @@ BLUE A → OFF-PISTE → RED A
 ```
 
 - `RunState { status: IDLE|RUNNING|FINISHED, index, startTick, finishTick,
-  elapsedTicks }` — 100% tick-based (nunca `Date.now()`).
+elapsedTicks }` — 100% tick-based (nunca `Date.now()`).
 - Começa ao cruzar uma região `run-start`; congela numa `run-finish` comum
   perto da base. **Congelar stats ≠ congelar física**: o jogador continua
   deslizando até o lift.
 - `RunStats`: tempo, distância, vertical, max/avg speed, clean carve, skid,
-  airtime, falls (impacto de pouso ≥ 8,5 m/s). Score final vem depois.
+  airtime, falls (transições RIDING → FALLEN da FSM de condição do rider,
+  P8 — o sinal físico do gatilho vive em `RiderConditionSystem`/
+  `docs/PHYSICS.md`). Score final vem depois.
 - `RunRoute` registra a sequência piste/off-piste com hysteresis.
 - Embarcar no lift com run RUNNING **cancela** a run (lift não é descida).
 
@@ -74,10 +76,10 @@ BLUE A → OFF-PISTE → RED A
 - Cadeiras: fases igualmente espaçadas (`len/chairCount`) avançadas por
   `cableDistance` (metros integrados a `speed × speedScale`).
 - FSM: `RIDING → LIFT_BOARDING (~1,2 s, zera velocidade) → ON_LIFT (player
-  segue a cadeira kinematicamente: setTranslation/setLinvel por tick; física
-  da prancha suspensa; airtime zerado) → DISEMBARKING (1 tick) → RIDING`.
+segue a cadeira kinematicamente: setTranslation/setLinvel por tick; física
+da prancha suspensa; airtime zerado) → DISEMBARKING (1 tick) → RIDING`.
 - Embarque: dentro da região de embarque + `interactPressed` (F / gamepad Y)
-  + grounded + velocidade horizontal < 4 m/s.
+  - grounded + velocidade horizontal < 4 m/s.
 - Desembarque: a 2 m do fim do path → teleporta ao `exitSpawn` (yaw do spawn,
   ~2 m/s na direção de saída). Skip (H) e velocidade 1x↔4x (G) são **edges no
   InputSnapshot** → replayáveis.
@@ -91,13 +93,24 @@ totais (distância/vertical/airtime/falls). Nada persiste em servidor ainda.
 ## Graybox (placeholder consciente)
 
 `buildGrayboxMountain({ cellSize })`:
+
 - Função analítica de altura (perfil da crista por estações + cúpula + fea-
   tures: headwall/compressão do black, bacia freeride, platôs, contenção).
-- Grooming: reamostragem da centerline a 4 m, suavização, clamp de descida
-  estrita, kicker do black; mistura na malha dentro de `width/2 + 12 m` e
-  máscara `groomed` (índice da pista → tint visual/debug).
+- Grooming (P8): reamostragem da centerline a 4 m, **arredondamento dos
+  doglegs da linha em XZ** (o vinco de dobra criava wrinkle de alturas que
+  lançava o jogador no meio da pista), suavização, **perfil monotônico por
+  PAVA** (regressão isotônica — clamp por amostra criava quinas convexas que
+  viravam lançamento balístico) + arredondamento das juntas, kicker do black;
+  mistura na malha dentro de `width/2 + 12 m` e máscara `groomed` (índice da
+  pista → tint visual/debug).
+- Ondulação off-piste forte foi **redesenhada** (P8): rolos suaves de baixa
+  amplitude e wavelength longa — macro terreno legível, nunca sequência de
+  saltos (o residual é trabalho do surface follow, `docs/PHYSICS.md`).
 - Layout: summit (556 m) → BLUE/RED/BLACK → mid ridge (300 m) → base (40 m);
   lift na crista leste (path a +12 m do terreno, seat −4 m).
+- **Base plana de verdade (P8)**: o antigo "funil de drenagem" gaussiano
+  apontando ao lift foi removido — nenhuma região navegável EXIGE inclinação
+  para propulsão; o runout plano se atravessa patinando (skate).
 - Regiões: 3 starts, finish comum, boarding. Signs ← BLUE ↓ RED → BLACK.
 
 ## Debug

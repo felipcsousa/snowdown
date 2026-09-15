@@ -15,6 +15,8 @@ export const keyBindings = {
   heel: ['KeyQ'],
   toe: ['KeyE'],
   jump: ['Space'],
+  // P8: patinar no plano (propulsão em trechos planos).
+  skate: ['KeyV'],
   brake: ['ShiftLeft', 'ShiftRight'],
   tuck: ['ControlLeft', 'KeyC'],
   // P7: embarque no lift e controles de desenvolvimento do cabo.
@@ -38,6 +40,7 @@ export function keyboardActions(codes: ReadonlySet<string>): RawActions {
     brake: keyBindings.brake.some((code) => codes.has(code)) ? 1 : 0,
     tuck: keyBindings.tuck.some((code) => codes.has(code)) ? 1 : 0,
     jump: keyBindings.jump.some((code) => codes.has(code)),
+    skate: keyBindings.skate.some((code) => codes.has(code)),
     interact: keyBindings.interact.some((code) => codes.has(code)),
     liftSpeedToggle: keyBindings.liftSpeed.some((code) => codes.has(code)),
     liftSkipToTop: keyBindings.liftSkip.some((code) => codes.has(code)),
@@ -70,6 +73,7 @@ const GAMEPAD_BUTTONS = {
   brake: 1, // B / Circle
   tuck: 2, // X / Square
   interact: 3, // Y / Triangle (P7: embarque no lift)
+  skate: 5, // RB / R1 (P8: patinar no plano)
 } as const;
 
 const TRIGGER_THRESHOLD = 0.08;
@@ -82,6 +86,7 @@ export function gamepadActions(pad: GamepadLike, deadzone: number): RawActions {
   const forwardAxis = applyDeadzone(ay, deadzone);
   actions.moveForward = forwardAxis === 0 ? 0 : forwardAxis;
   actions.jump = pad.buttons[GAMEPAD_BUTTONS.jump]?.pressed ?? false;
+  actions.skate = pad.buttons[GAMEPAD_BUTTONS.skate]?.pressed ?? false;
   actions.brake = pad.buttons[GAMEPAD_BUTTONS.brake]?.pressed === true ? 1 : 0;
   actions.tuck = pad.buttons[GAMEPAD_BUTTONS.tuck]?.pressed === true ? 1 : 0;
   actions.interact = pad.buttons[GAMEPAD_BUTTONS.interact]?.pressed ?? false;

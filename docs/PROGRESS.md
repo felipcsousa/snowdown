@@ -1,6 +1,6 @@
 # Progresso
 
-Data da última atualização: 2026-09-13
+Data da última atualização: 2026-09-15
 
 ## Milestones
 
@@ -161,12 +161,66 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
       integração Simulation+montanha com Stub, contrato trimesh×sampler no
       Rapier). Docs: MOUNTAIN_SYSTEM.md + MOUNTAIN_BLENDER_CONTRACT.md.
 
-#### P2 — restante (edge/pressão) ⬜
+#### P8 — Rideability: surface follow, quedas e skate ✅ (2026-09-15)
 
-- [ ] Edge angle + edge engagement contínuos.
-- [ ] Grip lateral dependente de edge/pressão (hoje constante quando grounded).
-- [ ] Sidecut → raio de curva modelado.
-- [ ] Pressão longitudinal e pop por pressão.
+- [x] **A — artime acidental separado em 3 conceitos**: macro terreno (colisão),
+      rugosidade de superfície (canal SÓ de sensação) e features explícitas
+      de salto. Ondulação off-piste de ±6 m redesenhada para rolos suaves
+      (~1,2 m, wavelength ~2×); groomed ganhou perfil monotônico por PAVA +
+      doglegs da linha arredondados (quinas convexas lançavam balisticamente);
+      kicker do black intocado.
+- [x] **Surface follow** (`SurfaceFollowSystem`): retenção conservadora de
+      contato — só após tick grounded, inerte no ar, clearance ≤ 0,45 m e
+      limiar de decolagem medido **no normal do contato** (2,2 m/s; mundo-vy
+      é inútil em encosta). Pop e kicker nunca absorvidos (testes dedicados).
+- [x] **Rugosidade feel-only**: cruz de 4 raycasts extras no probe →
+      `surfaceRoughness` (0..1) → perde até 15% de grip e soma 0,05 de μ;
+      nunca toca colisão. Linha ROUGHNESS no overlay (F3).
+- [x] **B — FSM de condição do rider** (`RiderConditionSystem`): RIDING →
+      FALLEN → RECOVERING → RIDING determinística; autoridade de controle 0→1
+      rampeada (edge/yaw/grip/pop escalam; prancha desliza com μ extra;
+      banking some no render). Reset ao embarcar no lift.
+- [x] **Gatilho de queda auditado**: sinal PRÉ-impacto — `prev.velocity`
+      (último tick no ar) projetado no normal de pouso ≥ 8,5 m/s. O detector
+      antigo lia `curr.velocity.y` PÓS-resolução de contato e perdia o
+      impacto; a projeção no normal mantém pousos íngremes casados macios
+      (kicker pousável). Edge catch: skid instável sustentado (speed ≥ 11,
+      slip ≥ 40°, skid ≥ 0,85 por 0,25 s). Extensível a colisões/obstáculos.
+- [x] **RunStats.falls observa a FSM** (transição RIDING → FALLEN, exatamente
+      1 evento); `detectFall`/`FALL_IMPACT_MS` removidos do RunStats.
+- [x] **C — Skate** (`V` / RB): impulso ao longo do boardForward — propulsão,
+      nunca velocity set — condicionado a RIDING + grounded + ≤ 8 m/s +
+      inclinação ≤ 4° (mordida cai 70% na rampa) + cooldown 0,7 s, tudo em
+      `SnowboardTuning`. Input v5 (skate/skatePressed) replayável; teclado V,
+      gamepad RB.
+- [x] **D — de-hack da graybox**: funil de drenagem do lift REMOVIDO — o
+      runout é plano de verdade e se atravessa patinando (nenhuma região
+      navegável exige inclinação); comentários de spawn/finish atualizados.
+      Lift/estações derivam do terreno (auto-consistente).
+- [x] **E — exposição e testes**: HUD RIDER (condição), overlay RIDER/
+      ROUGHNESS/SKATE CD. 21 testes novos (FSM unidade + gatilhos; skate no
+      plano 40–60+ m com teto; descida neutra e groomed no graybox real
+      (Rapier) — zero artime acidental sobre a pista; pop/queda/recovery;
+      sem-turbo na descida; subida 2° lenta, 6° desliga; determinismo com
+      skate no `randomInput`). 167 no total.
+- [x] Playtest no navegador: patinar no runout até o lift, queda + recuperação
+      visíveis, kicker do black com voo real, HUD RIDER atualizando.
+
+#### P2 — restante ⬜ (reescrito em P8 — o item antigo estava obsoleto)
+
+> **Correção (P8):** o bloco antigo afirmava "edge angle + engagement
+> contínuos" e "grip dependente de edge/pressão" como não implementados —
+> **isso já existe desde o P3**: `edgeAngleDeg` contínuo, `edgeGripFactor`
+> (mordida/platô/wash-out), `pressureGripFactor`, `slipGripFactor` e o
+> orçamento de rotação (`docs/PHYSICS.md`). O trabalho REAL restante é de
+> fidelidade geométrica/pressão, listado abaixo.
+
+- [ ] **Sidecut** → raio de curva modelado pela geometria da prancha (hoje:
+      resultado observável v/ω, não geometria).
+- [ ] **Pressão longitudinal** (nariz/cauda) → engagement real e pop por
+      pressão acumulada (hoje: peso só modula grip/scrub; pop é binário).
+- [ ] **Fidelidade**: dosagem fina de edge vs. assist, snow conditions
+      dinâmicas por setor, trail/spray reagindo a skid.
 
 ### P3 — Run/Score e conteúdo ⬜ (parcialmente coberto pelo P7)
 

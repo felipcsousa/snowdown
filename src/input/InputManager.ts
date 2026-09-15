@@ -14,6 +14,7 @@ import {
 export class InputManager {
   private seq = 0;
   private previousJump = false;
+  private previousSkate = false;
   private previousInteract = false;
   private previousLiftSpeed = false;
   private previousLiftSkip = false;
@@ -39,12 +40,15 @@ export class InputManager {
     snapshot.tuck = clamp01(merged.tuck);
     snapshot.jump = merged.jump;
     snapshot.jumpPressed = merged.jump && !this.previousJump;
+    snapshot.skate = merged.skate;
+    snapshot.skatePressed = merged.skate && !this.previousSkate;
     snapshot.interact = merged.interact;
     snapshot.interactPressed = merged.interact && !this.previousInteract;
     snapshot.liftSpeedToggle = merged.liftSpeedToggle && !this.previousLiftSpeed;
     snapshot.liftSkipToTop = merged.liftSkipToTop && !this.previousLiftSkip;
 
     this.previousJump = merged.jump;
+    this.previousSkate = merged.skate;
     this.previousInteract = merged.interact;
     this.previousLiftSpeed = merged.liftSpeedToggle;
     this.previousLiftSkip = merged.liftSkipToTop;

@@ -34,9 +34,9 @@ export interface GrayboxBuildOptions {
   cellSize?: number;
 }
 
-// Base do lift NO fundo do funil de drenagem: o runout inteiro desliza
-// até a zona de embarque (nenhum ponto do plano fica abaixo do limiar de
-// glide ~2°), então o jogador nunca fica preso na planície.
+// Base do lift na planície (P8): o runout NÃO drena mais por gravidade — o
+// jogador patina (skate) até a zona de embarque. A montanha graybox é
+// descartável; a regra nova é que nenhuma região navegável EXIGE inclinação.
 const LIFT_BOTTOM = { x: 170, z: -1365 };
 const LIFT_TOP = { x: 300, z: -70 };
 
@@ -114,25 +114,19 @@ function baseSurface(x: number, z: number): number {
   // Bacia freeride entre blue lower e red (atalho off-piste natural).
   h -= 40 * Math.exp(-((x + 60) ** 2 / (2 * 150 ** 2) + (z + 950) ** 2 / (2 * 150 ** 2)));
 
-  // Ondulação orgânica leve — some no leque superior (z > ~−320) para não
-  // criar mínimas locais que prendem o jogador parado (sem propulsão).
-  const undulation = 6 * Math.sin(x * 0.011 + z * 0.008) * Math.sin(z * 0.013 - x * 0.006);
+  // Ondulação orgânica suave (P8): rolos legíveis off-piste, nunca uma
+  // sequência de saltos (amplitude submetro na prática; o surface follow
+  // absorve o residual). Some no leque superior e na planície da base.
+  const undulation = 1.2 * Math.sin(x * 0.006 + z * 0.004) * Math.sin(z * 0.007 - x * 0.003);
   h += undulation * smoothstep(-320, -160, z) * smoothstep(-1300, -1180, z);
 
   // Platô do summit (bacia leve no topo).
   const dSummit = Math.hypot(x, z - SUMMIT_Z);
   h = mix(h, 556, 1 - smoothstep(35, 70, dSummit));
 
-  // Planície da base (finish + lift base + runout).
+  // Planície da base (finish + lift base + runout). P8: plana de verdade —
+  // quem chega parado patina até o lift (nada de funil artificial).
   h = mix(h, 40, smoothstep(BASE_PLAIN_Z, BASE_PLAIN_Z - 120, z));
-
-  // Funil de drenagem: ~4-6% apontando para a base do lift (a planície
-  // pura é plana demais para deslizar — glide friction 0,035 exige ~2°).
-  h -=
-    18 *
-    Math.exp(
-      -((x - LIFT_BOTTOM.x) ** 2 / (2 * 130 ** 2) + (z - LIFT_BOTTOM.z) ** 2 / (2 * 60 ** 2)),
-    );
 
   // Conteção: paredões de borda (sem paredes invisíveis).
   h += 100 * smoothstep(520, 690, Math.abs(x));
@@ -195,9 +189,9 @@ const BLACK_CENTERLINE_XZ: ReadonlyArray<[number, number]> = [
   [120, -1310],
 ];
 
-// Spawn no alto do corredor groomed (10 m acima da start-red): o platô do
-// summit é plano demais para iniciar o deslize (sem propulsão de skate no
-// modelo). A escolha de linha segue espacial — placas + geometria no topo.
+// Spawn no alto do corredor groomed (10 m acima da start-red). P8: o platô
+// plano não é mais uma sentença (skate existe), mas o corredor continua
+// dando fluxo/orientação imediata de linha — escolha espacial pelas placas.
 const SPAWN_SUMMIT: SpawnPointDefinition = {
   id: GRAYBOX_IDS.spawnSummit,
   position: { x: 0, y: 0, z: -50 },
@@ -216,16 +210,41 @@ const REGIONS: RegionDefinition[] = [
   // Starts no leque superior (z≈−200, sobre os corredores, ~40 m ABAIXO do
   // pátio de desembarque): a descida natural de quem sai do lift cruza uma
   // start region — escolha espacial das três linhas no mesmo leque.
-  { id: GRAYBOX_IDS.startBlueA, kind: 'run-start', position: { x: -245, y: 0, z: -200 }, radius: 24 },
+  {
+    id: GRAYBOX_IDS.startBlueA,
+    kind: 'run-start',
+    position: { x: -245, y: 0, z: -200 },
+    radius: 24,
+  },
   { id: GRAYBOX_IDS.startRedA, kind: 'run-start', position: { x: -49, y: 0, z: -200 }, radius: 24 },
-  { id: GRAYBOX_IDS.startBlackA, kind: 'run-start', position: { x: 233, y: 0, z: -260 }, radius: 26 },
+  {
+    id: GRAYBOX_IDS.startBlackA,
+    kind: 'run-start',
+    position: { x: 233, y: 0, z: -260 },
+    radius: 26,
+  },
   // Três zonas de finish (uma por linha) — RunSystem finaliza em qualquer
-  // run-finish; a bacia da base drena as três para o lift.
-  { id: GRAYBOX_IDS.finishBlue, kind: 'run-finish', position: { x: 10, y: 0, z: -1330 }, radius: 30 },
-  { id: GRAYBOX_IDS.finishRed, kind: 'run-finish', position: { x: 45, y: 0, z: -1332 }, radius: 30 },
+  // run-finish; da bacia da base patina-se até o lift.
+  {
+    id: GRAYBOX_IDS.finishBlue,
+    kind: 'run-finish',
+    position: { x: 10, y: 0, z: -1330 },
+    radius: 30,
+  },
+  {
+    id: GRAYBOX_IDS.finishRed,
+    kind: 'run-finish',
+    position: { x: 45, y: 0, z: -1332 },
+    radius: 30,
+  },
   // black termina mais a leste: o gate fica na borda da bacia, no encontro
-  // do runout do black com o funil (x 135–195).
-  { id: GRAYBOX_IDS.finishBlack, kind: 'run-finish', position: { x: 165, y: 0, z: -1345 }, radius: 34 },
+  // do runout do black com a planície (x 135–195).
+  {
+    id: GRAYBOX_IDS.finishBlack,
+    kind: 'run-finish',
+    position: { x: 165, y: 0, z: -1345 },
+    radius: 34,
+  },
   {
     id: GRAYBOX_IDS.boardingRegion,
     kind: 'lift-boarding',
@@ -278,6 +297,35 @@ function smoothHeights(values: number[], windowRadius: number, passes: number): 
     current = next;
   }
   return current;
+}
+
+/**
+ * Regressão isotônica NÃO-crescente (PAVA). Torna o perfil groomado
+ * monotônico SEM degraus: cada subida (feature cruzada pelo corredor) vira
+ * um pool plano médio — ao contrário do clamp por amostra, que criava
+ * quinas convexas lançando o jogador balisticamente (P8).
+ */
+function isotonicDecreasing(values: number[]): number[] {
+  const blocks: Array<{ value: number; count: number }> = [];
+  for (const v of values) {
+    blocks.push({ value: v, count: 1 });
+    while (
+      blocks.length >= 2 &&
+      blocks[blocks.length - 2]!.value < blocks[blocks.length - 1]!.value
+    ) {
+      const b = blocks.pop()!;
+      const a = blocks.pop()!;
+      blocks.push({
+        value: (a.value * a.count + b.value * b.count) / (a.count + b.count),
+        count: a.count + b.count,
+      });
+    }
+  }
+  const out: number[] = [];
+  for (const block of blocks) {
+    for (let i = 0; i < block.count; i++) out.push(block.value);
+  }
+  return out;
 }
 
 /** Kicker (jump): sobe `height` em `rampLen` e volta em `dropLen` no arco. */
@@ -400,6 +448,23 @@ export function buildGrayboxMountain(options: GrayboxBuildOptions = {}): Graybox
 
   const groomedPistes: GroomedPiste[] = pistesXZ.map((spec) => {
     const samples = resampleXZ(spec.xz, 4);
+    // P8: arredonda os doglegs da LINHA (não só do perfil). O vinco XZ numa
+    // dobra criava wrinkle de alturas através do corredor que lançava o
+    // jogador no meio da pista groomada.
+    const sx = smoothHeights(
+      samples.map((sample) => sample.x),
+      8,
+      2,
+    );
+    const sz = smoothHeights(
+      samples.map((sample) => sample.z),
+      8,
+      2,
+    );
+    for (let i = 0; i < samples.length; i++) {
+      samples[i]!.x = sx[i]!;
+      samples[i]!.z = sz[i]!;
+    }
     const raw = samples.map((sample) => grayboxBaseHeight(sample.x, sample.z));
     let heights = smoothHeights(raw, 8, 3);
     if (spec.steepen !== undefined) {
@@ -408,7 +473,12 @@ export function buildGrayboxMountain(options: GrayboxBuildOptions = {}): Graybox
       // terreno bruto (a planície da base permanece plana).
       heights = heights.map((y, i) => Math.max(yStart + (y - yStart) * spec.steepen!, raw[i]! - 5));
     }
-    // Groomed = descida estrita: rolos de ~1 m do terreno bruto viram flats.
+    // Groomed = descida estrita (P8): PAVA torna o perfil monotônico sem
+    // quinas; as juntas dos pools são arredondadas numa janela larga
+    // (raio ≫ v²/g — sem lançamento balístico) e o residual vira trabalho
+    // do surface follow.
+    heights = isotonicDecreasing(heights);
+    heights = smoothHeights(heights, 15, 2);
     for (let i = 1; i < heights.length; i++) {
       heights[i] = Math.min(heights[i]!, heights[i - 1]!);
     }

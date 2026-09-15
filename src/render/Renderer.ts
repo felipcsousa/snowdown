@@ -126,7 +126,9 @@ export class Renderer {
       player.boardLateral,
       player.boardUp,
       player.boardForward,
-      bankingFromEdge(player.board.edgeAngleDeg, player.grounded),
+      // P8: a fallen rider loses banking — the board flattens onto the snow
+      // (controlAuthority is 0 while FALLEN, ramps back in RECOVERING).
+      bankingFromEdge(player.board.edgeAngleDeg * player.controlAuthority, player.grounded),
     );
     this.updateSun(this.interpolated);
     this.camera.update(

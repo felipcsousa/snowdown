@@ -345,6 +345,12 @@ export class GameApp {
       grounded: p.grounded,
       edgeState: this.edgeLabel.label,
       edgeStateTone: this.edgeLabel.tone,
+      condition: p.condition,
+      conditionTone: (p.condition === 'RIDING'
+        ? 'good'
+        : p.condition === 'RECOVERING'
+          ? 'warn'
+          : 'bad') as 'good' | 'warn' | 'bad' | 'info',
       mode: this.controlMode,
       pisteLine,
       runLine,
@@ -424,6 +430,9 @@ export class GameApp {
       },
       { label: 'SLIP', value: `${p.board.slipAngleDeg.toFixed(1)}°` },
       { label: 'GROUNDED', value: p.grounded ? 'sim' : 'não' },
+      { label: 'RIDER', value: `${p.condition} · authority ${p.controlAuthority.toFixed(2)}` },
+      { label: 'ROUGHNESS', value: p.surfaceRoughness.toFixed(2) },
+      { label: 'SKATE CD', value: `${p.skateCooldownSec.toFixed(2)} s` },
       { label: 'GND NORMAL', value: fmtVec(p.groundNormal) },
       { label: 'GND POINT', value: fmtVec(p.groundPoint) },
       {

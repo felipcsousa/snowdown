@@ -74,13 +74,63 @@ export class GroundProbeSystem {
       }
       const dotUp = Math.min(1, Math.max(-1, player.groundNormal.y));
       player.slopeAngleDeg = (Math.acos(dotUp) * 180) / Math.PI;
+
+      this.senseRoughness(position, player, maxDist, dtSec);
     } else {
       player.grounded = false;
       player.airtimeSec += dtSec;
       player.distanceFromGround = Number.POSITIVE_INFINITY;
+      // No contact → the feel channel decays to zero.
+      this.blendRoughness(player, 0, dtSec);
     }
 
     this.updateBoardFrame(player, dtSec);
+  }
+
+  /**
+   * Feel-only roughness (P8): height residual of a small sampling cross
+   * against the contact plane. Roughness modulates grip/drag feedback — it
+   * never touches collision (macro terrain does that).
+   */
+  private senseRoughness(
+    position: Vec3,
+    player: PlayerState,
+    maxDist: number,
+    dtSec: number,
+  ): void {
+    const n = player.groundNormal;
+    if (n.y < 0.2) {
+      this.blendRoughness(player, 0, dtSec);
+      return;
+    }
+    const forward = yawToForward(player.yaw);
+    const right = { x: -forward.z, y: 0, z: forward.x };
+    const r = this.tuning.roughnessSampleRadius;
+    const centerY = player.groundPoint.y;
+
+    let residualSum = 0;
+    const offsets = [
+      { x: forward.x * r, z: forward.z * r },
+      { x: -forward.x * r, z: -forward.z * r },
+      { x: right.x * r, z: right.z * r },
+      { x: -right.x * r, z: -right.z * r },
+    ];
+    for (const offset of offsets) {
+      const origin = { x: position.x + offset.x, y: position.y, z: position.z + offset.z };
+      const hit = this.physics.raycast(origin, DOWN, maxDist, this.handle);
+      // Expected height of the contact plane at this offset (tilt removed —
+      // only deviation from the plane counts as roughness).
+      const expected = centerY - (n.x * offset.x + n.z * offset.z) / n.y;
+      const groundY = hit ? position.y - hit.distance : position.y - maxDist;
+      residualSum += Math.abs(groundY - expected);
+    }
+    const instant = Math.min(1, residualSum / offsets.length / this.tuning.roughnessNormalization);
+    this.blendRoughness(player, instant, dtSec);
+  }
+
+  private blendRoughness(player: PlayerState, instant: number, dtSec: number): void {
+    const blend = rateBlend(this.tuning.readoutSmoothRate, dtSec);
+    player.surfaceRoughness += (instant - player.surfaceRoughness) * blend;
   }
 
   /** Recomputes the board frame from yaw + surface normal; aligns boardUp. */

@@ -79,6 +79,23 @@ A autoridade de yaw escala com o edge engajado (prancha plana pivota mal);
 lean tem contribuição direta reduzida (0,35). Assist reduzido (stab 0,15),
 autos desligados. Dominar = carves limpos, menos scrub, linhas mais rápidas.
 
+### Skating e quedas (P8 — nos dois modos)
+
+| Ação                      | Teclado | Gamepad |
+| ------------------------- | ------- | ------- |
+| Skate (empurrão no plano) | `V`     | RB      |
+
+- **Skate**: impulso ao longo do board, só com a prancha no chão, em
+  velocidade baixa (morre em 8 m/s) e terreno aproximadamente plano (desliga
+  acima de 4°; rampa leve = lento). Cooldown 0,7 s — atravessar o plano ou o
+  runout exige empurrões repetidos; descendo rápido não vira turbo.
+- **Queda (FSM RIDING → FALLEN → RECOVERING → RIDING)**: pouso duro (impacto
+  no normal ≥ 8,5 m/s) ou skid instável sustentado em alta velocidade derruba
+  o rider por ~2,1 s (0,9 em baixo + 1,2 recuperando o controle de forma
+  rampeada). Derrubado: sem autoridade de direção/edge/pop, a prancha desliza
+  e perde velocidade sozinha. `RunStats.falls` conta a transição exatamente
+  uma vez. Embarcar no lift limpa a condição.
+
 ### Troca de modo
 
 Selecionada no menu pré-corrida (teclas 1/2 ou clique). A sessão nasce com o
@@ -109,18 +126,22 @@ TOPO → escolher linha (espacial: ← BLUE · ↓ RED · → BLACK)
 
 ### Controles do mundo (além do ride)
 
-| Ação                          | Teclado | Gamepad |
-| ----------------------------- | ------- | ------- |
-| Embarcar no lift (na zona)    | `F`     | Y       |
-| Velocidade do lift 1x ↔ 4x    | `G`     | —       |
-| Skip to top (dev, mesmo mundo)| `H`     | —       |
+| Ação                           | Teclado | Gamepad |
+| ------------------------------ | ------- | ------- |
+| Embarcar no lift (na zona)     | `F`     | Y       |
+| Velocidade do lift 1x ↔ 4x     | `G`     | —       |
+| Skip to top (dev, mesmo mundo) | `H`     | —       |
 
 ### Conteúdo atual (graybox descartável)
 
 - Summit (556 m) com 3 linhas: **BLUE A** (22 m, suave), **RED A** (14 m,
   hairpins), **BLACK A** (8 m, íngreme + compressão + kicker).
-- Bacia **freeride** off-piste ligando blue↔red (atalho registrado na rota).
+- Bacia **freeride** off-piste ligando blue↔red (atalho registrado na rota;
+  a 20+ m/s as paredes da bacia dão voo real — feature de macro terreno).
 - **Chairlift** base→summit (F embarca; G/H são controles de dev).
+- P8: o runout na base é **plano de verdade** — sem funil de drenagem, quem
+  chega devagar **patina** até a zona de embarque. Pistas groomed com perfil
+  suave (PAVA + linha arredondada): rolos não viram saltos acidentais.
 - **F2** desenha o mapa debug no mundo (centerlines, regiões, lift path).
 
 ## Percepção de movimento (P3.5 — render only)
@@ -136,8 +157,9 @@ intocada; curvas em `render/cameras/cameraTuning.ts`.
 
 ## Roadmap de gameplay (ordem de chegada prevista)
 
-1. Modelo físico do board (edge engagement, grip, carve/skid — restante do P2).
-2. El Colorado real: `terrain.glb` + JSONs (contrato MOUNTAIN_BLENDER_CONTRACT.md).
-3. Score final sobre `RunStats` (combo, pontos por linha/trick).
+1. El Colorado real: `terrain.glb` + JSONs (contrato MOUNTAIN_BLENDER_CONTRACT.md).
+2. Score final sobre `RunStats` (combo, pontos por linha/trick).
+3. Sidecut geométrico + pressão longitudinal/pop por pressão (restante do P2
+   reescrito — ver PROGRESS.md).
 4. Terreno/setores com snow conditions; asset pipeline GLB + compressão.
 5. Exposição gradual do modo Pro + tutoriais espaciais no mundo.
