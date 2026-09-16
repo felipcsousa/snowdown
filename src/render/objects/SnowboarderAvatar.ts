@@ -15,9 +15,23 @@ import { cross } from '../../simulation/physics/snowboardMath';
 /** Rider total height the GLB is auto-scaled to (bounding box, metres). */
 const RIDER_HEIGHT_M = 1.8;
 /** Board-top height in rig space — where the model's feet are planted. */
-const FEET_Y = -0.72;
-/** GLB faces +Z by default; rig forward is −Z, plus a carve-stance twist. */
-const MODEL_YAW = Math.PI + 0.42;
+const FEET_Y = -0.7125;
+/**
+ * Carve stance: the rigid GLB faces +Z; yawing ≈½π+ puts the chest across the
+ * board (toward the +X rail, twisted slightly down-slope) so the chase camera
+ * reads backpack-first like the target imagery.
+ */
+const MODEL_YAW = Math.PI / 2 + 0.35;
+
+/**
+ * T-pose → stance warp (model space, height = 1): vertices beyond the shoulder
+ * pivot swing down around it, outer vertices most, so the rigid mesh reads as
+ * arms relaxed at the sides. Calibrated on the Tripo rider (arms ±0.43).
+ */
+const ARM_PIVOT_X = 0.15;
+const ARM_PIVOT_Y = 0.78;
+const ARM_SPAN = 0.3;
+const ARM_DROP_RAD = 1.0;
 
 const JACKET = 0xf26b25;
 const JACKET_DARK = 0xd95a1c;
@@ -35,6 +49,9 @@ export class SnowboarderAvatar {
   private readonly rig: THREE.Group;
   /** Primitive body (fallback display until the GLB is attached). */
   private readonly bodyGroup = new THREE.Group();
+  /** Rig footwear — disposed when the GLB rider (with its own boots) lands. */
+  private readonly bindings: THREE.Mesh[] = [];
+  private readonly boots: THREE.Mesh[] = [];
   private readonly tmpRight = new THREE.Vector3();
   private readonly tmpUp = new THREE.Vector3();
   private readonly tmpBack = new THREE.Vector3();
@@ -65,18 +82,22 @@ export class SnowboarderAvatar {
     });
     const boardGraphicMat = new THREE.MeshStandardMaterial({ color: 0xd94f2b, roughness: 0.45 });
 
-    // --- board (always present: dark deck, orange tip/tail graphics) --------
-    const board = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.04, 1.5), boardMat);
+    // --- board (always present: dark deck, orange top inlay + tail graphic) --
+    const board = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.055, 1.5), boardMat);
     board.position.y = -0.74;
     board.castShadow = true;
     this.rig.add(board);
+    // full-length orange deck inlay (the target's board reads orange-on-dark)
+    const deckInlay = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.014, 1.42), boardGraphicMat);
+    deckInlay.position.y = -0.718;
+    this.rig.add(deckInlay);
     // tail graphic (faces the chase camera)
-    const tailGraphic = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.045, 0.42), boardGraphicMat);
-    tailGraphic.position.set(0, -0.738, 0.5);
+    const tailGraphic = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.058, 0.42), boardGraphicMat);
+    tailGraphic.position.set(0, -0.737, 0.5);
     tailGraphic.rotation.x = -0.06;
     this.rig.add(tailGraphic);
-    const noseGraphic = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.045, 0.3), boardGraphicMat);
-    noseGraphic.position.set(0, -0.738, -0.56);
+    const noseGraphic = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.058, 0.3), boardGraphicMat);
+    noseGraphic.position.set(0, -0.737, -0.56);
     noseGraphic.rotation.x = 0.06;
     this.rig.add(noseGraphic);
     // raised tip + tail
@@ -84,23 +105,25 @@ export class SnowboarderAvatar {
       [-0.78, 0.22],
       [0.78, -0.22],
     ] as const) {
-      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.035, 0.16), boardMat);
+      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.04, 0.16), boardMat);
       tip.position.set(0, -0.72, z);
       tip.rotation.x = rot;
       this.rig.add(tip);
     }
 
-    // --- bindings + boots ----------------------------------------------------
-    for (const z of [-0.3, 0.32]) {
-      const binding = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.07, 0.3), darkMat);
-      binding.position.set(0, -0.69, z);
+    // --- bindings + boots (removed once the GLB rider — shod — attaches) -----
+    for (const z of [-0.17, 0.18]) {
+      const binding = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.07, 0.26), darkMat);
+      binding.position.set(0, -0.685, z);
       binding.castShadow = true;
       this.rig.add(binding);
+      this.bindings.push(binding);
       const boot = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.2, 0.29), darkMat);
       boot.position.set(0, -0.57, z);
       boot.rotation.y = z < 0 ? 0.2 : -0.12;
       boot.castShadow = true;
       this.rig.add(boot);
+      this.boots.push(boot);
     }
 
     // --- primitive body (fallback until the GLB rider is attached) -----------
@@ -198,29 +221,32 @@ export class SnowboarderAvatar {
     strap.position.set(0, 0.16, 0.005);
     head.add(strap);
 
-    // --- spray anchor at the board tail ---------------------------------------
+    // --- spray anchor behind the board tail (keeps the deck readable) --------
     this.sprayAnchor = new THREE.Object3D();
-    this.sprayAnchor.position.set(0, -0.7, 0.72);
+    this.sprayAnchor.position.set(0, -0.7, 0.92);
     this.rig.add(this.sprayAnchor);
 
     this.object = root;
   }
 
   /**
-   * Swaps the primitive body for the user-provided rigid GLB rider. The model
-   * is auto-scaled from its bounding box to RIDER_HEIGHT_M, planted with its
-   * feet on the board top, and given flat-shaded low-poly materials. The
-   * setPose contract and the board under the feet are untouched.
+   * Swaps the primitive body for the user-provided rigid GLB rider. The T-pose
+   * arms are warped down into a stance, the model is auto-scaled to
+   * RIDER_HEIGHT_M, planted feet-on-board, and yawed into the carve stance.
+   * The setPose contract and the board under the feet are untouched.
    */
   attachModel(gltfScene: THREE.Object3D): void {
+    this.warpArmsToStance(gltfScene);
+
     gltfScene.updateWorldMatrix(true, true);
     const box = new THREE.Box3().setFromObject(gltfScene);
     const size = new THREE.Vector3();
     box.getSize(size);
     const scale = RIDER_HEIGHT_M / Math.max(size.y, 1e-4);
 
-    // Low-poly pivot: facets on the character too; keep its baked palette
-    // (red-orange jacket + charcoal pants already match the target rider).
+    // Low-poly pivot: facets on the character too. The GLB's baked jacket reads
+    // dark crimson at distance — reddish materials get hue-snapped so the rider
+    // identity matches the target's saturated orange.
     gltfScene.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
       child.castShadow = true;
@@ -230,6 +256,14 @@ export class SnowboarderAvatar {
         if (material instanceof THREE.MeshStandardMaterial) {
           material.flatShading = true;
           material.roughness = Math.min(material.roughness, 0.72);
+          const c = material.color;
+          if (c.r > c.g * 1.15 && c.r > c.b * 1.15) {
+            // hue-snap: the baked jacket reads crimson at distance; the target
+            // jacket is saturated orange (hue ~25°, 0xf26b25)
+            const hsl = { h: 0, s: 0, l: 0 };
+            c.getHSL(hsl);
+            c.setHSL(0.055, Math.min(hsl.s * 1.15 + 0.25, 0.95), Math.max(hsl.l, 0.5));
+          }
           material.needsUpdate = true;
         }
       }
@@ -249,7 +283,45 @@ export class SnowboarderAvatar {
     wrapper.add(gltfScene);
 
     this.disposePrimitiveBody();
+    this.disposeRigFootwear();
     this.rig.add(wrapper);
+  }
+
+  /**
+   * Rigid-mesh stance pose: swings T-pose arm vertices down around shoulder
+   * pivots in model space (outer vertices rotate most, so the arm reads bent).
+   * Legs/feet sit inside the pivot and are untouched.
+   */
+  private warpArmsToStance(gltfScene: THREE.Object3D): void {
+    gltfScene.updateWorldMatrix(true, true);
+    const rootInverse = gltfScene.matrixWorld.clone().invert();
+    gltfScene.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const geometry = child.geometry;
+      const position = geometry.getAttribute('position');
+      if (!position) return;
+      const toRoot = new THREE.Matrix4().multiplyMatrices(rootInverse, child.matrixWorld);
+      const fromRoot = toRoot.clone().invert();
+      const v = new THREE.Vector3();
+      for (let i = 0; i < position.count; i++) {
+        v.fromBufferAttribute(position, i).applyMatrix4(toRoot);
+        const side = Math.sign(v.x) || 1;
+        const t = Math.min(Math.max((Math.abs(v.x) - ARM_PIVOT_X) / ARM_SPAN, 0), 1);
+        if (t <= 0) continue;
+        const angle = ARM_DROP_RAD * t * t * (3 - 2 * t) * -side;
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        const px = v.x - side * ARM_PIVOT_X;
+        const py = v.y - ARM_PIVOT_Y;
+        v.x = px * cos - py * sin + side * ARM_PIVOT_X;
+        v.y = px * sin + py * cos + ARM_PIVOT_Y;
+        v.applyMatrix4(fromRoot);
+        position.setXYZ(i, v.x, v.y, v.z);
+      }
+      position.needsUpdate = true;
+      geometry.computeBoundingSphere();
+      geometry.computeBoundingBox();
+    });
   }
 
   /** Removes and frees the primitive fallback body (board stays). */
@@ -262,6 +334,18 @@ export class SnowboarderAvatar {
       }
     });
     this.bodyGroup.removeFromParent();
+  }
+
+  /** Removes primitive bindings + boots so they don't double the GLB's feet. */
+  private disposeRigFootwear(): void {
+    for (const mesh of [...this.bindings, ...this.boots]) {
+      mesh.geometry.dispose();
+      const material = mesh.material;
+      for (const m of Array.isArray(material) ? material : [material]) m.dispose();
+      mesh.removeFromParent();
+    }
+    this.bindings.length = 0;
+    this.boots.length = 0;
   }
 
   /** One bent leg: hip → knee → ankle, feet across the board. */

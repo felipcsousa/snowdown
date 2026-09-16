@@ -105,11 +105,11 @@ const FRAG_BODY = /* glsl */ `
     vec2 perp = normalize(vec2(-fall.z, fall.x));
     float phase = dot(vWorldPos.xz, perp) * 11.5;
     float aa = exp(-pow(fwidth(phase) * 0.75, 2.0));
-    float camFade = 1.0 - smoothstep(25.0, 260.0, distToCam);
+    float camFade = 1.0 - smoothstep(35.0, 340.0, distToCam);
     float weight = step(0.02, slope) * groom * camFade;
     float stripe = (sin(phase) * 0.5 + 0.5) * aa;
-    diffuseColor.rgb *= 1.0 + (stripe - 0.5 * aa) * 0.055 * weight;
-    cordSheen = stripe * groom * (1.0 - smoothstep(80.0, 520.0, distToCam));
+    diffuseColor.rgb *= 1.0 + (stripe - 0.5 * aa) * 0.07 * weight;
+    cordSheen = stripe * groom * (1.0 - smoothstep(90.0, 560.0, distToCam));
   }
 
   // --- albedo/roughness variation (gentle — facets carry the contrast) -----
@@ -122,7 +122,7 @@ const FRAG_BODY = /* glsl */ `
 
   vec3 tint = mix(vec3(1.0, 0.985, 0.975), vec3(0.985, 0.992, 1.0), groom);
   diffuseColor.rgb *= tint * (1.0 + 0.05 * macro + 0.035 * sector);
-  diffuseColor.rgb *= 1.0 + cordSheen * 0.06;
+  diffuseColor.rgb *= 1.0 + cordSheen * 0.10;
 
   float groomRough = 0.68 - cordSheen * 0.08;
   float offRough = 0.88 + 0.05 * macro;

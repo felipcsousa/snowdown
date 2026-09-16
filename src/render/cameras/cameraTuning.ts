@@ -35,7 +35,7 @@ export const FOV_CURVE: readonly (readonly [number, number])[] = [
  * reads large against compressed background peaks. Keeps the curve's speed
  * response intact.
  */
-export const FOV_FRAMING_SCALE = 0.87;
+export const FOV_FRAMING_SCALE = 0.82;
 
 export function fovCurveKmh(speedKmh: number): number {
   return curveAt(FOV_CURVE, speedKmh);
@@ -94,11 +94,10 @@ export const CAMERA_TUNING = {
   fovRate: 2.5,
   rollRate: 6,
 
-  // Fidelity pass 2: tighter/lower hero framing — the rider fills the lower
-  // center of frame against the piste ahead (reference composition) while
-  // the collision/ground-clearance guards keep the view playable.
-  behindDist: 5.6,
-  upDist: 2.8,
+  // Fidelity pass 3: hero framing — rider ~25% of frame height on the lower
+  // third (dream target), guards keep it playable.
+  behindDist: 4.1,
+  upDist: 2.05,
   /** Yaw/velocity blend: above this speed the camera trusts the velocity. */
   velocityBlendStart: 3, // m/s
   velocityBlendFull: 12, // m/s

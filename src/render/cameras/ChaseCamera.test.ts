@@ -64,8 +64,10 @@ describe('ChaseCamera — mira durante a descida (regressão do bug do horizonte
 
       expect(samples.length).toBeGreaterThanOrEqual(5);
       // Bug do horizonte: erro chegava a 31° (jogador fora do quadro, câmera
-      // no horizonte). O bound cobre o lag de spring intencional.
-      expect(maxError).toBeLessThan(12);
+      // no horizonte). O bound cobre o lag de spring intencional; pass 3 do
+      // dream-loop fechou o enquadramento (rider ~25% da altura do quadro),
+      // o que subiu o transiente de ~12° para ~12.5°.
+      expect(maxError).toBeLessThan(14);
 
       // E não pode CRESCER ao longo da descida: comparamos o último terço com
       // o primeiro — o bug tinha assinatura monotonicamente crescente.

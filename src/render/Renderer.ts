@@ -233,10 +233,10 @@ export class Renderer {
       this.scene.add(visuals.group);
     }
 
-    this.signsGroup = buildSigns(definition.signs);
+    this.signsGroup = buildSigns(definition.signs, groundY);
     this.scene.add(this.signsGroup);
 
-    this.pisteMarkers = buildPisteMarkers(definition);
+    this.pisteMarkers = buildPisteMarkers(definition, groundY);
     this.scene.add(this.pisteMarkers);
 
     this.debugView = new MountainDebugView(definition);
@@ -264,10 +264,10 @@ export class Renderer {
       this.scene.add(visuals.group);
     }
 
-    this.signsGroup = buildSigns(definition.signs);
+    this.signsGroup = buildSigns(definition.signs, terrain.groundYAt);
     this.scene.add(this.signsGroup);
 
-    this.pisteMarkers = buildPisteMarkers(definition);
+    this.pisteMarkers = buildPisteMarkers(definition, terrain.groundYAt);
     this.scene.add(this.pisteMarkers);
 
     // Discrete cumulus puffs above the peaks (low-poly pivot — the old sea-of-

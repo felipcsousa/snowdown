@@ -5,20 +5,27 @@ import type { MountainDefinition } from '../../simulation/mountain/MountainDefin
  * Piste edge markers (dream-loop fidelity pass): the red poles with round
  * discs that line the groomed corridors in the reference imagery. Instanced
  * (two draws total), placed along centerline samples offset to the corridor
- * edges; bases are sunk 0.3 m so small terrain mismatch never floats them.
+ * edges. Every pole is re-seated onto the live terrain mesh at load time
+ * (same contract as lift towers) — no more baked-height floaters; the baked
+ * centerline height is only the fallback when the ray misses.
  * Visual only — no collision, no sim interaction.
  */
 
-const SPACING_M = 24;
+const SPACING_M = 18;
 const MAX_INSTANCES = 1600;
+/** Base sink below the sampled ground so grass-level gaps never show. */
+const BASE_SINK_M = 0.15;
 
-export function buildPisteMarkers(definition: MountainDefinition): THREE.Group {
+export function buildPisteMarkers(
+  definition: MountainDefinition,
+  groundY?: (x: number, z: number) => number,
+): THREE.Group {
   const group = new THREE.Group();
   group.name = 'piste-markers';
 
-  const poleGeo = new THREE.CylinderGeometry(0.05, 0.065, 2.4, 6);
-  poleGeo.translate(0, 1.2, 0);
-  const discGeo = new THREE.CircleGeometry(0.34, 16);
+  const poleGeo = new THREE.CylinderGeometry(0.055, 0.075, 2.5, 6);
+  poleGeo.translate(0, 1.25, 0);
+  const discGeo = new THREE.CircleGeometry(0.44, 16);
   const poleMat = new THREE.MeshStandardMaterial({
     color: 0xe04b28,
     roughness: 0.5,
@@ -57,7 +64,6 @@ export function buildPisteMarkers(definition: MountainDefinition): THREE.Group {
         const t = (k + (i % 2) * 0.5) / steps;
         const x = a.x + (b.x - a.x) * t;
         const z = a.z + (b.z - a.z) * t;
-        const y = a.y + (b.y - a.y) * t - 0.6; // pistes sit +0.6 m above terrain
         // alternate sides; skip the first samples near crowded summit areas
         const side = (count % 2 === 0 ? 1 : -1) * offset;
         // perpendicular to the segment in the XZ plane
@@ -65,13 +71,19 @@ export function buildPisteMarkers(definition: MountainDefinition): THREE.Group {
         const dz = (b.z - a.z) / length;
         const px = x - dz * side;
         const pz = z + dx * side;
-        position.set(px, y - 0.3, pz);
+        // re-seat on the live terrain; baked centerline (+0.6 seat) is fallback
+        const sampled = groundY?.(px, pz);
+        const gy = sampled !== undefined && Number.isFinite(sampled)
+          ? sampled
+          : a.y + (b.y - a.y) * t - 0.6;
+        const base = gy - BASE_SINK_M;
+        position.set(px, base, pz);
         euler.set(0, Math.atan2(dx, dz), 0);
         quaternion.setFromEuler(euler);
         matrix.compose(position, quaternion, scale);
         poles.setMatrixAt(count, matrix);
         // disc near the pole top, facing along the run (readable descending)
-        position.set(px, y + 1.75, pz);
+        position.set(px, base + 1.9, pz);
         euler.set(0, Math.atan2(dx, dz), 0);
         quaternion.setFromEuler(euler);
         matrix.compose(position, quaternion, scale);

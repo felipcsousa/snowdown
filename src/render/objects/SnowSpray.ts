@@ -93,7 +93,7 @@ export class SnowSpray {
   /** Advances particle life; emits a burst when emit is provided. */
   update(dt: number, emit: SprayEmit | null): void {
     if (emit && emit.strength > 0.02) {
-      const count = Math.min(6, Math.ceil(emit.strength * 7));
+      const count = Math.min(10, Math.ceil(emit.strength * 11));
       for (let n = 0; n < count; n++) this.spawn(emit);
     }
     for (let i = 0; i < MAX_PARTICLES; i++) {
@@ -130,7 +130,7 @@ export class SnowSpray {
       const r = this.rng;
       p.maxLife = 0.45 + r() * 0.4;
       p.life = p.maxLife;
-      const spread = 0.22;
+      const spread = 0.3;
       this.positions[i * 3] = emit.origin.x + (r() - 0.5) * spread;
       this.positions[i * 3 + 1] = emit.origin.y + 0.05 + r() * 0.1;
       this.positions[i * 3 + 2] = emit.origin.z + (r() - 0.5) * spread;
