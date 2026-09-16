@@ -97,7 +97,7 @@ const FRAG_BODY = /* glsl */ `
 
   // --- relief height: off-piste gets wind-formed chatter, groomed near flat
   float reliefScale = mix(0.55, 0.28, groom);
-  float reliefAmp = mix(0.09, 0.022, groom);
+  float reliefAmp = mix(0.06, 0.02, groom);
   float detailFade = 1.0 - smoothstep(120.0, 900.0, distToCam);
   float h = snowRelief(vWorldPos.xzy, reliefScale) * reliefAmp * detailFade;
 
@@ -109,14 +109,18 @@ const FRAG_BODY = /* glsl */ `
     if (slope > 0.02) {
       vec3 fall = tangential / slope;
       vec2 perp = normalize(vec2(-fall.z, fall.x));
-      float camFade = 1.0 - smoothstep(9.0, 55.0, distToCam);
-      float stripe = sin(dot(vWorldPos.xz, perp) * 11.0);
+      float camFade = 1.0 - smoothstep(8.0, 40.0, distToCam);
+      float stripe = sin(dot(vWorldPos.xz, perp) * 8.0);
       stripe = stripe * 0.5 + 0.5;
-      h += (stripe - 0.5) * 0.02 * camFade * groom * detailFade;
+      h += (stripe - 0.5) * 0.011 * camFade * groom * detailFade;
     }
   }
 
-  vec3 perturbed = perturbWorldNormal(wN, h, mix(0.55, 0.25, groom) * detailFade);
+  // grazing-angle guard: kills derivative moiré when the surface is seen
+  // edge-on (streak artifacts at distance)
+  float grazing = clamp(dot(normalize(cameraPosition - vWorldPos), wN), 0.5, 1.0);
+
+  vec3 perturbed = perturbWorldNormal(wN, h, mix(0.4, 0.16, groom) * detailFade * grazing);
   normal = normalize((viewMatrix * vec4(perturbed, 0.0)).xyz);
 
   // --- albedo/roughness variation --------------------------------------

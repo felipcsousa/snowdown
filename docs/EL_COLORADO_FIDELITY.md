@@ -173,3 +173,34 @@ CPU do GLB no loader de teste); collider = mesmos buffers (ADR-019).
 
 **P10 readiness: SIM** — geometria estável e validada; snow shader, atmosfera,
 Andes e assets finais podem ser investidos sem decorar a montanha errada.
+
+---
+
+## 7. P10 — ALPINE VISUAL QUALITY (2026-09-16): O QUE FOI RESOLVIDO
+
+| Lacuna do §6 | Estado no fim do P10 |
+|---|---|
+| 1. Leitura de "slab" no F5 | **Resolvido em grande parte:** shade smooth + neve com material + névoa casada com o horizonte + anéis ANDES_NEAR/FAR autorados; o F5 lê como bacia andina (captura `final/testG`). A borda reta do mundo ainda existe de ângulos rasos. |
+| 2. Summit liso de perto | **Parcial:** rocha procedural com borda ruidosa em face > ~48° (shader); quecidos/relevo de cume continuam sem autor. |
+| 3. Cornisa (sentido do lift) | **Aberto** (mantém LOW confidence — sem referência nova). |
+| 4. Larguras visíveis de groom | **Resolvido:** pegada de groom autorada por vértice (UV `groom`), largura = semântica +12 m com falloff; faces groomadas (leques/vale/base) unem corredores em áreas amplas. |
+| 5. Dressing blockout | **Parcial:** DRESS_*/BLD_* agora renderizam no runtime; torres/estações de lift recompostas (travessa, polias, faixa, madeira). Cercas de madeira do bake ainda leem-se como postes+ cabo de perto — arte final pendente. |
+
+**Causa raiz do problema §3 (pista = off-piste):** flat-shading total do
+TERRAIN_GAME (facetas de 4 m em toda parte) + ruído de vértice 0,5-3 m +
+costelas cruzando corredores. Tudo corrigido no P10 (ver PROGRESS.md P10);
+as "lips de 5-9 m" do diagnóstico original eram artefato de métrica (fit
+linear contaminado por paredão fora do groom).
+
+**Pendências honestas (para P11+):**
+- Prédios blockout (caixas) — arte final de vila.
+- Cercas de madeira com tábuas (hoje: postes + cabo).
+- Neve trilha/track decals (linhas de descida) e sprays de skid.
+- Variação de neve por setor (vento/wind crust) — hoje global.
+- Cornisa: sentido do lift segue incerto.
+- Face central continua ~30-40° no trecho superior (fiel ao relevo do app3d,
+  mas ímpara para azul 06 — revisar grade de dificuldade por pista).
+- Bancos íngremes FORA do groom (ex.: borda do banco do Pingüino) ainda
+  mostram mottling diamante em ângulo raso — ruído geométrico residual
+  (hf ~0,4 m) que o material amplifica; pede passada geométrica local, não
+  mais redução de amplitude de shader.

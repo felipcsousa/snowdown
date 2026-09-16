@@ -291,3 +291,54 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
 - **Perf (§45):** 120 FPS (cap) em summit/central/base/leste; GLB 20,7 MB / 251k tris.
 - **Testes:** 188 Vitest ✅ (timeouts de conteúdo ampliados p/ GLB maior) + `test_export_authored.py` prova que o export reflete edição manual (§40); Blender validate/export/report com markers.
 - Auditoria ANTES/DEPOIS e incertezas: `docs/EL_COLORADO_FIDELITY.md`. Capturas: `dev-captures/p9.5/`.
+
+#### P10 — Alpine Visual Quality & Piste Refinement ✅ (2026-09-16)
+
+> Meta: a montanha deve parecer um resort andino de verdade — pistas groomed
+> legíveis, neve com material, atmosfera e horizonte. Aceitação visual A–H
+> com capturas ANTES/DEPOIS em `dev-captures/p10/`.
+
+- **Causa raiz do "pista parece off-piste":** TERRAIN_GAME estava 100%
+  flat-shaded → GLB com 752.677 verts duplicados (20,7 MB) e CADA triângulo
+  de 4 m renderizado como faceta dura (padrão diamante); somado a resíduo de
+  escultura de 0,5-3 m por vértice (hf rms 0,64 m) e costelas de +5,5 m
+  cruzando os corredores groomados. Métrica anterior de "lips 5-9 m" era
+  artefato de fit linear contaminado por paredões fora da pista.
+- **Terreno (Blender, determinístico, replayável):** shade smooth (126k verts
+  compartilhados; GLB 20,7 → 7,4 MB); limpeza HF adaptativa (6× gain 0,45:
+  hf 0,64 → 0,41); re-groom de corredor a partir das curvas PISTE_* (perfil
+  longitudinal suavizado com clamp ±2,5 m + supressão transversa com
+  falloff; macro preservado); faces groomadas autoradas (`GROOM_FACE_*`:
+  leques central/leste/oeste, vale das Zorras, bacia da base) com difusão
+  forte dentro delas (hf 0,28) + difusão anisotrópica na linha de queda
+  (acalma transições de grau sem achatar a montanha); passada longitudinal
+  corrigida (shift rígido da seção transversa, cap ±1,2 m). Seat → validate
+  → export verde em todos os passos.
+- **Pegada de groom exportada:** UV map `groom` (TEXCOORD_0.u) no
+  TERRAIN_GAME — peso 0..1 derivado das curvas (largura +12 m) — consumido
+  pelo material (contrato em MOUNTAIN_BLENDER_CONTRACT.md).
+- **Material de neve (SnowMaterial):** injeção em MeshStandardMaterial —
+  ruído world-space multi-oitava, corduroy na direção da linha de queda
+  dentro do groom (fade por distância, anti-moiré), sastrugi off-piste mais
+  rugosa, rocha com borda ruidosa em face íngreme, perturbação de normal
+  por gradiente de superfície. Albedo macro continua em vertex colors
+  (tint F2 intacto).
+- **Céu/atmosfera:** domo gradiente (zênite profundo → horizonte pálido +
+  glow solar) + env map PMREM do mesmo gradiente; sol quente no céu NORTE
+  (hemisfério sul) com sombras mais leves (intensity 0,72); névoa casada
+  com o horizonte.
+- **Horizonte:** ANDES_NEAR/ANDES_FAR (anéis autorados no .blend, 72/60
+  segmentos com silhueta determinística) + skirt com HorizonMaterial
+  (perspectiva aérea por distância, hazeMax por camada) — o F5 lê como bacia
+  andina, não "slab" flutuante; overview reenquadrada (fov 58, pitch raso).
+- **Infraestrutura:** DRESS_* e BLD_* do GLB agora renderizam (visual-only);
+  torres de lift com travessa + polias + faixa laranja, estações com corpo
+  em madeira + telhado.
+- **Pistas verificadas FISICAMENTE (§5):** `tests/elColoradoRide.test.ts`
+  — descida neutra 30 s na GLB real (Rapier): lançamentos involuntários
+  (≥1,2 s) ≤ 3 e episódios (≥0,25 s) ≤ 10 — 17 → 9 episódios versus P9.5;
+  curvatura transversal no groom ≤ 0,6 m rms; resíduo longitudinal ≤ 0,91 m.
+- **Perf:** 120 FPS (cap) em summit/bench/base/vale; 60 FPS no F5 (415k
+  tris); GLB 7,4 MB (−64%); Apple Silicon (dev), navegador baseado em
+  Chromium/IAB — reportar hardware real ao reproduzir.
+- **Capturas:** `dev-captures/p10/{baseline,groom-pass,material-pass,atmosphere-pass,props-pass,final,comparisons}` — antes/depois e pares vs GoPro.

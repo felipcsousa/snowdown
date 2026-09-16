@@ -15,13 +15,20 @@ nunca rederivam dados do Python.
 ## Arquivos de entrada do runtime
 
 ```text
-public/assets/mountains/el-colorado/terrain.glb   → TERRAIN_GAME (visual + collider) + TERRAIN_SKIRT + BLD_* + DRESS_* (só visual)
+public/assets/mountains/el-colorado/terrain.glb   → TERRAIN_GAME (visual + collider) + TERRAIN_SKIRT + ANDES_NEAR/ANDES_FAR + BLD_* + DRESS_* (só visual)
 public/assets/mountains/el-colorado/pistes.json   → PisteDefinition[]
 public/assets/mountains/el-colorado/lifts.json    → LiftDefinition[] (paths reamostrados a 14 m)
 public/assets/mountains/el-colorado/gameplay.json → spawns + regions + signs
 ```
 
 Manifest-first: as entradas vivem em `elColoradoManifest` (src/assets).
+
+**Atributo de groom (P10):** TERRAIN_GAME carrega o UV map `groom`
+(exportado como TEXCOORD_0; `u` = peso de pista groomada 0..1, 1 no miolo,
+falloff suave na borda), derivado das curvas PISTE_* (largura semântica
++12 m, smoothstep 0,6→1,0). O runtime o consome como atributo `groomW`
+(src/render/mountain/SnowMaterial.ts) — corduroy/neve compactada dentro,
+neve natural fora. Nunca é derivado da centerline em runtime.
 
 ## Convenções no Blender
 
