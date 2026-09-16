@@ -1,18 +1,21 @@
 import * as THREE from 'three';
+import { SUN_DIR } from '../SkyDome';
 
 /**
- * Snow terrain material (P10).
+ * Snow terrain material (P10, dream-loop LOW-POLY pivot).
  *
- * Injects world-space procedural detail into MeshStandardMaterial so three's
+ * Injects world-space detail into MeshStandardMaterial so three's
  * lights/fog/shadows keep working:
- *  - groom weight (uv.x, authored in Blender as the 'groom' UV map) blends
- *    groomed vs natural snow;
- *  - groomed: corduroy striping along the local fall line (fades with
- *    distance), slightly lower roughness, tiny surface chatter;
- *  - off-piste: multi-octave sastrugi-style normal variation and rougher,
- *    subtly warmer snow;
- *  - steep faces expose rock with a noisy boundary (vertex colors already
- *    darken them; here we add roughness/color break-up).
+ *  - FLAT FACETED SHADING: the lighting normal is the true triangle normal
+ *    computed per fragment from screen-space derivatives —
+ *    normalize(cross(dFdx(P), dFdy(P))) — so the terrain shades as crisp
+ *    low-poly facets without touching the mesh or its smooth normals;
+ *  - shaded snow leans lavender/periwinkle (indirect radiance tint) while
+ *    direct sun keeps sunlit snow near-white;
+ *  - groom weight (uv.x, authored in Blender as the 'groom' UV map) keeps a
+ *    faint corduroy albedo striping on groomed pistes;
+ *  - sun sparkles: rare view-dependent glints near the camera;
+ *  - steep faces expose warm rock with a noisy boundary (smooth-normal mask).
  *
  * The macro albedo still comes from the vertex 'color' attribute (altitude
  * + slope), kept swappable by MeshTerrain.setDebugTint.
@@ -21,6 +24,7 @@ import * as THREE from 'three';
 export interface SnowMaterial extends THREE.MeshStandardMaterial {
   uniforms: {
     snowHazeColor: { value: THREE.Color };
+    sunDir: { value: THREE.Vector3 };
   };
 }
 
@@ -42,6 +46,7 @@ const FRAG_HEAD = /* glsl */ `
   varying vec3 vWorldNormalS;
   varying float vGroom;
   uniform vec3 snowHazeColor;
+  uniform vec3 sunDir;
 
   float hash13(vec3 p) {
     p = fract(p * 0.1031);
@@ -67,113 +72,117 @@ const FRAG_HEAD = /* glsl */ `
       f.z
     );
   }
-
-  // Two-octave drifting-snow relief in metres-ish units.
-  float snowRelief(vec3 p, float scale) {
-    float a = vnoise(p * scale) - 0.5;
-    float b = vnoise(p * scale * 3.7 + 19.7) - 0.5;
-    return a + 0.45 * b;
-  }
-
-  // Surface-gradient normal perturbation from a scalar height field.
-  // g satisfies g·dpx = dhx and g·dpy = dhy (screen-space derivatives).
-  vec3 perturbWorldNormal(vec3 wN, float h, float amp) {
-    vec3 dpx = dFdx(vWorldPos);
-    vec3 dpy = dFdy(vWorldPos);
-    float dhx = dFdx(h);
-    float dhy = dFdy(h);
-    float det = dot(wN, cross(dpx, dpy));
-    if (abs(det) < 1e-12) return wN;
-    vec3 grad = (dhx * cross(dpy, wN) + dhy * cross(wN, dpx)) / det;
-    return normalize(wN - amp * grad);
-  }
 `;
 
 const FRAG_BODY = /* glsl */ `
-  vec3 wN = normalize(vWorldNormalS);
+  vec3 wN = normalize(vWorldNormalS); // smooth normal — albedo masks only
   float groom = vGroom;
 
   float distToCam = length(vWorldPos - cameraPosition);
+  vec3 V = normalize(cameraPosition - vWorldPos);
 
-  // --- relief height: off-piste gets wind-formed chatter, groomed near flat
-  float reliefScale = mix(0.55, 0.28, groom);
-  float reliefAmp = mix(0.06, 0.02, groom);
-  float detailFade = 1.0 - smoothstep(120.0, 900.0, distToCam);
-  float h = snowRelief(vWorldPos.xzy, reliefScale) * reliefAmp * detailFade;
+  // --- low-poly pivot: flat face normal from screen-space derivatives ------
+  // The lighting normal near the camera is the TRUE triangle normal — instant
+  // faceted look with zero mesh regeneration. Oriented toward the camera so
+  // front faces (the only ones rasterized) light correctly. The source mesh
+  // is denser than the target's chunky facets, so full faceting is kept only
+  // in the near field; beyond ~110 m the triangles alias into diamond moiré
+  // and the smooth normal takes over (target keeps far snow clean).
+  vec3 flatNw = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)));
+  if (dot(flatNw, V) < 0.0) flatNw = -flatNw;
+  float facet = 1.0 - smoothstep(18.0, 110.0, distToCam);
+  vec3 lightNw = normalize(mix(wN, flatNw, facet));
+  normal = normalize((viewMatrix * vec4(lightNw, 0.0)).xyz);
 
-  // corduroy: stripes across the fall line (fall line = projected gravity)
-  if (groom > 0.05 && detailFade > 0.01) {
+  // corduroy (groomed pistes): faint albedo striping across the fall line —
+  // kept as albedo only; facets, not micro-normals, carry the shading now.
+  float cordSheen = 0.0;
+  {
     vec3 g = vec3(0.0, -1.0, 0.0);
-    vec3 tangential = g - dot(g, wN) * wN;
+    vec3 tangential = g - dot(g, lightNw) * lightNw;
     float slope = length(tangential);
-    if (slope > 0.02) {
-      vec3 fall = tangential / slope;
-      vec2 perp = normalize(vec2(-fall.z, fall.x));
-      float camFade = 1.0 - smoothstep(8.0, 40.0, distToCam);
-      float stripe = sin(dot(vWorldPos.xz, perp) * 8.0);
-      stripe = stripe * 0.5 + 0.5;
-      h += (stripe - 0.5) * 0.011 * camFade * groom * detailFade;
-    }
+    vec3 fall = tangential / max(slope, 1e-4);
+    vec2 perp = normalize(vec2(-fall.z, fall.x));
+    float phase = dot(vWorldPos.xz, perp) * 11.5;
+    float aa = exp(-pow(fwidth(phase) * 0.75, 2.0));
+    float camFade = 1.0 - smoothstep(25.0, 260.0, distToCam);
+    float weight = step(0.02, slope) * groom * camFade;
+    float stripe = (sin(phase) * 0.5 + 0.5) * aa;
+    diffuseColor.rgb *= 1.0 + (stripe - 0.5 * aa) * 0.055 * weight;
+    cordSheen = stripe * groom * (1.0 - smoothstep(80.0, 520.0, distToCam));
   }
 
-  // grazing-angle guard: kills derivative moiré when the surface is seen
-  // edge-on (streak artifacts at distance)
-  float grazing = clamp(dot(normalize(cameraPosition - vWorldPos), wN), 0.5, 1.0);
-
-  vec3 perturbed = perturbWorldNormal(wN, h, mix(0.4, 0.16, groom) * detailFade * grazing);
-  normal = normalize((viewMatrix * vec4(perturbed, 0.0)).xyz);
-
-  // --- albedo/roughness variation --------------------------------------
+  // --- albedo/roughness variation (gentle — facets carry the contrast) -----
   float sector = vnoise(vWorldPos.xzy * 0.008) - 0.5;
   float macro = vnoise(vWorldPos.xzy * 0.045 + sector) - 0.5;
-  float fine = vnoise(vWorldPos.xzy * 0.5) - 0.5;
 
-  // off-piste snow is a touch warmer/bluer-dappled; groomed cleaner & brighter
-  vec3 groomTint = vec3(0.98, 0.988, 1.0);
-  vec3 offTint = vec3(1.0, 0.982, 0.958);
-  vec3 tint = mix(offTint, groomTint, groom);
-  diffuseColor.rgb *= tint * (1.0 + 0.075 * macro + 0.05 * sector + 0.04 * fine);
+  // lift vertex albedo toward bright sunlit snow with a cool cast (vertex
+  // colors carry the altitude ramp; the target look is high-key, not gray)
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.962, 0.972, 1.0), 0.5);
 
-  float groomRough = 0.84 + 0.06 * fine;
-  float offRough = 0.93 + 0.05 * macro + 0.04 * fine;
+  vec3 tint = mix(vec3(1.0, 0.985, 0.975), vec3(0.985, 0.992, 1.0), groom);
+  diffuseColor.rgb *= tint * (1.0 + 0.05 * macro + 0.035 * sector);
+  diffuseColor.rgb *= 1.0 + cordSheen * 0.06;
+
+  float groomRough = 0.68 - cordSheen * 0.08;
+  float offRough = 0.88 + 0.05 * macro;
   roughnessFactor *= mix(offRough, groomRough, groom);
 
-  // --- steep faces: noisy rock exposure --------------------------------
-  float rockMask = smoothstep(0.66, 0.52, wN.y) * (0.55 + 0.45 * smoothstep(0.35, 0.75, vnoise(vWorldPos.xzy * 0.11)));
+  // --- sun sparkles: rare per-cell glints keyed to the FLAT facet normal ---
+  vec3 L = normalize(sunDir);
+  vec3 Hv = normalize(L + V);
+  float cell = hash13(floor(vWorldPos.xzy * 7.5));
+  float glintMask = step(0.988, cell);
+  float align = smoothstep(0.9965, 0.9995, dot(flatNw, Hv));  float sparkle = glintMask * align * (1.0 - smoothstep(3.0, 40.0, distToCam));
+  // emitted after lighting via emissive so glints stay hot
+  sparkleGlow = sparkle;
+
+  // --- steep faces: noisy warm rock exposure (smooth mask, no flicker) -----
+  float rockMask = smoothstep(0.68, 0.5, wN.y) * (0.55 + 0.45 * smoothstep(0.35, 0.75, vnoise(vWorldPos.xzy * 0.11)));
   if (rockMask > 0.01) {
-    vec3 rock = vec3(0.29, 0.27, 0.26) * (0.8 + 0.4 * macro);
+    vec3 rock = vec3(0.34, 0.28, 0.235) * (0.8 + 0.4 * macro);
     diffuseColor.rgb = mix(diffuseColor.rgb, rock * diffuseColor.rgb * 2.4, rockMask);
     roughnessFactor = mix(roughnessFactor, 1.0, rockMask);
+    sparkleGlow *= 1.0 - rockMask;
   }
 `;
 
-/** Builds the P10 snow terrain material (world-space detail + groom mask). */
+const FRAG_TAIL = /* glsl */ `
+  totalEmissiveRadiance += vec3(1.0, 0.98, 0.9) * sparkleGlow * 2.6;
+`;
+
+const FRAG_LIGHTS = /* glsl */ `
+  // Low-poly pivot: shadowed snow leans lavender/periwinkle (target look).
+  // Indirect (sky-dominated) radiance takes the hue shift; the direct sun
+  // terms keep sunlit snow bright and warm-neutral.
+  reflectedLight.indirectDiffuse.rgb *= vec3(0.92, 0.955, 1.13);
+`;
+
+/** Builds the low-poly snow terrain material (flat facets + groom mask). */
 export function makeSnowMaterial(): SnowMaterial {
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.94,
+    roughness: 0.9,
     metalness: 0,
   }) as SnowMaterial;
   material.uniforms = {
     snowHazeColor: { value: new THREE.Color(0xd7e5f2) },
+    sunDir: { value: SUN_DIR.clone() },
   };
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.snowHazeColor = material.uniforms.snowHazeColor;
+    shader.uniforms.sunDir = material.uniforms.sunDir;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${VERTEX_HEAD}`)
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>\n${VERTEX_BODY}`,
-      );
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERTEX_BODY}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${FRAG_HEAD}`)
-      .replace(
-        '#include <normal_fragment_maps>',
-        `${FRAG_BODY}\n#include <normal_fragment_maps>`,
-      );
+      .replace('#include <common>', `#include <common>\n${FRAG_HEAD}\nfloat sparkleGlow = 0.0;`)
+      .replace('#include <normal_fragment_maps>', `${FRAG_BODY}\n#include <normal_fragment_maps>`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${FRAG_TAIL}`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${FRAG_LIGHTS}`);
   };
   // The injection always runs; skip the program cache keyed without it.
-  material.customProgramCacheKey = () => 'snow-terrain-p10';
+  material.customProgramCacheKey = () => 'snow-terrain-lowpoly-pivot';
   return material;
 }

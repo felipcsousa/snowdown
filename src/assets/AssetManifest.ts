@@ -15,6 +15,15 @@ export const EL_COLORADO_ASSET_DIR = 'assets/mountains/el-colorado';
  */
 export const bootstrapManifest: readonly AssetEntry[] = [];
 
+/** User-provided rigid rider mesh (no rig/animations, Y-up, ~1 m tall). */
+export const characterManifest: readonly AssetEntry[] = [
+  {
+    id: 'character-snowboarder',
+    type: 'glb',
+    url: 'assets/characters/snowboarder.glb',
+  },
+];
+
 /**
  * El Colorado blockout (P9): terrain GLB (TERRAIN_GAME + horizon skirt +
  * blockout buildings) and the three Blender-exported metadata files.

@@ -1,22 +1,29 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { TrimeshDesc } from '../../physics/PhysicsWorld';
 import type {
   MountainDefinition,
   PisteDifficulty,
 } from '../../simulation/mountain/MountainDefinition';
 import { makeSnowMaterial } from './SnowMaterial';
-import { makeHorizonMaterial } from './HorizonMaterial';
+import { makeHorizonMaterial, type HorizonLayerParams } from './HorizonMaterial';
 
 /**
  * GLB terrain source (P9): extracts TERRAIN_GAME from the Blender-exported
  * scene and produces the THREE visual (vertex-colored) AND the physics
  * collider input from the SAME buffers — visual and physical terrain cannot
  * diverge (docs/EL_COLORADO_BLOCKOUT.md, ADR-019).
+ *
+ * Fidelity pass: high-key snow ramp, warm rock tone, instanced rock
+ * outcrops scattered on steep shoulders, and snow-capped building roofs.
  */
 
-const SNOW_HIGH = new THREE.Color(0xf6f9ff);
-const SNOW_LOW = new THREE.Color(0xc9d8e6);
-const ROCK = new THREE.Color(0x6d6f78);
+// Both ramp ends sit high-key (target look): the shading contrast must come
+// from sun/sky lighting, not from an altitude albedo ramp — a strong ramp
+// banding shows as contour lines across the slopes.
+const SNOW_HIGH = new THREE.Color(0xfefeff);
+const SNOW_LOW = new THREE.Color(0xe9f0f7);
+const ROCK = new THREE.Color(0x6e6055);
 
 const DIFFICULTY_TINT: Record<PisteDifficulty, THREE.Color> = {
   green: new THREE.Color(0x74c988),
@@ -120,7 +127,10 @@ function extractGeometry(mesh: THREE.Mesh): ExtractedGeometry {
 
 /** Spatial bucket of piste samples for cheap nearest-distance tinting. */
 class PisteSampleGrid {
-  private readonly cells = new Map<string, Array<{ x: number; z: number; difficulty: PisteDifficulty; halfWidth: number }>>();
+  private readonly cells = new Map<
+    string,
+    Array<{ x: number; z: number; difficulty: PisteDifficulty; halfWidth: number }>
+  >();
 
   constructor(definition: MountainDefinition, stepM = 12) {
     for (const piste of definition.pistes) {
@@ -147,7 +157,10 @@ class PisteSampleGrid {
   }
 
   /** Nearest piste sample within ~48 m, or null. */
-  nearest(x: number, z: number): { distance: number; difficulty: PisteDifficulty; halfWidth: number } | null {
+  nearest(
+    x: number,
+    z: number,
+  ): { distance: number; difficulty: PisteDifficulty; halfWidth: number } | null {
     const cx = Math.floor(x / 32);
     const cz = Math.floor(z / 32);
     let best: { distance: number; difficulty: PisteDifficulty; halfWidth: number } | null = null;
@@ -204,7 +217,7 @@ export function extractMeshTerrain(
 
     // Slope darkening: only genuinely steep faces read as rock (both
     // variants) — 33°+ bowls must stay snow; walls at ~45°+ go rock.
-    const steep = THREE.MathUtils.clamp((0.70 - normal.getY(i)) / 0.18, 0, 1) * 0.6;
+    const steep = THREE.MathUtils.clamp((0.7 - normal.getY(i)) / 0.18, 0, 1) * 0.6;
     colors[i * 3] = THREE.MathUtils.lerp(color.r, ROCK.r, steep);
     colors[i * 3 + 1] = THREE.MathUtils.lerp(color.g, ROCK.g, steep);
     colors[i * 3 + 2] = THREE.MathUtils.lerp(color.b, ROCK.b, steep);
@@ -214,7 +227,12 @@ export function extractMeshTerrain(
     const sample = samples.nearest(x, z);
     if (sample) {
       const weight =
-        (1 - THREE.MathUtils.smoothstep(sample.distance, sample.halfWidth, sample.halfWidth + TINT_FADE_M)) *
+        (1 -
+          THREE.MathUtils.smoothstep(
+            sample.distance,
+            sample.halfWidth,
+            sample.halfWidth + TINT_FADE_M,
+          )) *
         TINT_STRENGTH;
       tinted.lerp(DIFFICULTY_TINT[sample.difficulty], weight);
     }
@@ -242,18 +260,34 @@ export function extractMeshTerrain(
   mesh.receiveShadow = true;
 
   // --- horizon placeholders (visual only, never collide) ---
+  // The authored rings are coarse silhouettes; the horizon shader displaces
+  // and shades them into snowy massifs (amp/freq per layer — the skirt must
+  // keep its authored shape so it never separates from the playable terrain).
   const horizon = new THREE.Group();
   horizon.name = 'mountain-horizon';
   const horizonMaterials: THREE.ShaderMaterial[] = [];
-  const HAZE_BY_LAYER: Record<string, number> = {
-    TERRAIN_SKIRT: 0.8,
-    ANDES_NEAR: 0.6,
-    ANDES_FAR: 0.74,
+  const LAYER_TUNING: Record<string, { hazeMax: number; layer: HorizonLayerParams }> = {
+    TERRAIN_SKIRT: {
+      hazeMax: 0.8,
+      layer: { amp: 0, freq: 1 / 1200, seed: [0, 0], hazeDist: 3800 },
+    },
+    ANDES_NEAR: {
+      hazeMax: 0.58,
+      layer: { amp: 190, freq: 1 / 1450, seed: [3.7, 11.2], hazeDist: 5400 },
+    },
+    ANDES_FAR: {
+      hazeMax: 0.72,
+      layer: { amp: 320, freq: 1 / 2100, seed: [17.9, 5.4], hazeDist: 6800 },
+    },
   };
   for (const horizonName of ['TERRAIN_SKIRT', 'ANDES_NEAR', 'ANDES_FAR']) {
     const horizonNode = findMeshByName(gltfScene, horizonName);
     if (!horizonNode) continue;
-    const skirtMaterial = makeHorizonMaterial(HAZE_BY_LAYER[horizonName] ?? 0.8);
+    const tuning = LAYER_TUNING[horizonName] ?? {
+      hazeMax: 0.8,
+      layer: { amp: 0, freq: 1 / 1200, seed: [0, 0], hazeDist: 4200 },
+    };
+    const skirtMaterial = makeHorizonMaterial(tuning.hazeMax, tuning.layer);
     const skirt = new THREE.Mesh(
       horizonNode.geometry.clone().applyMatrix4(horizonNode.matrixWorld),
       skirtMaterial,
@@ -266,20 +300,265 @@ export function extractMeshTerrain(
   }
 
   // --- authored resort props (dressing curves + blockout buildings) ---
-  // Visual-only (ADR-019: the collider is TERRAIN_GAME exclusively). The GLB
-  // materials are kept — they carry the semantic dressing colors.
+  // Visual-only (ADR-019: the collider is TERRAIN_GAME exclusively).
   const props = new THREE.Group();
   props.name = 'mountain-props';
+  const roofMat = new THREE.MeshStandardMaterial({
+    color: 0xf4f8fc,
+    roughness: 0.85,
+  });
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: 0x7d6450,
+    roughness: 0.8,
+  });
+  const netMat = new THREE.MeshStandardMaterial({
+    color: 0xf2601a,
+    roughness: 0.7,
+  });
+  const poleMat = new THREE.MeshStandardMaterial({
+    color: 0xb8bcc4,
+    roughness: 0.6,
+  });
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: 0x6e4f34,
+    roughness: 0.85,
+  });
   gltfScene.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
     if (!/^(DRESS_|BLD_|Cube)/.test(object.name)) return;
-    const propMaterial = (object.material as THREE.MeshStandardMaterial).clone();
-    const prop = new THREE.Mesh(object.geometry.clone().applyMatrix4(object.matrixWorld), propMaterial);
+
+    // Material override: the GLB blockout colors read flat; semantic swaps
+    // give the legacy village cubes warm walls + snow roofs and the dressing
+    // vivid tones. Authored meshes (multi-material or any other material)
+    // keep their Blender colors — gabled roofs must not get a flat slab.
+    const materials = Array.isArray(object.material)
+      ? (object.material as THREE.MeshStandardMaterial[])
+      : [object.material as THREE.MeshStandardMaterial];
+    const original = materials.length === 1 ? materials[0]!.name : '';
+    const isLegacyBlockout = original === 'BlockoutBuilding';
+    let propMaterial: THREE.MeshStandardMaterial | THREE.MeshStandardMaterial[];
+    if (original === 'MAT_DRESS_net') propMaterial = netMat;
+    else if (original === 'MAT_DRESS_pole') propMaterial = poleMat;
+    else if (original === 'MAT_DRESS_wood') propMaterial = woodMat;
+    else if (isLegacyBlockout) propMaterial = wallMat;
+    else propMaterial = materials.map((m) => m.clone() as THREE.MeshStandardMaterial);
+
+    const propGeometry = object.geometry.clone().applyMatrix4(object.matrixWorld);
+    // applyMatrix4 transforms a pre-existing bounding sphere only if one was
+    // already computed — a stale sphere (local-space center) makes frustum
+    // culling drop the mesh at any real distance. Recompute from baked verts.
+    propGeometry.computeBoundingSphere();
+
+    // Village read: the authored blockout cubes are true-to-scale and vanish
+    // at 3 km. Scale LEGACY blockout buildings up from their base center
+    // (visual-only props, never collide) so the base resort cluster reads
+    // like the reference. Authored village buildings stay true-to-scale.
+    if (isLegacyBlockout) {
+      propGeometry.computeBoundingBox();
+      const box = propGeometry.boundingBox!;
+      const cx = (box.min.x + box.max.x) / 2;
+      const cz = (box.min.z + box.max.z) / 2;
+      const baseY = box.min.y;
+      propGeometry.translate(-cx, -baseY, -cz);
+      propGeometry.scale(1.7, 1.7, 1.7);
+      propGeometry.translate(cx, baseY, cz);
+    }
+
+    const prop = new THREE.Mesh(propGeometry, propMaterial);
     prop.name = object.name;
     prop.castShadow = true;
     prop.receiveShadow = true;
     props.add(prop);
+
+    // Snow-capped roofs: a white slab over each LEGACY building's world bbox
+    // (the authored gabled chalets carry their own roof geometry + colors).
+    if (isLegacyBlockout) {
+      propGeometry.computeBoundingBox();
+      const box = propGeometry.boundingBox!;
+      const sx = box.max.x - box.min.x;
+      const sz = box.max.z - box.min.z;
+      if (sx > 0.5 && sz > 0.5 && sx < 80 && sz < 80) {
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(sx * 1.06, 0.7, sz * 1.06), roofMat);
+        roof.position.set(
+          (box.min.x + box.max.x) / 2,
+          box.max.y + 0.2,
+          (box.min.z + box.max.z) / 2,
+        );
+        roof.name = `${object.name}-snowroof`;
+        roof.castShadow = true;
+        roof.receiveShadow = true;
+        props.add(roof);
+      }
+    }
   });
+
+  // --- scattered rock outcrops on steep shoulders (visual only) ---
+  const rockGeometry = new THREE.IcosahedronGeometry(1, 0);
+  const rockMaterial = new THREE.MeshStandardMaterial({
+    color: 0x554437,
+    roughness: 0.95,
+    flatShading: true,
+  });
+  const rocks = new THREE.InstancedMesh(rockGeometry, rockMaterial, 220);
+  rocks.name = 'rock-outcrops';
+  rocks.castShadow = true;
+  rocks.receiveShadow = true;
+  rocks.frustumCulled = false;
+  {
+    const matrix = new THREE.Matrix4();
+    const quaternion = new THREE.Quaternion();
+    const euler = new THREE.Euler();
+    const scale = new THREE.Vector3();
+    const pos = new THREE.Vector3();
+    const CELL = 16;
+    const taken = new Set<string>();
+    let count = 0;
+    for (let i = 0; i < vertexCount && count < 220; i++) {
+      const ny = normal.getY(i);
+      // Steep-ish but not cliff: poking through snow, not floating walls.
+      if (ny > 0.74 || ny < 0.38) continue;
+      const x = positions[i * 3]!;
+      const y = positions[i * 3 + 1]!;
+      const z = positions[i * 3 + 2]!;
+      if (y > bounds.maxY - 120 || y < bounds.minY + 60) continue;
+      const sample = samples.nearest(x, z);
+      if (sample && sample.distance < sample.halfWidth + 10) continue;
+      const key = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+      if (taken.has(key)) continue;
+      // Deterministic ~8% of eligible cells carry a cluster.
+      const rnd = (((Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1) + 1) % 1;
+      if (rnd > 0.08) continue;
+      taken.add(key);
+
+      const r2 = (((Math.sin(x * 3.7 + z * 9.1) * 23421.631) % 1) + 1) % 1;
+      const s = 1.4 + r2 * 3.2;
+      euler.set((r2 - 0.5) * 0.8, rnd * Math.PI * 2, (((rnd * 7.3) % 1) - 0.5) * 0.8);
+      quaternion.setFromEuler(euler);
+      scale.set(s * 1.1, s * 0.7, s);
+      pos.set(x, y - s * 0.3, z);
+      matrix.compose(pos, quaternion, scale);
+      rocks.setMatrixAt(count++, matrix);
+    }
+    if (count > 0) {
+      rocks.count = count;
+      rocks.instanceMatrix.needsUpdate = true;
+      props.add(rocks);
+    } else {
+      rockGeometry.dispose();
+      rockMaterial.dispose();
+    }
+  }
+
+  // --- instanced low-poly pines below the treeline (low-poly pivot) ---------
+  // Off-piste (groomW < 0.1), gentle slopes, below the treeline altitude,
+  // clear of pistes and lift paths. Deterministic placement; one draw call.
+  {
+    const paint = (geo: THREE.BufferGeometry, hex: number): THREE.BufferGeometry => {
+      const c = new THREE.Color(hex);
+      const n = geo.getAttribute('position').count;
+      const arr = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) {
+        arr[i * 3] = c.r;
+        arr[i * 3 + 1] = c.g;
+        arr[i * 3 + 2] = c.b;
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+      return geo;
+    };
+    // trunk + 3 stacked cones (~60 tris), world height ~3.6 m at scale 1
+    const parts = [
+      paint(new THREE.CylinderGeometry(0.1, 0.16, 0.9, 5).translate(0, 0.45, 0), 0x6b4a30),
+      paint(new THREE.ConeGeometry(1.15, 1.6, 6).translate(0, 1.45, 0), 0x2e6638),
+      paint(new THREE.ConeGeometry(0.85, 1.4, 6).translate(0, 2.35, 0), 0x357040),
+      paint(new THREE.ConeGeometry(0.55, 1.2, 6).translate(0, 3.15, 0), 0x3d7a48),
+    ];
+    const pineGeometry = mergeGeometries(parts);
+    for (const part of parts) part.dispose();
+    if (pineGeometry) {
+      const PINE_BUDGET = 1100;
+      const TREELINE = bounds.minY + (bounds.maxY - bounds.minY) * 0.66;
+      const VALLEY = bounds.minY + (bounds.maxY - bounds.minY) * 0.04;
+      const CELL = 20;
+      const liftSegments: Array<{ ax: number; az: number; bx: number; bz: number }> = [];
+      for (const lift of definition.lifts) {
+        for (let k = 0; k < lift.path.length - 1; k++) {
+          const a = lift.path[k]!;
+          const b = lift.path[k + 1]!;
+          liftSegments.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z });
+        }
+      }
+      const distToLifts = (x: number, z: number): number => {
+        let best = Infinity;
+        for (const seg of liftSegments) {
+          const dx = seg.bx - seg.ax;
+          const dz = seg.bz - seg.az;
+          const lenSq = dx * dx + dz * dz;
+          const t =
+            lenSq > 0
+              ? THREE.MathUtils.clamp(((x - seg.ax) * dx + (z - seg.az) * dz) / lenSq, 0, 1)
+              : 0;
+          const d = Math.hypot(x - (seg.ax + dx * t), z - (seg.az + dz * t));
+          if (d < best) best = d;
+        }
+        return best;
+      };
+
+      const pines = new THREE.InstancedMesh(
+        pineGeometry,
+        new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.92,
+          metalness: 0,
+          flatShading: true,
+        }),
+        PINE_BUDGET,
+      );
+      pines.name = 'pine-forest';
+      pines.castShadow = true;
+      pines.receiveShadow = true;
+      pines.frustumCulled = false;
+
+      const matrix = new THREE.Matrix4();
+      const quaternion = new THREE.Quaternion();
+      const euler = new THREE.Euler();
+      const scale = new THREE.Vector3();
+      const pos = new THREE.Vector3();
+      const taken = new Set<string>();
+      let count = 0;
+      for (let i = 0; i < vertexCount && count < PINE_BUDGET; i++) {
+        if ((groomW[i] ?? 1) >= 0.1) continue; // off-piste only
+        const ny = normal.getY(i);
+        if (ny < 0.72) continue; // gentle slopes only
+        const x = positions[i * 3]!;
+        const y = positions[i * 3 + 1]!;
+        const z = positions[i * 3 + 2]!;
+        if (y > TREELINE || y < VALLEY) continue;
+        const sample = samples.nearest(x, z);
+        if (sample && sample.distance < sample.halfWidth + 8) continue;
+        if (distToLifts(x, z) < 14) continue;
+        const key = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+        if (taken.has(key)) continue;
+        const rnd = (((Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1) + 1) % 1;
+        if (rnd > 0.3) continue; // deterministic ~30% of eligible cells
+        taken.add(key);
+        const r2 = (((Math.sin(x * 3.7 + z * 9.1) * 23421.631) % 1) + 1) % 1;
+        const s = 0.9 + r2 * 0.8;
+        euler.set(0, rnd * Math.PI * 2, 0);
+        quaternion.setFromEuler(euler);
+        scale.set(s * (0.9 + r2 * 0.25), s, s * (0.9 + r2 * 0.25));
+        pos.set(x, y - 0.12, z);
+        matrix.compose(pos, quaternion, scale);
+        pines.setMatrixAt(count++, matrix);
+      }
+      if (count > 0) {
+        pines.count = count;
+        pines.instanceMatrix.needsUpdate = true;
+        props.add(pines);
+      } else {
+        pineGeometry.dispose();
+      }
+    }
+  }
 
   const raycaster = new THREE.Raycaster();
   const origin = new THREE.Vector3();
@@ -305,6 +584,11 @@ export function extractMeshTerrain(
     dispose(): void {
       geometry.dispose();
       material.dispose();
+      roofMat.dispose();
+      wallMat.dispose();
+      netMat.dispose();
+      poleMat.dispose();
+      woodMat.dispose();
       horizon.traverse((object) => {
         if (object instanceof THREE.Mesh) {
           object.geometry.dispose();
@@ -314,7 +598,8 @@ export function extractMeshTerrain(
       props.traverse((object) => {
         if (object instanceof THREE.Mesh) {
           object.geometry.dispose();
-          (object.material as THREE.Material).dispose();
+          const material = object.material;
+          for (const m of Array.isArray(material) ? material : [material]) m.dispose();
         }
       });
     },

@@ -49,7 +49,7 @@ import { MountainSession } from '../simulation/session/MountainSession';
 import { classifyEdgeState, type EdgeStateLabel } from '../simulation/tuning/SnowboardTuning';
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
 import { AssetManager, type JsonAsset } from '../assets/AssetManager';
-import { elColoradoManifest } from '../assets/AssetManifest';
+import { characterManifest, elColoradoManifest } from '../assets/AssetManifest';
 import { extractMeshTerrain, type MeshTerrain } from '../render/mountain/MeshTerrain';
 
 /** Boarding zones of ALL lifts (HUD prompt); empty when absent. */
@@ -160,6 +160,10 @@ export class GameApp {
     this.renderer = new Renderer(this.container);
     this.resultOverlay = new ResultOverlay(this.container);
 
+    // Character GLB loads in parallel with the mountain bundle; on failure the
+    // primitive fallback rider stays (avatar contract is unaffected).
+    const characterLoad = this.loadCharacter();
+
     let worldSetup: WorldSetup;
     let definition: MountainDefinition;
     if (useGraybox) {
@@ -189,10 +193,8 @@ export class GameApp {
 
     const liftSystem = this.simulation.mountainSystems!.liftSystem;
     if (this.meshTerrain) {
-      this.renderer.addMeshMountainWorld(
-        this.meshTerrain,
-        definition,
-        (liftId) => liftSystem.chairCount(liftId),
+      this.renderer.addMeshMountainWorld(this.meshTerrain, definition, (liftId) =>
+        liftSystem.chairCount(liftId),
       );
     } else {
       const mountain = buildGrayboxMountain({ cellSize: 5 });
@@ -208,6 +210,7 @@ export class GameApp {
       const hit = this.physics?.raycast(origin, dir, maxDist, this.simulation?.playerBody);
       return hit ? hit.distance : null;
     });
+    await characterLoad;
     this.speedLines = new SpeedLines(this.container);
     this.wind.ensureStarted();
 
@@ -226,8 +229,22 @@ export class GameApp {
     this.rafHandle = requestAnimationFrame(this.frame);
   }
 
+  /** Loads the user-provided rigid rider GLB via the manifest (low-poly pass). */
+  private async loadCharacter(): Promise<void> {
+    try {
+      const assets = new AssetManager(characterManifest);
+      await assets.loadAll();
+      this.renderer?.setCharacterModel(assets.get('character-snowboarder') as ThreeGroup);
+    } catch (error) {
+      console.warn('GameApp: rider GLB failed to load; keeping primitive avatar', error);
+    }
+  }
+
   /** Loads the Blender-exported El Colorado bundle via the manifest. */
-  private async loadElColorado(): Promise<{ definition: MountainDefinition; terrain: MeshTerrain }> {
+  private async loadElColorado(): Promise<{
+    definition: MountainDefinition;
+    terrain: MeshTerrain;
+  }> {
     const assets = new AssetManager(elColoradoManifest);
     await assets.loadAll();
 
@@ -235,8 +252,9 @@ export class GameApp {
       mountainId: 'el-colorado',
       pistes: assets.get('mountain-el-colorado-pistes') as JsonAsset as unknown as PistesSourceFile,
       lifts: assets.get('mountain-el-colorado-lifts') as JsonAsset as unknown as LiftsSourceFile,
-      gameplay: assets
-        .get('mountain-el-colorado-gameplay') as JsonAsset as unknown as GameplaySourceFile,
+      gameplay: assets.get(
+        'mountain-el-colorado-gameplay',
+      ) as JsonAsset as unknown as GameplaySourceFile,
     });
     const terrain = extractMeshTerrain(
       assets.get('mountain-el-colorado-terrain') as ThreeGroup,

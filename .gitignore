@@ -12,3 +12,4 @@ assets/mountains/el-colorado/reference/frames/
 *.blend1
 
 __pycache__/
+.dream-loop/

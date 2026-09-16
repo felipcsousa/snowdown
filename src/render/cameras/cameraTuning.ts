@@ -29,6 +29,14 @@ export const FOV_CURVE: readonly (readonly [number, number])[] = [
   [120, 80],
 ];
 
+/**
+ * Global framing multiplier applied on top of the curve (render-side only):
+ * the reference shot uses a tighter, mildly telephoto framing — the rider
+ * reads large against compressed background peaks. Keeps the curve's speed
+ * response intact.
+ */
+export const FOV_FRAMING_SCALE = 0.87;
+
 export function fovCurveKmh(speedKmh: number): number {
   return curveAt(FOV_CURVE, speedKmh);
 }
@@ -86,8 +94,11 @@ export const CAMERA_TUNING = {
   fovRate: 2.5,
   rollRate: 6,
 
-  behindDist: 8.5,
-  upDist: 4.2,
+  // Fidelity pass 2: tighter/lower hero framing — the rider fills the lower
+  // center of frame against the piste ahead (reference composition) while
+  // the collision/ground-clearance guards keep the view playable.
+  behindDist: 5.6,
+  upDist: 2.8,
   /** Yaw/velocity blend: above this speed the camera trusts the velocity. */
   velocityBlendStart: 3, // m/s
   velocityBlendFull: 12, // m/s

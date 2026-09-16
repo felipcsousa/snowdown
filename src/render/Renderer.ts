@@ -15,6 +15,9 @@ import { ChaseCamera, type CollisionProbe } from './cameras/ChaseCamera';
 import { DebugGizmos, type DebugGizmoData, type DebugGizmoToggles } from './debug/DebugGizmos';
 import { addSky, HORIZON_COLOR, SUN_DIR, type Sky } from './SkyDome';
 import { updateHorizonMaterials } from './mountain/HorizonMaterial';
+import { buildPisteMarkers } from './mountain/PisteMarkers';
+import { addCumulusField, type CumulusField } from './mountain/CloudSea';
+import { SnowSpray } from './objects/SnowSpray';
 
 /** Optional debug visualization payload (gizmos read sim + input state). */
 export type DebugFrameData = Omit<DebugGizmoData, 'position'>;
@@ -59,6 +62,11 @@ export class Renderer {
   private debugView: MountainDebugView | null = null;
   private overviewCamera: THREE.PerspectiveCamera | null = null;
   private overviewEnabled = false;
+  private pisteMarkers: THREE.Group | null = null;
+  private cloudSea: CumulusField | null = null;
+  private readonly spray = new SnowSpray();
+  private readonly sprayOrigin = new THREE.Vector3();
+  private readonly sprayVelocity = new THREE.Vector3();
 
   constructor(private readonly container: HTMLElement) {
     try {
@@ -83,21 +91,29 @@ export class Renderer {
 
     // Cena: céu alpino (domo + env map gerado do gradiente), névoa casada com
     // o horizonte (P10), mundo de 4 km do El Colorado (P9), luzes, avatar.
-    this.scene.fog = new THREE.Fog(HORIZON_COLOR.getHex(), 450, 6500);
+    // Fidelity pass 2: o alvo é fotografado a contraste — neve iluminada quase
+    // branca mas NÃO estourada, sombras azuis legíveis. Baixamos exposição e
+    // sol juntos (sol baixo → sombras longas que desenham corduroy e postes),
+    // e escurecemos o hemisfério para as sombras lerem azuis.
+    this.scene.fog = new THREE.Fog(HORIZON_COLOR.getHex(), 900, 11500);
+    this.scene.environmentIntensity = 0.62;
 
-    const hemi = new THREE.HemisphereLight(0xbcd7f0, 0x94a7bd, 0.95);
+    // High-key reference, low-poly pivot: the sky bounce is pushed LAVENDER
+    // (periwinkle) so shadowed snow reads as the target's cool violet-blue,
+    // while the warm sun keeps sunlit snow near-white.
+    const hemi = new THREE.HemisphereLight(0xb7c2f4, 0x97a2c6, 0.85);
     this.scene.add(hemi);
 
-    this.sun = new THREE.DirectionalLight(0xfff1de, 2.6);
+    this.sun = new THREE.DirectionalLight(0xfff0d8, 2.75);
     this.sun.castShadow = true;
-    this.sun.shadow.intensity = 0.72;
+    this.sun.shadow.intensity = 0.88;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.camera.near = 1;
-    this.sun.shadow.camera.far = 200;
-    this.sun.shadow.camera.left = -55;
-    this.sun.shadow.camera.right = 55;
-    this.sun.shadow.camera.top = 55;
-    this.sun.shadow.camera.bottom = -55;
+    this.sun.shadow.camera.far = 320;
+    this.sun.shadow.camera.left = -85;
+    this.sun.shadow.camera.right = 85;
+    this.sun.shadow.camera.top = 85;
+    this.sun.shadow.camera.bottom = -85;
     this.sun.shadow.bias = -0.0004;
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
@@ -107,6 +123,9 @@ export class Renderer {
     this.sunOffset.copy(SUN_DIR).multiplyScalar(70);
 
     this.sky = addSky(this.scene, this.gl);
+    this.scene.add(this.spray.points);
+
+    this.gl.toneMappingExposure = 1.03;
 
     this.avatar = new SnowboarderAvatar();
     this.scene.add(this.avatar.object);
@@ -163,11 +182,36 @@ export class Renderer {
       this.debugGizmos.update({ position: this.interpolated, ...visuals.debug });
     }
 
+    // Carve spray: powder kicked from the board tail while edging at speed.
+    const speed = Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z);
+    const carve = Math.min(1, Math.abs(player.board.edgeAngleDeg) / 55);
+    const strength = player.grounded
+      ? Math.min(1, Math.max(0, (speed - 4) / 8) * (0.55 + 0.45 * carve))
+      : 0;
+    if (strength > 0.02) {
+      this.avatar.getSprayOrigin(this.sprayOrigin);
+      this.sprayVelocity.set(player.velocity.x, player.velocity.y, player.velocity.z);
+      this.spray.update(frameDeltaSec, {
+        origin: this.sprayOrigin,
+        velocity: this.sprayVelocity,
+        strength,
+      });
+    } else {
+      this.spray.update(frameDeltaSec, null);
+    }
+
     const camera =
       this.overviewEnabled && this.overviewCamera ? this.overviewCamera : this.camera.camera;
-    this.sky?.follow(camera);
+    const elapsed = performance.now() / 1000;
+    this.sky?.follow(camera, elapsed);
+    this.cloudSea?.update(camera, elapsed);
     updateHorizonMaterials(this.horizonMaterials, camera);
     this.gl.render(this.scene, camera);
+  }
+
+  /** Swaps the primitive rider for the loaded GLB character (low-poly pass). */
+  setCharacterModel(model: THREE.Object3D | null): void {
+    if (model) this.avatar.attachModel(model);
   }
 
   /** Terrain + lift + signs + debug view for the continuous mountain (P7). */
@@ -191,6 +235,9 @@ export class Renderer {
 
     this.signsGroup = buildSigns(definition.signs);
     this.scene.add(this.signsGroup);
+
+    this.pisteMarkers = buildPisteMarkers(definition);
+    this.scene.add(this.pisteMarkers);
 
     this.debugView = new MountainDebugView(definition);
     this.scene.add(this.debugView.group);
@@ -219,6 +266,18 @@ export class Renderer {
 
     this.signsGroup = buildSigns(definition.signs);
     this.scene.add(this.signsGroup);
+
+    this.pisteMarkers = buildPisteMarkers(definition);
+    this.scene.add(this.pisteMarkers);
+
+    // Discrete cumulus puffs above the peaks (low-poly pivot — the old sea-of-
+    // clouds plane read as a fog band; the target wants individual clouds).
+    this.cloudSea = addCumulusField(
+      this.scene,
+      terrain.bounds.maxY,
+      (terrain.bounds.minX + terrain.bounds.maxX) / 2,
+      (terrain.bounds.minZ + terrain.bounds.maxZ) / 2,
+    );
 
     this.debugView = new MountainDebugView(definition);
     this.scene.add(this.debugView.group);
@@ -333,6 +392,22 @@ export class Renderer {
 
   private disposeScene(): void {
     this.avatar.dispose();
+    this.spray.dispose();
+    if (this.cloudSea) {
+      this.cloudSea.dispose();
+      this.cloudSea = null;
+    }
+    if (this.pisteMarkers) {
+      this.pisteMarkers.traverse((object) => {
+        if (object instanceof THREE.InstancedMesh) {
+          object.geometry.dispose();
+          (object.material as THREE.Material).dispose();
+          object.dispose();
+        }
+      });
+      this.pisteMarkers.removeFromParent();
+      this.pisteMarkers = null;
+    }
     if (this.terrainMesh) {
       this.terrainMesh.geometry.dispose();
       (this.terrainMesh.material as THREE.Material).dispose();

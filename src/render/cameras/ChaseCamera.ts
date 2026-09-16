@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Vec3 } from '../../simulation/state/Vec3';
 import { lerpAngle } from '../../simulation/state/interpolation';
-import { CAMERA_TUNING, fovCurveKmh, rollTargetDeg, springStep } from './cameraTuning';
+import { CAMERA_TUNING, FOV_FRAMING_SCALE, fovCurveKmh, rollTargetDeg, springStep } from './cameraTuning';
 
 /** Per-frame camera inputs, all read from the current simulation state. */
 export interface CameraFrameInput {
@@ -45,7 +45,7 @@ export class ChaseCamera {
   private readonly tmpB = new THREE.Vector3();
   private readonly tmpC = new THREE.Vector3();
 
-  private fov = fovCurveKmh(0);
+  private fov = fovCurveKmh(0) * FOV_FRAMING_SCALE;
   private rollDeg = 0;
   private shakeAmp = 0;
   private dip = 0;
@@ -158,7 +158,7 @@ export class ChaseCamera {
     this.camera.lookAt(this.look);
 
     // --- dynamic FOV and camera roll ---
-    const fovTarget = fovCurveKmh(speed * 3.6);
+    const fovTarget = fovCurveKmh(speed * 3.6) * FOV_FRAMING_SCALE;
     this.fov += (fovTarget - this.fov) * Math.min(1, t.fovRate * dt);
     if (Math.abs(this.camera.fov - this.fov) > 0.01) {
       this.camera.fov = this.fov;
