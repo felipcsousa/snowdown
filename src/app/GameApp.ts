@@ -219,6 +219,7 @@ export class GameApp {
       simulation: this.simulation,
       input: this.input,
       physics: this.physics,
+      renderer: this.renderer,
     };
 
     this.lastFrameMs = performance.now();

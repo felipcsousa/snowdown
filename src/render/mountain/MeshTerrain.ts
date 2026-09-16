@@ -4,6 +4,8 @@ import type {
   MountainDefinition,
   PisteDifficulty,
 } from '../../simulation/mountain/MountainDefinition';
+import { makeSnowMaterial } from './SnowMaterial';
+import { makeHorizonMaterial } from './HorizonMaterial';
 
 /**
  * GLB terrain source (P9): extracts TERRAIN_GAME from the Blender-exported
@@ -12,8 +14,8 @@ import type {
  * diverge (docs/EL_COLORADO_BLOCKOUT.md, ADR-019).
  */
 
-const SNOW_HIGH = new THREE.Color(0xf4f8ff);
-const SNOW_LOW = new THREE.Color(0xd9e4ef);
+const SNOW_HIGH = new THREE.Color(0xf6f9ff);
+const SNOW_LOW = new THREE.Color(0xc9d8e6);
 const ROCK = new THREE.Color(0x6d6f78);
 
 const DIFFICULTY_TINT: Record<PisteDifficulty, THREE.Color> = {
@@ -40,6 +42,10 @@ export interface MeshTerrain {
   mesh: THREE.Mesh;
   /** Non-collidable horizon placeholder meshes (skirt), visual only. */
   horizon: THREE.Group;
+  /** Authored resort props from the GLB (DRESS and BLD meshes), visual only. */
+  props: THREE.Group;
+  /** Horizon materials (distance haze) that need per-frame camera sync. */
+  horizonMaterials: readonly THREE.ShaderMaterial[];
   /** World-space collider input — the SAME buffers as the visual mesh. */
   collider: TrimeshDesc;
   bounds: TerrainBounds;
@@ -196,8 +202,9 @@ export function extractMeshTerrain(
     const altitude = (y - bounds.minY) / altitudeSpan;
     color.copy(SNOW_LOW).lerp(SNOW_HIGH, altitude);
 
-    // Slope darkening: steep faces read as rock (both variants).
-    const steep = THREE.MathUtils.clamp((0.84 - normal.getY(i)) / 0.22, 0, 1) * 0.75;
+    // Slope darkening: only genuinely steep faces read as rock (both
+    // variants) — 33°+ bowls must stay snow; walls at ~45°+ go rock.
+    const steep = THREE.MathUtils.clamp((0.70 - normal.getY(i)) / 0.18, 0, 1) * 0.6;
     colors[i * 3] = THREE.MathUtils.lerp(color.r, ROCK.r, steep);
     colors[i * 3 + 1] = THREE.MathUtils.lerp(color.g, ROCK.g, steep);
     colors[i * 3 + 2] = THREE.MathUtils.lerp(color.b, ROCK.b, steep);
@@ -219,32 +226,60 @@ export function extractMeshTerrain(
   const debugAttribute = new THREE.BufferAttribute(debugColors, 3);
   geometry.setAttribute('color', cleanAttribute);
 
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.96,
-    metalness: 0,
-  });
+  // Groom footprint weight (authored in Blender, exported in TEXCOORD_0.u).
+  const groomW = new Float32Array(vertexCount);
+  const uvAttribute = terrainNode.geometry.getAttribute('uv');
+  if (uvAttribute) {
+    for (let i = 0; i < vertexCount; i++) {
+      groomW[i] = uvAttribute.getX(i);
+    }
+  }
+  geometry.setAttribute('groomW', new THREE.BufferAttribute(groomW, 1));
+
+  const material = makeSnowMaterial();
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'mountain-terrain';
   mesh.receiveShadow = true;
 
-  // --- horizon placeholder (visual only, never collides) ---
+  // --- horizon placeholders (visual only, never collide) ---
   const horizon = new THREE.Group();
   horizon.name = 'mountain-horizon';
-  const horizonNode = findMeshByName(gltfScene, 'TERRAIN_SKIRT');
-  if (horizonNode) {
+  const horizonMaterials: THREE.ShaderMaterial[] = [];
+  const HAZE_BY_LAYER: Record<string, number> = {
+    TERRAIN_SKIRT: 0.8,
+    ANDES_NEAR: 0.6,
+    ANDES_FAR: 0.74,
+  };
+  for (const horizonName of ['TERRAIN_SKIRT', 'ANDES_NEAR', 'ANDES_FAR']) {
+    const horizonNode = findMeshByName(gltfScene, horizonName);
+    if (!horizonNode) continue;
+    const skirtMaterial = makeHorizonMaterial(HAZE_BY_LAYER[horizonName] ?? 0.8);
     const skirt = new THREE.Mesh(
       horizonNode.geometry.clone().applyMatrix4(horizonNode.matrixWorld),
-      new THREE.MeshStandardMaterial({
-        color: 0x9aa5b5,
-        roughness: 1,
-        metalness: 0,
-      }),
+      skirtMaterial,
     );
-    skirt.name = 'terrain-skirt';
+    skirt.name = horizonName.toLowerCase();
     skirt.receiveShadow = false;
+    skirt.frustumCulled = false;
     horizon.add(skirt);
+    horizonMaterials.push(skirtMaterial);
   }
+
+  // --- authored resort props (dressing curves + blockout buildings) ---
+  // Visual-only (ADR-019: the collider is TERRAIN_GAME exclusively). The GLB
+  // materials are kept — they carry the semantic dressing colors.
+  const props = new THREE.Group();
+  props.name = 'mountain-props';
+  gltfScene.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    if (!/^(DRESS_|BLD_|Cube)/.test(object.name)) return;
+    const propMaterial = (object.material as THREE.MeshStandardMaterial).clone();
+    const prop = new THREE.Mesh(object.geometry.clone().applyMatrix4(object.matrixWorld), propMaterial);
+    prop.name = object.name;
+    prop.castShadow = true;
+    prop.receiveShadow = true;
+    props.add(prop);
+  });
 
   const raycaster = new THREE.Raycaster();
   const origin = new THREE.Vector3();
@@ -253,6 +288,8 @@ export function extractMeshTerrain(
   return {
     mesh,
     horizon,
+    props,
+    horizonMaterials,
     collider: { positions, indices },
     bounds,
     setDebugTint(enabled: boolean): void {
@@ -269,6 +306,12 @@ export function extractMeshTerrain(
       geometry.dispose();
       material.dispose();
       horizon.traverse((object) => {
+        if (object instanceof THREE.Mesh) {
+          object.geometry.dispose();
+          (object.material as THREE.Material).dispose();
+        }
+      });
+      props.traverse((object) => {
         if (object instanceof THREE.Mesh) {
           object.geometry.dispose();
           (object.material as THREE.Material).dispose();

@@ -48,32 +48,71 @@ export class LiftVisuals {
     this.group.add(new THREE.Line(cableGeo, cableMat));
     this.disposables.push(cableGeo, cableMat);
 
-    // --- torres nos waypoints internos ---
-    const towerGeo = new THREE.CylinderGeometry(0.35, 0.55, 1, 8);
-    const towerMat = new THREE.MeshStandardMaterial({ color: 0x8b929c, roughness: 0.8 });
-    this.disposables.push(towerGeo, towerMat);
+    // --- torres nos waypoints internos: coluna + travessa + polias ---
+    const columnGeo = new THREE.CylinderGeometry(0.22, 0.4, 1, 8);
+    const crossbarGeo = new THREE.BoxGeometry(3.6, 0.28, 0.28);
+    const sheaveGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.14, 10);
+    sheaveGeo.rotateZ(Math.PI / 2);
+    const footGeo = new THREE.CylinderGeometry(0.55, 0.7, 0.5, 8);
+    const bandGeo = new THREE.CylinderGeometry(0.3, 0.34, 1.4, 8);
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x535d68, roughness: 0.65 });
+    const bandMat = new THREE.MeshStandardMaterial({ color: 0xd9772f, roughness: 0.7 });
+    this.disposables.push(columnGeo, crossbarGeo, sheaveGeo, footGeo, bandGeo, steelMat, bandMat);
     for (let i = 1; i < lift.path.length - 1; i++) {
       const p = lift.path[i]!;
       const ground = this.groundY(p.x, p.z);
       const height = p.y - ground;
       if (height <= 0.5) continue;
-      const tower = new THREE.Mesh(towerGeo, towerMat);
-      tower.scale.set(1, height, 1);
-      tower.position.set(p.x, ground + height / 2, p.z);
-      tower.castShadow = true;
+      const prev = lift.path[i - 1]!;
+      const next = lift.path[i + 1]!;
+      const yaw = Math.atan2(next.x - prev.x, next.z - prev.z);
+      const tower = new THREE.Group();
+      tower.position.set(p.x, ground, p.z);
+
+      const column = new THREE.Mesh(columnGeo, steelMat);
+      column.scale.set(1, height, 1);
+      column.position.y = height / 2 + 0.2;
+      column.castShadow = true;
+      tower.add(column);
+
+      const foot = new THREE.Mesh(footGeo, steelMat);
+      foot.position.y = 0.25;
+      tower.add(foot);
+
+      const band = new THREE.Mesh(bandGeo, bandMat);
+      band.position.y = height * 0.5;
+      tower.add(band);
+
+      // crossbar + sheaves perpendicular to the cable, just below the top
+      const bar = new THREE.Mesh(crossbarGeo, steelMat);
+      bar.position.y = height + 0.1;
+      bar.rotation.y = yaw + Math.PI / 2;
+      bar.castShadow = true;
+      tower.add(bar);
+      for (const side of [-1.1, 1.1]) {
+        const wheel = new THREE.Mesh(sheaveGeo, steelMat);
+        wheel.position.set(Math.sin(yaw + Math.PI / 2) * side, height + 0.55, Math.cos(yaw + Math.PI / 2) * side);
+        wheel.rotation.y = yaw;
+        tower.add(wheel);
+      }
       this.group.add(tower);
     }
 
-    // --- estações ---
-    const stationGeo = new THREE.BoxGeometry(9, 4.5, 7);
-    const stationMat = new THREE.MeshStandardMaterial({ color: 0x5b6570, roughness: 0.7 });
-    this.disposables.push(stationGeo, stationMat);
+    // --- estações: corpo em madeira + telhado + boca do bullwheel ---
+    const bodyGeo = new THREE.BoxGeometry(10, 4, 7);
+    const roofGeo = new THREE.BoxGeometry(11, 0.5, 8);
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x9c7f5f, roughness: 0.8 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x4a525c, roughness: 0.7 });
+    this.disposables.push(bodyGeo, roofGeo, bodyMat, roofMat);
     for (const station of [lift.bottomStation, lift.topStation]) {
-      const mesh = new THREE.Mesh(stationGeo, stationMat);
-      mesh.position.set(station.x, station.y + 2.25, station.z);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      this.group.add(mesh);
+      const body = new THREE.Mesh(bodyGeo, bodyMat);
+      body.position.set(station.x, station.y + 2, station.z);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      const roof = new THREE.Mesh(roofGeo, roofMat);
+      roof.position.set(station.x, station.y + 4.25, station.z);
+      roof.castShadow = true;
+      this.group.add(body, roof);
     }
 
     // --- cadeiras (InstancedMesh) — contagem VEM da simulação (fonte única) ---

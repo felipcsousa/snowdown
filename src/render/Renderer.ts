@@ -13,6 +13,8 @@ import type { MeshTerrain } from './mountain/MeshTerrain';
 import { SnowboarderAvatar } from './objects/SnowboarderAvatar';
 import { ChaseCamera, type CollisionProbe } from './cameras/ChaseCamera';
 import { DebugGizmos, type DebugGizmoData, type DebugGizmoToggles } from './debug/DebugGizmos';
+import { addSky, HORIZON_COLOR, SUN_DIR, type Sky } from './SkyDome';
+import { updateHorizonMaterials } from './mountain/HorizonMaterial';
 
 /** Optional debug visualization payload (gizmos read sim + input state). */
 export type DebugFrameData = Omit<DebugGizmoData, 'position'>;
@@ -48,8 +50,10 @@ export class Renderer {
   private readonly avatar: SnowboarderAvatar;
   private readonly sun: THREE.DirectionalLight;
   private readonly sunOffset = new THREE.Vector3(25, 40, 15);
+  private sky: Sky | null = null;
   private terrainMesh: THREE.Mesh | null = null;
   private meshTerrain: MeshTerrain | null = null;
+  private horizonMaterials: THREE.ShaderMaterial[] = [];
   private readonly liftVisuals = new Map<string, LiftVisuals>();
   private signsGroup: THREE.Group | null = null;
   private debugView: MountainDebugView | null = null;
@@ -77,27 +81,32 @@ export class Renderer {
     this.gl.domElement.style.height = '100%';
     container.appendChild(this.gl.domElement);
 
-    // Cena: céu, névoa longa o bastante para ler o vale (P7) e o mundo de 4 km
-    // do El Colorado (P9), luzes, avatar.
-    const skyColor = 0x9ec5e8;
-    this.scene.background = new THREE.Color(skyColor);
-    this.scene.fog = new THREE.Fog(skyColor, 350, 5200);
+    // Cena: céu alpino (domo + env map gerado do gradiente), névoa casada com
+    // o horizonte (P10), mundo de 4 km do El Colorado (P9), luzes, avatar.
+    this.scene.fog = new THREE.Fog(HORIZON_COLOR.getHex(), 450, 6500);
 
-    const hemi = new THREE.HemisphereLight(0xdfefff, 0x8fa3b5, 0.9);
+    const hemi = new THREE.HemisphereLight(0xbcd7f0, 0x94a7bd, 0.95);
     this.scene.add(hemi);
 
-    this.sun = new THREE.DirectionalLight(0xffffff, 2.2);
+    this.sun = new THREE.DirectionalLight(0xfff1de, 2.6);
     this.sun.castShadow = true;
+    this.sun.shadow.intensity = 0.72;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.camera.near = 1;
-    this.sun.shadow.camera.far = 160;
-    this.sun.shadow.camera.left = -45;
-    this.sun.shadow.camera.right = 45;
-    this.sun.shadow.camera.top = 45;
-    this.sun.shadow.camera.bottom = -45;
+    this.sun.shadow.camera.far = 200;
+    this.sun.shadow.camera.left = -55;
+    this.sun.shadow.camera.right = 55;
+    this.sun.shadow.camera.top = 55;
+    this.sun.shadow.camera.bottom = -55;
     this.sun.shadow.bias = -0.0004;
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
+
+    // Sol no céu NORTE (hemisfério sul — El Colorado/Chile): sombras caem
+    // para o sul, legíveis na descida da câmera chase.
+    this.sunOffset.copy(SUN_DIR).multiplyScalar(70);
+
+    this.sky = addSky(this.scene, this.gl);
 
     this.avatar = new SnowboarderAvatar();
     this.scene.add(this.avatar.object);
@@ -156,6 +165,8 @@ export class Renderer {
 
     const camera =
       this.overviewEnabled && this.overviewCamera ? this.overviewCamera : this.camera.camera;
+    this.sky?.follow(camera);
+    updateHorizonMaterials(this.horizonMaterials, camera);
     this.gl.render(this.scene, camera);
   }
 
@@ -195,8 +206,10 @@ export class Renderer {
     chairCountOf: (liftId: string) => number,
   ): void {
     this.meshTerrain = terrain;
+    this.horizonMaterials = [...terrain.horizonMaterials];
     this.scene.add(terrain.mesh);
     this.scene.add(terrain.horizon);
+    this.scene.add(terrain.props);
 
     for (const lift of definition.lifts) {
       const visuals = new LiftVisuals(lift, chairCountOf(lift.id), terrain.groundYAt);
@@ -222,15 +235,16 @@ export class Renderer {
     minZ: number;
     maxZ: number;
   }): THREE.PerspectiveCamera {
-    const camera = new THREE.PerspectiveCamera(50, 1, 1, 16000);
+    const camera = new THREE.PerspectiveCamera(58, 1, 1, 16000);
     const centerX = (bounds.minX + bounds.maxX) / 2;
     const centerZ = (bounds.minZ + bounds.maxZ) / 2;
     const spanX = bounds.maxX - bounds.minX;
     const spanZ = bounds.maxZ - bounds.minZ;
     const span = Math.max(spanX, spanZ);
-    // South-east oblique, high enough to read sectors and lift corridors.
-    camera.position.set(centerX + span * 0.42, bounds.maxY + span * 0.52, centerZ + span * 0.6);
-    camera.lookAt(centerX, bounds.minY + (bounds.maxY - bounds.minY) * 0.25, centerZ);
+    // South-east oblique; pitched shallowly enough that the horizon rings
+    // and sky stay in frame (the mountain must not read as a floating slab).
+    camera.position.set(centerX + span * 0.32, bounds.maxY + span * 0.3, centerZ + span * 0.52);
+    camera.lookAt(centerX, bounds.minY + (bounds.maxY - bounds.minY) * 0.32, centerZ);
     return camera;
   }
 
@@ -300,6 +314,7 @@ export class Renderer {
   dispose(): void {
     this.resizeObserver.disconnect();
     this.debugGizmos.dispose();
+    this.sky?.dispose();
     this.disposeScene();
     this.gl.dispose();
     this.gl.domElement.remove();
@@ -327,6 +342,7 @@ export class Renderer {
     if (this.meshTerrain) {
       this.scene.remove(this.meshTerrain.mesh);
       this.scene.remove(this.meshTerrain.horizon);
+      this.scene.remove(this.meshTerrain.props);
       this.meshTerrain.dispose();
       this.meshTerrain = null;
     }
