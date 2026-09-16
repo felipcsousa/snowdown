@@ -308,3 +308,28 @@ adicionadas no fim; não reescreva entradas antigas.
 - **Consequências:** conversões e validações são testáveis no Vitest; o
   exporter Python fica burro e determinístico; validação dura falha alto
   (dev/testes) em vez de corrigir silenciosamente.
+
+## ADR-021 — O .blend é a fonte autoritativa; bootstrap congelado; dressing no GLB
+
+- **Status:** aceita (2026-09-15)
+- **Contexto:** o P9 bootstrapou o El Colorado a partir de
+  `el_colorado_layout.py` + create script, e o README da fonte dizia que o
+  .blend era regenerável. O P9.5 (§0/§11/§12) inverte o modelo: modelar
+  terreno via números Python derrota o propósito da autoria no Blender.
+- **Decisão:** a partir do P9.5, `el_colorado.blend` editado à mão é a fonte
+  da verdade (terreno, curvas, estações, empties, dressing). O create script
+  é bootstrap histórico: recusa rodar sobre o .blend existente sem
+  `-- --force-rebuild`. Exporter e validator leem SOMENTE o estado salvo da
+  cena (sem `import el_colorado_layout`); a seleção de export é por
+  collection (`EL_COLORADO/{TERRAIN,BLOCKOUT,RESORT_DRESSING}`), o que
+  impede estruturalmente que objetos de `REFERENCES` vazem no GLB. Lifts são
+  reamostrados pelo exporter (14 m) e assentados no terreno pelo helper
+  `seat_el_colorado.py` (clamp 2,5 m, folga ≥ 6 m). Resort dressing
+  (redes/cercas/balizas) é geometria simples `DRESS_*` gerada no Blender a
+  partir de curvas anotadas e embutida no GLB como visual-only (§34) — o
+  collider continua sendo exclusivamente `TERRAIN_GAME` (ADR-019).
+- **Consequências:** validação passa a usar query de terreno por triângulo
+  (BVH), suportando malha não-uniforme de densidade local; descida mínima de
+  pista deixa de ser exigida (§20 — flats permitidos, drop ≥ −20 m); commits
+  do .blend passam a carregar arte acumulada (binário), mitigado por validar
+  antes de salvar; P10 troca `DRESS_*` por arte final sem tocar gameplay.

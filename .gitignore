@@ -6,6 +6,9 @@ coverage/
 dev-captures/
 # referência pesada de P9 (fica local; os PNGs e o .blend vão pro git)
 assets/mountains/el-colorado/reference/*.mp4
+# frames extraídos dos vídeos de referência (P9.5): regeneráveis via
+# tools/blender/reference/extract_references.py; o manifest vai pro git
+assets/mountains/el-colorado/reference/frames/
 *.blend1
 
 __pycache__/

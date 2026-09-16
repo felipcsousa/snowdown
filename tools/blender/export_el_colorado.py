@@ -1,19 +1,25 @@
-"""Export the El Colorado blockout to runtime assets (P9 §23-25).
+"""Export the authored El Colorado .blend to runtime assets (P9.5 §40).
 
 Usage:
   blender --background assets/mountains/el-colorado/source/el_colorado.blend \
     --python tools/blender/export_el_colorado.py
 
-Produces (deterministic; ids sorted, coordinates rounded to 1 mm):
-  public/assets/mountains/el-colorado/terrain.glb
-  public/assets/mountains/el-colorado/pistes.json
-  public/assets/mountains/el-colorado/lifts.json
-  public/assets/mountains/el-colorado/gameplay.json
+Optional env:
+  ELC_EXPORT_DIR=/tmp/eli  — write artifacts elsewhere (tests; public/ by default)
 
-Coordinates are emitted in BLENDER space (Z-up, +Y = downhill). The runtime
-MountainLoader converts to Y-up (docs/MOUNTAIN_BLENDER_CONTRACT.md). The GLB
-contains TERRAIN_GAME + TERRAIN_SKIRT + BLOCKOUT buildings (visual only); the
-loader collides TERRAIN_GAME exclusively.
+Produces (deterministic; ids sorted, coordinates rounded to 1 mm):
+  terrain.glb    TERRAIN_GAME + TERRAIN_SKIRT + BLD_* + DRESS_* (visual only)
+  pistes.json    PISTE_* curves, authored top -> bottom
+  lifts.json     LIFT_* curves, resampled every LIFT_RESAMPLE_M (bottom -> top)
+  gameplay.json  spawns + regions + signs
+
+P9.5 contract: the hand-authored .blend is the ONLY source. This script reads
+the saved scene state (bpy.data) — it never imports el_colorado_layout. Export
+selection is collection-based (EL_COLORADO/{TERRAIN,BLOCKOUT,RESORT_DRESSING})
+so reference-only objects (REFERENCES subtree) can never leak into the GLB.
+Coordinates are emitted in BLENDER space (Z-up, +Y = downhill); the runtime
+MountainLoader converts to Y-up (docs/MOUNTAIN_BLENDER_CONTRACT.md). The loader
+collides TERRAIN_GAME exclusively (ADR-019).
 """
 
 from __future__ import annotations
@@ -25,14 +31,41 @@ import sys
 
 import bpy
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import el_colorado_layout as L  # noqa: E402
-
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-EXPORT_DIR = os.path.join(REPO_ROOT, "public", "assets", "mountains", "el-colorado")
+EXPORT_DIR = os.environ.get("ELC_EXPORT_DIR") or os.path.join(
+    REPO_ROOT, "public", "assets", "mountains", "el-colorado"
+)
 
 MOUNTAIN_ID = "el-colorado"
 COORD_SYSTEM = "blender-z-up"
+LIFT_RESAMPLE_M = 14.0  # arclength step for lift paths (P9 parity)
+MOUNTAIN_ROOT = "EL_COLORADO"
+
+
+def objects_under(collection_name: str) -> set[bpy.types.Object]:
+    """All objects in the named collection under EL_COLORADO, children included."""
+    root = bpy.data.collections.get(MOUNTAIN_ROOT)
+    if root is None:
+        raise RuntimeError(f"collection raiz {MOUNTAIN_ROOT} ausente")
+    wanted = bpy.data.collections.get(collection_name)
+    if wanted is None:
+        return set()
+
+    def subtree(coll: bpy.types.Collection) -> list[bpy.types.Collection]:
+        out = [coll]
+        for child in coll.children:
+            out.extend(subtree(child))
+        return out
+
+    found = set()
+    for coll in subtree(wanted):
+        found.update(coll.objects)
+    # guard: the collection must actually live under the mountain root
+    root_tree = {c.name for c in subtree(root)}
+    for coll in subtree(wanted):
+        if coll.name not in root_tree:
+            raise RuntimeError(f"collection {collection_name} fora de {MOUNTAIN_ROOT}")
+    return found
 
 
 def curve_points(obj: bpy.types.Object) -> list[list[float]]:
@@ -41,8 +74,33 @@ def curve_points(obj: bpy.types.Object) -> list[list[float]]:
     for spline in obj.data.splines:
         for point in spline.bezier_points if spline.type == "BEZIER" else spline.points:
             co = mw @ point.co
-            pts.append([round(co.x, 3), round(co.y, 3), round(co.z, 3)])
+            pts.append([co.x, co.y, co.z])
     return pts
+
+
+def resample_polyline(pts: list[list[float]], step: float) -> list[list[float]]:
+    """Deterministic arclength resample keeping the endpoints."""
+    if len(pts) < 2:
+        return [[round(c, 3) for c in p] for p in pts]
+    lengths = [0.0]
+    for a, b in zip(pts, pts[1:]):
+        lengths.append(lengths[-1] + math.dist(a, b))
+    total = lengths[-1]
+    if total <= step:
+        return [[round(c, 3) for c in p] for p in pts]
+    out = []
+    target = 0.0
+    idx = 0
+    while target < total:
+        while idx < len(lengths) - 2 and lengths[idx + 1] < target:
+            idx += 1
+        seg = lengths[idx + 1] - lengths[idx]
+        t = 0.0 if seg <= 1e-9 else (target - lengths[idx]) / seg
+        a, b = pts[idx], pts[idx + 1]
+        out.append([round(a[k] + (b[k] - a[k]) * t, 3) for k in range(3)])
+        target += step
+    out.append([round(c, 3) for c in pts[-1]])
+    return out
 
 
 def empty_position(obj: bpy.types.Object) -> list[float]:
@@ -51,15 +109,15 @@ def empty_position(obj: bpy.types.Object) -> list[float]:
 
 
 def export_terrain_glb() -> str:
-    # Visual terrain + horizon skirt + blockout buildings; nothing else.
-    export_names = {"TERRAIN_GAME", "TERRAIN_SKIRT"}
-    export_names |= {o.name for o in bpy.data.objects if o.name.startswith("BLD_")}
+    # Collection-based selection: terrain + blockout + dressing. The REFERENCES
+    # subtree is structurally excluded (§42 leak check lives in the validator).
+    export_objects = (
+        {o for o in objects_under("TERRAIN") | objects_under("BLOCKOUT") if o.type == "MESH"}
+        | {o for o in objects_under("RESORT_DRESSING") if o.type == "MESH"}
+    )
     bpy.ops.object.select_all(action="DESELECT")
-    missing = [n for n in export_names if n not in bpy.data.objects]
-    if missing:
-        raise RuntimeError(f"objetos de export ausentes: {missing}")
-    for name in sorted(export_names):
-        bpy.data.objects[name].select_set(True)
+    for obj in sorted(export_objects, key=lambda o: o.name):
+        obj.select_set(True)
     glb_path = os.path.join(EXPORT_DIR, "terrain.glb")
     bpy.ops.export_scene.gltf(
         filepath=glb_path,
@@ -75,17 +133,18 @@ def export_terrain_glb() -> str:
 
 def export_pistes() -> dict:
     entries = []
-    for obj in sorted(
-        (o for o in bpy.data.objects if o.name.startswith("PISTE_")),
+    pistes = sorted(
+        (o for o in objects_under("PISTES") if o.name.startswith("PISTE_")),
         key=lambda o: o.name,
-    ):
+    )
+    for obj in pistes:
         entries.append({
             "id": obj.name,
             "difficulty": obj["difficulty"],
             "width": round(float(obj["width"]), 2),
             "start_region": obj["start_region"],
             "display_label": str(obj.get("display_label", obj.name)),
-            "points": curve_points(obj),  # top -> bottom
+            "points": [[round(c, 3) for c in p] for p in curve_points(obj)],  # top -> bottom
         })
     return {
         "mountain": MOUNTAIN_ID,
@@ -96,11 +155,12 @@ def export_pistes() -> dict:
 
 def export_lifts() -> dict:
     entries = []
-    for obj in sorted(
-        (o for o in bpy.data.objects
+    lifts = sorted(
+        (o for o in objects_under("LIFTS")
          if o.name.startswith("LIFT_") and o.type == "CURVE"),
         key=lambda o: o.name,
-    ):
+    )
+    for obj in lifts:
         bottom = bpy.data.objects[obj["bottom_station"]]
         top = bpy.data.objects[obj["top_station"]]
         entries.append({
@@ -109,7 +169,7 @@ def export_lifts() -> dict:
             "display_name": obj["display_name"],
             "speed_mps": round(float(obj["speed_mps"]), 2),
             "seat_drop_m": round(float(obj["seat_drop_m"]), 2),
-            "path": curve_points(obj),  # bottom -> top
+            "path": resample_polyline(curve_points(obj), LIFT_RESAMPLE_M),  # bottom -> top
             "bottom_station": empty_position(bottom),
             "top_station": empty_position(top),
             "boarding_region": obj["boarding"],
@@ -126,7 +186,8 @@ def export_gameplay() -> dict:
     spawns = []
     regions = []
     signs = []
-    for obj in sorted(bpy.data.objects, key=lambda o: o.name):
+    gameplay_objs = sorted(objects_under("GAMEPLAY"), key=lambda o: o.name)
+    for obj in gameplay_objs:
         name = obj.name
         if name.startswith(("RUN_START_", "RUN_FINISH_", "LIFT_BOARD_")):
             kind = (
@@ -184,8 +245,9 @@ def main() -> None:
     write_json(os.path.join(EXPORT_DIR, "gameplay.json"), gameplay)
 
     glb_size = os.path.getsize(glb_path) / 1024.0
+    verts = sum(len(o.data.vertices) for o in objects_under("TERRAIN") if o.type == "MESH")
     print(
-        f"[export] terrain.glb {glb_size:.0f} KB · {len(pistes['pistes'])} pistes · "
+        f"[export] terrain.glb {glb_size:.0f} KB ({verts} verts) · {len(pistes['pistes'])} pistes · "
         f"{len(lifts['lifts'])} lifts · {len(gameplay['regions'])} regiões · "
         f"{len(gameplay['spawns'])} spawns · {len(gameplay['signs'])} signs"
     )

@@ -1,13 +1,15 @@
 """Create the El Colorado blockout .blend deterministically (P9).
 
-Usage:
-  blender --background --python tools/blender/create_el_colorado_blockout.py
+BOOTSTRAP ONLY — frozen since P9.5. Since P9.5 the hand-edited .blend is the
+authoritative source (assets/mountains/el-colorado/source/README.md). This
+script REBUILDS the scene from el_colorado_layout.py and would DESTROY any
+manual authoring, so it refuses to run when the .blend already exists unless
+`--force-rebuild` is passed after `--`:
 
-Builds the whole authored world from tools/blender/el_colorado_layout.py:
-TERRAIN_GAME (+ TERRAIN_SKIRT horizon placeholder), piste/lift curves,
-gameplay empties, blockout buildings and the trail-map reference setup.
-Order follows P9 §15: mass -> stations -> lifts -> pistes -> adjustments
--> empties -> save. No RNG; identical input -> identical scene.
+  blender --background --python tools/blender/create_el_colorado_blockout.py -- --force-rebuild
+
+Regenerated output is the P9 bootstrap state — it does NOT reproduce later
+sculpt work (that is the point of the guard).
 """
 
 from __future__ import annotations
@@ -30,6 +32,15 @@ BLEND_PATH = os.path.join(
 REFERENCE_DIR = os.path.join(
     REPO_ROOT, "assets", "mountains", "el-colorado", "reference"
 )
+
+if os.path.exists(BLEND_PATH) and "--force-rebuild" not in sys.argv:
+    print(
+        "[el-colorado] RECUSADO: el_colorado.blend já existe e é a fonte autoritativa "
+        "desde o P9.5. Para reconstruir o blockout bootstrap (destrói autoria manual): "
+        "-- --force-rebuild"
+    )
+    print("[el-colorado] ELC_CREATE_REFUSED")
+    sys.exit(1)
 
 # Visual-only materials (artist comfort; the runtime recolors terrain).
 MAT_SNOW = ("BlockoutSnow", (0.92, 0.94, 0.97, 1))

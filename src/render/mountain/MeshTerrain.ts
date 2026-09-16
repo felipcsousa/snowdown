@@ -45,6 +45,8 @@ export interface MeshTerrain {
   bounds: TerrainBounds;
   /** Load-time surface query (lift towers, signs). Not for per-tick use. */
   groundYAt(x: number, z: number): number;
+  /** P9.5 §38: difficulty tint only in debug view (F2); snow stays clean. */
+  setDebugTint(enabled: boolean): void;
   dispose(): void;
 }
 
@@ -183,6 +185,7 @@ export function extractMeshTerrain(
   const samples = new PisteSampleGrid(definition);
   const vertexCount = positions.length / 3;
   const colors = new Float32Array(vertexCount * 3);
+  const debugColors = new Float32Array(vertexCount * 3);
   const color = new THREE.Color();
   const normal = geometry.getAttribute('normal') as THREE.BufferAttribute;
   const altitudeSpan = Math.max(1, bounds.maxY - bounds.minY);
@@ -193,21 +196,28 @@ export function extractMeshTerrain(
     const altitude = (y - bounds.minY) / altitudeSpan;
     color.copy(SNOW_LOW).lerp(SNOW_HIGH, altitude);
 
+    // Slope darkening: steep faces read as rock (both variants).
+    const steep = THREE.MathUtils.clamp((0.84 - normal.getY(i)) / 0.22, 0, 1) * 0.75;
+    colors[i * 3] = THREE.MathUtils.lerp(color.r, ROCK.r, steep);
+    colors[i * 3 + 1] = THREE.MathUtils.lerp(color.g, ROCK.g, steep);
+    colors[i * 3 + 2] = THREE.MathUtils.lerp(color.b, ROCK.b, steep);
+
+    // Debug variant: difficulty tint near centerlines (P9.5 §38 — F2 only).
+    const tinted = new THREE.Color(colors[i * 3]!, colors[i * 3 + 1]!, colors[i * 3 + 2]!);
     const sample = samples.nearest(x, z);
     if (sample) {
       const weight =
         (1 - THREE.MathUtils.smoothstep(sample.distance, sample.halfWidth, sample.halfWidth + TINT_FADE_M)) *
         TINT_STRENGTH;
-      color.lerp(DIFFICULTY_TINT[sample.difficulty], weight);
+      tinted.lerp(DIFFICULTY_TINT[sample.difficulty], weight);
     }
-
-    // Slope darkening: steep faces read as rock.
-    const steep = THREE.MathUtils.clamp((0.84 - normal.getY(i)) / 0.22, 0, 1) * 0.75;
-    colors[i * 3] = THREE.MathUtils.lerp(color.r, ROCK.r, steep);
-    colors[i * 3 + 1] = THREE.MathUtils.lerp(color.g, ROCK.g, steep);
-    colors[i * 3 + 2] = THREE.MathUtils.lerp(color.b, ROCK.b, steep);
+    debugColors[i * 3] = tinted.r;
+    debugColors[i * 3 + 1] = tinted.g;
+    debugColors[i * 3 + 2] = tinted.b;
   }
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const cleanAttribute = new THREE.BufferAttribute(colors, 3);
+  const debugAttribute = new THREE.BufferAttribute(debugColors, 3);
+  geometry.setAttribute('color', cleanAttribute);
 
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -245,6 +255,9 @@ export function extractMeshTerrain(
     horizon,
     collider: { positions, indices },
     bounds,
+    setDebugTint(enabled: boolean): void {
+      geometry.setAttribute('color', enabled ? debugAttribute : cleanAttribute);
+    },
     groundYAt(x: number, z: number): number {
       origin.set(x, bounds.maxY + 500, z);
       raycaster.set(origin, down);

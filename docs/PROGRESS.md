@@ -281,3 +281,13 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
       → run automática → embarque F no Cóndor → subida 4x → skip H →
       desembarque no topo → nova descida. Sem reload/scene swap/teleporte.
       75 FPS constante. Capturas em dev-captures/p9/.
+
+#### P9.5 — El Colorado Fidelity Pass ✅ (2026-09-15)
+- **Fonte da verdade:** `el_colorado.blend` editado à mão é autoritativo (ADR-021); bootstrap congelado (`--force-rebuild`); exporter/validator leem só a cena salva, sem `el_colorado_layout`.
+- **Referências (§4-§9):** 30 frames selecionados (18 app3d + 12 GoPro) com manifest commitável (`tools/blender/reference/`); 8 câmeras `REF_APP3D_*` + 13 âncoras `REF_ANCHOR_*` no .blend; `REFERENCES/{APP3D,GOPRO,TRAIL_MAPS,LANDMARKS}` nunca exportam (checado).
+- **Terreno (§13-§21, §51-§52):** 251.256 tris (densidade local 8 m/4 m em corredores); silhueta do summit sem bolhas + crista dupla; vale de separação + crista no setor leste; costelas e rollovers na face central; de-trench dos corredores; base com grade/ondulação; validator com query BVH por triângulo, flats permitidos (§20: drop ≥ −20 m).
+- **Dressing (§30-§37):** `RESORT_DRESSING` com 10 curvas anotadas (SAFETY/SNOWFENCE/MARKERS/QUEUE/OPENEDGE) → `bake_resort_dressing.py` gera 32 meshes `DRESS_*` no GLB (visual-only; collider segue sendo só TERRAIN_GAME).
+- **Runtime (§38):** tint de dificuldade saiu da neve normal — vive só no F2 (`MeshTerrain.setDebugTint`).
+- **Perf (§45):** 120 FPS (cap) em summit/central/base/leste; GLB 20,7 MB / 251k tris.
+- **Testes:** 188 Vitest ✅ (timeouts de conteúdo ampliados p/ GLB maior) + `test_export_authored.py` prova que o export reflete edição manual (§40); Blender validate/export/report com markers.
+- Auditoria ANTES/DEPOIS e incertezas: `docs/EL_COLORADO_FIDELITY.md`. Capturas: `dev-captures/p9.5/`.

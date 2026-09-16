@@ -264,9 +264,11 @@ export class Renderer {
     this.liftVisuals.get(liftId)?.updateChairs(poses);
   }
 
-  /** F2: in-world mountain debug overlay (centerlines, regions, lift path). */
+  /** F2: in-world mountain debug overlay (centerlines, regions, lift path)
+   *  + difficulty tint on the snow (P9.5 §38 — tint vive só no debug). */
   setMountainDebugView(enabled: boolean): void {
     this.debugView?.setEnabled(enabled);
+    this.meshTerrain?.setDebugTint(enabled);
   }
 
   /** Applies gizmo enable/toggle state (from DebugControls). */

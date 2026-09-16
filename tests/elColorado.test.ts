@@ -18,7 +18,7 @@ import type { PlayerState } from '../src/simulation/state/PlayerState';
  */
 
 describe('P9 §45 — El Colorado (conteúdo real exportado do Blender)', () => {
-  it('A. definition íntegra: 40 pistes, 12 lifts, ids únicos, spawns completos', async () => {
+  it('A. definition íntegra: 40 pistes, 12 lifts, ids únicos, spawns completos', { timeout: 120000 }, async () => {
     const { definition } = await loadElColoradoContent();
     expect(definition.id).toBe('el-colorado');
     expect(definition.pistes).toHaveLength(40);
@@ -52,7 +52,7 @@ describe('P9 §45 — El Colorado (conteúdo real exportado do Blender)', () => 
     }
   });
 
-  it('B. terreno são: finito, summit acima da base, bounds amplos, sem picos catastróficos', async () => {
+  it('B. terreno são: finito, summit acima da base, bounds amplos, sem picos catastróficos', { timeout: 120000 }, async () => {
     const { terrain } = await loadElColoradoContent();
     const { positions } = terrain.collider;
     const { bounds } = terrain;
@@ -71,7 +71,7 @@ describe('P9 §45 — El Colorado (conteúdo real exportado do Blender)', () => 
     expect(Math.abs((bounds.minX + bounds.maxX) / 2)).toBeLessThan(300);
   });
 
-  it('C. tracking enxerga pistas autoradas em pontos da centerline', async () => {
+  it('C. tracking enxerga pistas autoradas em pontos da centerline', { timeout: 120000 }, async () => {
     const { definition } = await loadElColoradoContent();
     const tracker = new PisteTrackingSystem(definition);
     const state = { insideKnownPiste: false, currentPisteId: null as string | null };
@@ -92,7 +92,7 @@ describe('P9 §45 — El Colorado (conteúdo real exportado do Blender)', () => 
     expect(state.insideKnownPiste).toBe(true);
   });
 
-  it('D. lifts: ganho positivo, caminho acima do terreno, embarque/saída resolvem', async () => {
+  it('D. lifts: ganho positivo, caminho acima do terreno, embarque/saída resolvem', { timeout: 120000 }, async () => {
     const { definition, terrain } = await loadElColoradoContent();
     expect(definition.lifts.length).toBeGreaterThan(0);
 
@@ -123,7 +123,7 @@ describe('P9 §45 — El Colorado (conteúdo real exportado do Blender)', () => 
     }
   });
 
-  it('E. conectividade: starts na cabeceira das pistas, exits perto do topo, finishes drenados', async () => {
+  it('E. conectividade: starts na cabeceira das pistas, exits perto do topo, finishes drenados', { timeout: 120000 }, async () => {
     const { definition } = await loadElColoradoContent();
     const nearXZ = (
       a: { x: number; z: number },
@@ -157,7 +157,7 @@ describe('P9 §45 — El Colorado (conteúdo real exportado do Blender)', () => 
     }
   });
 
-  it('F. run+lift por INPUT na montanha real: corre, finaliza, embarca, desembarca', async () => {
+  it('F. run+lift por INPUT na montanha real: corre, finaliza, embarca, desembarca', { timeout: 120000 }, async () => {
     const { definition } = await loadElColoradoContent();
     const tracker = new PisteTrackingSystem(definition);
     const runSystem = new RunSystem(definition);
