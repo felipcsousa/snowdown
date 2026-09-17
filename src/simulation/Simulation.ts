@@ -27,6 +27,19 @@ import { isFiniteVec3, sanitizeVec3 } from './state/Vec3';
 
 export type WorldSetup = (physics: PhysicsWorld) => ArenaHandles;
 
+/**
+ * A discrete player action (press edges). Queued by `applyInput`, drained by
+ * the first tick that runs after the press — exactly-once regardless of how
+ * rendered frames group simulation ticks (P12.1 A).
+ */
+export type DiscreteEventKind = 'jump' | 'skate' | 'interact' | 'liftSpeed' | 'liftSkip';
+
+export interface DiscreteEvent {
+  kind: DiscreteEventKind;
+  /** Seq of the snapshot that carried the edge (debug/replay). */
+  seq: number;
+}
+
 /** Mountain-layer systems, built together when a definition is present. */
 interface MountainSystems {
   pisteTracker: PisteTrackingSystem;
@@ -103,9 +116,16 @@ export class Simulation {
   /** Sim-time deadline each buffered press stays armed (pop / skate). */
   private popArmedUntilSec = -1;
   private skateArmedUntilSec = -1;
-  /** Seq of the snapshot that armed each buffer — one shot per press. */
-  private popPressSeq = -1;
-  private skatePressSeq = -1;
+
+  // --- Discrete events (P12.1 A) ---
+  // Edges are detected at sampling (InputManager) so the snapshot stream stays
+  // self-contained for replay. A rendered frame may run 0..MAX_SUBSTEPS ticks,
+  // so the sim cannot consume edges straight from the latest snapshot: a
+  // multi-tick frame would fire them repeatedly and a 0-tick frame would drop
+  // them. Instead, applyInput ENQUEUES each edge; the first step that runs
+  // DRAINS the queue — every discrete action reaches exactly one tick.
+  private pendingEvents: DiscreteEvent[] = [];
+  private tickEvents: DiscreteEvent[] = [];
   /** Mountain systems; null when no mountain definition was provided. */
   readonly mountainSystems: MountainSystems | null = null;
 
@@ -156,9 +176,19 @@ export class Simulation {
     return this.playerHandle;
   }
 
-  /** Supplies the input for the upcoming steps (the replay record stream). */
+  /**
+   * Supplies the input for the upcoming steps (the replay record stream).
+   * Continuous values are valid for every tick the snapshot feeds; discrete
+   * edges are enqueued and survive until a tick consumes them (0-tick frames
+   * never drop a press).
+   */
   applyInput(input: InputSnapshot): void {
     this.currentInput = input;
+    if (input.jumpPressed) this.pendingEvents.push({ kind: 'jump', seq: input.seq });
+    if (input.skatePressed) this.pendingEvents.push({ kind: 'skate', seq: input.seq });
+    if (input.interactPressed) this.pendingEvents.push({ kind: 'interact', seq: input.seq });
+    if (input.liftSpeedToggle) this.pendingEvents.push({ kind: 'liftSpeed', seq: input.seq });
+    if (input.liftSkipToTop) this.pendingEvents.push({ kind: 'liftSkip', seq: input.seq });
   }
 
   /** Last intent mapped from the input (debug/tests view; do not mutate). */
@@ -175,18 +205,17 @@ export class Simulation {
    * Maps the raw snapshot into the preallocated mode-independent intent.
    * Pop/skate presses go through a SIM-TIME buffer (tuning popBufferMs /
    * skateBufferMs): a press just before landing stays armed and fires on the
-   * first tick the physics can apply it — exactly once per press.
+   * first tick the physics can apply it — exactly once per press (the drained
+   * event queue guarantees the arming itself happens on a single tick).
    */
   private intentFromInput(): SnowboardControlIntent {
     const i = this.currentInput;
     const intent = this.intent;
     const nowSec = this.simTimeSec;
-    if (i.jumpPressed && i.seq !== this.popPressSeq) {
-      this.popPressSeq = i.seq;
+    if (this.hasTickEvent('jump')) {
       this.popArmedUntilSec = nowSec + this.tuning.popBufferMs / 1000;
     }
-    if (i.skatePressed && i.seq !== this.skatePressSeq) {
-      this.skatePressSeq = i.seq;
+    if (this.hasTickEvent('skate')) {
       this.skateArmedUntilSec = nowSec + this.tuning.skateBufferMs / 1000;
     }
 
@@ -218,6 +247,14 @@ export class Simulation {
   /** Advances exactly one fixed tick. */
   step(): void {
     const { curr, prev } = this;
+    // Discrete events drained by the FIRST tick after the press: later ticks
+    // of the same frame see an empty queue (exactly-once), and ticks of a
+    // later frame still see events queued by 0-tick frames (never dropped).
+    const drained = this.pendingEvents;
+    this.pendingEvents = this.tickEvents;
+    this.pendingEvents.length = 0;
+    this.tickEvents = drained;
+
     copySimulationState(prev, curr);
 
     // Snowboard controls only while RIDING; the lift carries the player
@@ -322,12 +359,19 @@ export class Simulation {
   };
 
   private liftCommand(): LiftInput {
-    const i = this.currentInput;
     const c = this.liftScratch;
-    c.interactPressed = i.interactPressed;
-    c.liftSpeedToggle = i.liftSpeedToggle;
-    c.liftSkipToTop = i.liftSkipToTop;
+    c.interactPressed = this.hasTickEvent('interact');
+    c.liftSpeedToggle = this.hasTickEvent('liftSpeed');
+    c.liftSkipToTop = this.hasTickEvent('liftSkip');
     return c;
+  }
+
+  /** True when the drained events of THIS tick include `kind`. */
+  private hasTickEvent(kind: DiscreteEventKind): boolean {
+    for (const event of this.tickEvents) {
+      if (event.kind === kind) return true;
+    }
+    return false;
   }
 
   private zeroIntent(): void {

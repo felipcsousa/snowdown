@@ -93,6 +93,29 @@ Proteção contra spiral of death (`SimulationClock`):
 - sob sobrecarga sustentada, a simulação desacelera (no máximo 5 ticks/frame)
   em vez de explodir o número de passos.
 
+## Eventos discretos x valores contínuos (P12.1)
+
+Um quadro renderizado executa **0..MAX_SUBSTEPS ticks** com o MESMO
+`InputSnapshot` (aplicado uma vez por quadro, antes do loop de ticks). O
+contrato de consumo difere por natureza do campo:
+
+- **Valores contínuos** (eixos, pressões, brake, tuck): valem para todos os
+  ticks alimentados pelo snapshot. A suavização (EMA no `InputManager`) e os
+  modos Simple/Pro não mudam.
+- **Eventos discretos** (`jumpPressed`, `skatePressed`, `interactPressed`,
+  `liftSpeedToggle`, `liftSkipToTop`): `Simulation.applyInput` os ENFILEIRA;
+  o primeiro `step()` que rodar depois do press DRENA a fila. Um evento é
+  entregue a exatamente UM tick — nunca duplicado em quadros multi-tick,
+  nunca perdido em quadros com 0 ticks (permanece na fila até o próximo
+  tick). Presses mantidos não geram repetição (a edge nasce na amostragem);
+  soltar e pressionar de novo gera um novo evento.
+
+As edges continuam calculadas **na amostragem** (stream serializável
+autocontido); a fila existe apenas dentro da `Simulation`, entre
+`applyInput` e o primeiro tick consumidor. Pop/skate mantêm seu buffer de
+sim-time (`popBufferMs`/`skateBufferMs`): o evento arma o buffer uma vez e
+a física o aplica no primeiro tick viável.
+
 ## Determinismo e multiplayer (preparação, ainda sem rede)
 
 - Mesma seed + mesmo stream de `InputSnapshot` ⇒ mesmo estado final

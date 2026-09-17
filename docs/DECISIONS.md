@@ -333,3 +333,28 @@ adicionadas no fim; não reescreva entradas antigas.
   pista deixa de ser exigida (§20 — flats permitidos, drop ≥ −20 m); commits
   do .blend passam a carregar arte acumulada (binário), mitigado por validar
   antes de salvar; P10 troca `DRESS_*` por arte final sem tocar gameplay.
+
+## ADR-022 — Eventos discretos: fila drenada pelo primeiro tick consumidor
+
+- **Status:** aceita (2026-09-17, P12.1)
+- **Contexto:** um quadro renderizado executa 0..5 ticks com o mesmo
+  `InputSnapshot`. Comandos discretos (embarcar lift, alternar velocidade do
+  cabo, skip ao topo, salto, skate) eram lidos direto do snapshot corrente em
+  cada tick: um quadro multi-tick disparava o mesmo press várias vezes (ex.:
+  `liftSpeedToggle` alternava duas vezes e voltava ao valor original) e um
+  quadro com 0 ticks descartava o press antes de qualquer tick consumi-lo.
+  Jump/skate já tinham buffer sim-time com dedup por `seq`; os comandos de
+  lift não tinham proteção nenhuma.
+- **Decisão:** edges continuam nascendo na amostragem (`InputManager`), mas
+  `Simulation.applyInput` ENFILEIRA cada edge; o primeiro `step()` posterior
+  DRENA a fila — cada evento discreto é entregue a exatamente um tick,
+  sobrevive a quadros com 0 ticks e preserva double-taps. Pop/skate mantêm o
+  buffer de sim-time (o evento apenas arma o buffer, uma vez); o dedup por
+  `seq` (`popPressSeq`/`skatePressSeq`) foi removido como código morto.
+  Alternativas descartadas: zerar flags no segundo tick (perde evento em
+  ordens distintas de consumo e em quadros 0-tick), edges calculadas na
+  simulação (quebraria o stream serializável autocontido — ARCHITECTURE.md).
+- **Consequências:** o gameplay discreto fica invariante ao agrupamento
+  quadro→ticks (testado com 1:1, [0,2] e [0,1,2,5]); replay/replay futuro
+  continuam `seed + inputs[] → estados`; `LiftSystem` não muda de assinatura
+  (continua recebendo `LiftInput` booleans por tick).
