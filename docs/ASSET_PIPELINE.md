@@ -11,8 +11,16 @@
 
 ## Componentes
 
-- `AssetManager` — carrega e cacheia por `id`; expõe `loadAll(onProgress)` e
-  `get(id)`. Deliberadamente pequeno até a necessidade real aparecer.
+- `AssetManager` — carrega e cacheia por `id`; expõe `loadAll(onProgress)`
+  (batch, falha aborta) e `load(entry)` (um asset, cache por id — P12.1 D).
+  Loaders por tipo são injetáveis para teste.
+- `createSingleFlightLoader` (P12.1 D) — warm-up do menu e início da partida
+  compartilham UMA operação por recurso (sem cargas concorrentes duplicadas);
+  rejeição limpa o cache para uma tentativa posterior refazer.
+- `loadCharacterByPriority` (P12.1 D) — personagem por prioridade: rigged
+  (skinned) → morphs de pose (preStanced) → rígido; alternativas só são
+  baixadas se a anterior falhar (caminho feliz = 1 fetch); falhas são
+  warnadas, nunca silenciosas; falha total mantém o avatar primitivo.
 - Manifest bootstrap está vazio: a cena inicial é 100% procedural.
 
 ## Plano de evolução

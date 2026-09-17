@@ -54,7 +54,12 @@ import { MountainSession } from '../simulation/session/MountainSession';
 import { classifyEdgeState, type EdgeStateLabel } from '../simulation/tuning/SnowboardTuning';
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
 import { AssetManager } from '../assets/AssetManager';
-import { characterManifest, dreamLibraryManifest } from '../assets/AssetManifest';
+import { dreamLibraryManifest } from '../assets/AssetManifest';
+import {
+  characterAssetManager,
+  loadCharacterByPriority,
+} from '../assets/characterFallback';
+import { createSingleFlightLoader } from '../assets/singleFlight';
 import { extractMeshTerrain, type MeshTerrain } from '../render/mountain/MeshTerrain';
 
 /**
@@ -163,10 +168,16 @@ export class GameApp {
 
   private modeMenu: ModeMenu | null = null;
   private runStarted = false;
-  /** Terrain bundle + Blender library, built while the mode menu is up so
-   *  clicking Play drops straight into the world (P11 dynamic loading). */
-  private dreamPreload: Promise<DreamMountainSource> | null = null;
-  private dreamLibraryPreload: Promise<ThreeGroup | null> | null = null;
+  /** DREAM preload, single-flight (P12.1 D): the menu warm-up and the game
+   *  start share ONE operation per resource — concurrent double loads of the
+   *  same GLB are impossible, and a rejected attempt clears the cache so a
+   *  later call retries instead of replaying the failure forever. */
+  private readonly dreamTerrainOnce = createSingleFlightLoader(
+    async (): Promise<DreamMountainSource> => buildDreamTerrain(),
+  );
+  private readonly dreamLibraryOnce = createSingleFlightLoader(
+    (): Promise<ThreeGroup> => this.loadDreamLibrary(),
+  );
   private readonly onRestartKey = (e: KeyboardEvent): void => {
     if (e.code === 'KeyR' && this.runStarted) {
       // Escape explícito de dev para trocar de modo; o loop da montanha
@@ -195,11 +206,16 @@ export class GameApp {
   /** Pre-run mode selection. The lock is structural: the run's Simulation is
    *  built with the chosen mode and nothing can change it mid-run. */
   showModeMenu(): void {
-    // Preload the default map while the user reads the menu (P11). The
-    // graybox fixture path skips it — its content differs entirely.
+    // Warm up the default map while the user reads the menu (P11). The
+    // graybox fixture path skips it — its content differs entirely. The
+    // same single-flight operation serves the later game start (P12.1 D).
     if (!window.location.hash.includes('graybox')) {
-      this.dreamPreload = Promise.resolve().then(() => buildDreamTerrain());
-      this.dreamLibraryPreload = this.loadDreamLibrary();
+      void this.dreamTerrainOnce().catch((error: unknown) => {
+        console.warn('GameApp: dream terrain warm-up falhou (tenta de novo no Play)', error);
+      });
+      void this.dreamLibraryOnce().catch((error: unknown) => {
+        console.warn('GameApp: dream library warm-up falhou (tenta de novo no Play)', error);
+      });
     }
     this.modeMenu = new ModeMenu(this.container, (mode) => void this.beginRun(mode));
   }
@@ -229,11 +245,12 @@ export class GameApp {
     this.renderer = new Renderer(this.container);
     this.resultOverlay = new ResultOverlay(this.container);
 
-    // Character GLB loads in parallel with the mountain bundle; on failure the
-    // primitive fallback rider stays (avatar contract is unaffected). The DREAM
-    // library (Blender-authored templates) loads the same way.
+    // Character GLB loads in parallel with the mountain bundle; the priority
+    // chain keeps the primitive fallback rider on total failure (avatar
+    // contract is unaffected). The DREAM library shares the menu's
+    // single-flight preload (P12.1 D) — never a second concurrent load.
     const characterLoad = this.loadCharacter();
-    const dreamLibraryLoad = useGraybox ? null : this.loadDreamLibrary();
+    const dreamLibraryLoad = useGraybox ? null : this.dreamLibraryOnce();
 
     let worldSetup: WorldSetup;
     let definition: MountainDefinition;
@@ -244,7 +261,7 @@ export class GameApp {
       worldSetup = createGrayboxMountainWorld(graybox);
     } else {
       document.title = 'STG:dream-await-bundle';
-      const bundle = this.dreamPreload ? await this.dreamPreload : buildDreamTerrain();
+      const bundle = await this.dreamTerrainOnce();
       document.title = 'STG:dream-extract';
       definition = bundle.definition;
       this.meshTerrain = extractMeshTerrain(
@@ -350,26 +367,17 @@ export class GameApp {
     this.rafHandle = requestAnimationFrame(this.frame);
   }
 
-  /** Loads the user-provided rigid rider GLB via the manifest (low-poly pass).
-   *  Prefers the pose-enriched variant (base + carve/brake/skate morphs). */
+  /** Character GLB via the priority chain (P12.1 D): prefers the rigged
+   *  model, fetches alternatives ONLY on failure, keeps the primitive avatar
+   *  when nothing loads. */
   private async loadCharacter(): Promise<void> {
     // Capture the renderer this load belongs to; dispose() during the await
     // must not race the attach (nowhere to attach → nothing to do).
     const renderer = this.renderer;
     if (!renderer) return;
-    try {
-      const assets = new AssetManager(characterManifest);
-      await assets.loadAll();
-      const explorer = assets.get('character-explorer');
-      if (explorer) {
-        renderer.setCharacterModel(explorer as ThreeGroup, { skinned: true });
-        return;
-      }
-      const poses = assets.get('character-poses');
-      const model = (poses ?? assets.get('character-snowboarder')) as ThreeGroup;
-      renderer.setCharacterModel(model, poses ? { preStanced: true } : undefined);
-    } catch (error) {
-      console.warn('GameApp: rider GLB failed to load; keeping primitive avatar', error);
+    const attach = await loadCharacterByPriority(characterAssetManager());
+    if (attach) {
+      renderer.setCharacterModel(attach.model as ThreeGroup, attach);
     }
   }
 

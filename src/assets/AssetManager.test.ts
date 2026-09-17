@@ -20,4 +20,45 @@ describe('AssetManager', () => {
     await manager.loadAll((loaded, total) => progress.push([loaded, total]));
     expect(progress).toHaveLength(0); // manifesto vazio: nenhum callback
   });
+
+  it('load(entry): carrega um único asset sem tocar nos outros (P12.1 D)', async () => {
+    const calls: string[] = [];
+    const manager = new AssetManager(
+      [
+        { id: 'a', type: 'glb', url: 'a.glb' },
+        { id: 'b', type: 'glb', url: 'b.glb' },
+      ],
+      {
+        loadGlb: async (url) => {
+          calls.push(url);
+          return { name: url } as never;
+        },
+      },
+    );
+    const asset = await manager.load({ id: 'a', type: 'glb', url: 'a.glb' });
+    expect(calls).toEqual(['a.glb']); // b.glb nunca foi buscado
+    expect(manager.has('a')).toBe(true);
+    expect(manager.has('b')).toBe(false);
+    expect(await manager.load({ id: 'a', type: 'glb', url: 'a.glb' })).toBe(asset); // cache
+  });
+
+  it('loadAll mantém o contrato batch (ordem, cache por id, falha aborta)', async () => {
+    const calls: string[] = [];
+    const manager = new AssetManager(
+      [
+        { id: 'j1', type: 'json', url: '1.json' },
+        { id: 'j2', type: 'json', url: '2.json' },
+      ],
+      {
+        loadJson: async (url) => {
+          calls.push(url);
+          if (url === '2.json') throw new Error('boom');
+          return { ok: true } as never;
+        },
+      },
+    );
+    await expect(manager.loadAll()).rejects.toThrow('boom');
+    expect(calls).toEqual(['1.json', '2.json']);
+    expect(manager.has('j1')).toBe(true); // o que veio antes da falha fica disponível
+  });
 });

@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import type * as THREE from 'three';
 
 /** Overview fog range (F5): the overview camera sits kilometers from the
  *  massif, so the near fog band must be pushed out to see the whole thing. */
