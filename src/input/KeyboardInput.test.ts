@@ -58,6 +58,23 @@ describe('KeyboardInput — latch de borda (tap entre samples nunca se perde)', 
     expect(second.interact).toBe(false);
   });
 
+  it('tap de G/H (controles de lift) entre samples também reporta um press (P12.1 A)', () => {
+    // Encontrado no smoke browser: keydown→keyup no mesmo task da página
+    // (entre duas amostras rAF) sumia por completo — o latch só cobria
+    // jump/skate/interact.
+    const { input, target } = makeInput();
+    target.press('KeyG');
+    target.release('KeyG');
+    target.press('KeyH');
+    target.release('KeyH');
+    const first = input.sample();
+    expect(first.liftSpeedToggle).toBe(true);
+    expect(first.liftSkipToTop).toBe(true);
+    const second = input.sample();
+    expect(second.liftSpeedToggle).toBe(false); // uma vez só
+    expect(second.liftSkipToTop).toBe(false);
+  });
+
   it('keydown com e.repeat (auto-repeat do SO) não relança a borda', () => {
     const { input, target } = makeInput();
     target.press('Space');
