@@ -7,14 +7,13 @@ import { WindAudio } from '../render/feedback/WindAudio';
 import { SpeedLines } from '../render/feedback/SpeedLines';
 import { detectImpact } from '../render/feedback/feedbackSettings';
 import { PerformanceMonitor } from '../diagnostics/PerformanceMonitor';
-import { DebugOverlay, type DebugRow } from '../diagnostics/DebugOverlay';
+import { DebugOverlay } from '../diagnostics/DebugOverlay';
 import { DebugControls } from '../diagnostics/DebugControls';
 import { downloadTelemetryJson } from '../diagnostics/telemetryDownload';
 import { Hud } from '../ui/Hud';
 import { Minimap, type MinimapPath } from '../ui/Minimap';
 import { ModeMenu } from '../ui/ModeMenu';
 import { ResultOverlay } from '../ui/ResultOverlay';
-import { formatRunTime } from '../ui/format';
 import {
   DEFAULT_SEED,
   FIXED_DT,
@@ -42,16 +41,19 @@ import * as THREE from 'three';
 import type { Group as ThreeGroup } from 'three';
 import {
   regionById,
-  regionContains,
   spawnById,
   type MountainDefinition,
   type RegionDefinition,
 } from '../simulation/mountain/MountainDefinition';
+import {
+  buildDebugRows,
+  buildHudData,
+  type HudViewContext,
+} from '../ui/hudViewModel';
 import { createGrayboxMountainWorld } from '../simulation/mountain/graybox/grayboxWorld';
 import { terrainHeightAt } from '../simulation/mountain/TerrainGrid';
 import { createMeshMountainWorld } from '../simulation/mountain/loader/MeshMountainWorld';
 import { MountainSession } from '../simulation/session/MountainSession';
-import { classifyEdgeState, type EdgeStateLabel } from '../simulation/tuning/SnowboardTuning';
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
 import { AssetManager } from '../assets/AssetManager';
 import { dreamLibraryManifest } from '../assets/AssetManifest';
@@ -100,21 +102,6 @@ function bakeTowerColliders(definition: MountainDefinition): TrimeshDesc | null 
 function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[] {  return definition.lifts
     .map((lift) => regionById(definition, lift.boardingRegionId))
     .filter((region): region is RegionDefinition => region !== null);
-}
-
-/** Single per-frame classification shared by HUD and debug overlay. */
-function edgeLabelOf(player: {
-  grounded: boolean;
-  velocity: { x: number; y: number; z: number };
-  board: { edgeAngleDeg: number; slipAngleDeg: number; skidRatio: number };
-}): EdgeStateLabel {
-  return classifyEdgeState(
-    player.grounded,
-    Math.hypot(player.velocity.x, player.velocity.z),
-    Math.abs(player.board.edgeAngleDeg),
-    player.board.slipAngleDeg,
-    player.board.skidRatio,
-  );
 }
 
 /**
@@ -499,80 +486,44 @@ export class GameApp {
     this.speedLines?.update(this.debugControls.feedback.speedLines, speedKmh, frameDeltaSec);
 
     // --- UI ---
-    this.edgeLabel = edgeLabelOf(this.simulation!.state.player);
-    this.hud.update(this.hudData());
+    const hudCtx = this.hudViewContext();
+    this.hud.update(buildHudData(hudCtx));
     if (this.debugOverlay.isVisible) {
-      this.debugOverlay.update(this.debugRows());
+      this.debugOverlay.update(buildDebugRows(hudCtx));
     }
   };
-
-  private edgeLabel: EdgeStateLabel = { label: 'GLIDE', tone: 'info' };
-
-  /** Contextual center-bottom prompt (boarding, lift ride). */
-  private promptText(): string {
-    const state = this.simulation!.state;
-    switch (state.transport.status) {
-      case 'LIFT_BOARDING':
-        return 'CHAIRLIFT · boarding…';
-      case 'ON_LIFT':
-        return `CHAIRLIFT · ${state.transport.speedScale}x · G speed · H skip to top`;
-      case 'DISEMBARKING':
-        return '';
-      case 'RIDING': {
-        const p = state.player.position;
-        const inZone = this.boardingZones.some((zone) => regionContains(zone, p.x, p.z));
-        return inZone ? 'CHAIRLIFT · press F to board' : '';
-      }
-    }
-  }
 
   /** Boarding zones of all lifts, resolved once at start (HUD prompt). */
   private boardingZones: RegionDefinition[] = [];
   private meshTerrain: MeshTerrain | null = null;
 
-  private hudData() {
-    const state = this.simulation!.state;
-    const p = state.player;
-    const run = state.run;
-    // Single run-time definition (P12.1 B): ridden ticks × fixedDt — the
-    // same value RunStats.timeSec carries and the result overlay shows
-    // (transport ticks never count; aborted runs show no time).
-    const runSec =
-      run.status === 'RUNNING' || run.status === 'FINISHED' ? run.elapsedTicks * FIXED_DT : 0;
-    const pisteLine = state.piste.insideKnownPiste
-      ? `${state.piste.currentPisteId?.toUpperCase()} · ${state.piste.distanceFromCenterline.toFixed(0)} m`
-      : state.piste.nearestPisteId
-        ? `OFF-PISTE · near ${state.piste.nearestPisteId.toUpperCase()} · ${state.piste.distanceFromCenterline.toFixed(0)} m`
-        : 'OFF-PISTE';
-    const speedKmh = Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z) * 3.6;
-    const runLine =
-      run.status === 'IDLE'
-        ? '—'
-        : run.status === 'ABORTED'
-          ? `#${run.index} · interrompida (lift)`
-          : `#${run.index} · ${formatRunTime(runSec)}${run.status === 'FINISHED' ? ' ✓' : ''}`;
+  /** Plain-data snapshot handed to the pure HUD view-model (its interface
+   *  is the test surface — see src/ui/hudViewModel.test.ts). */
+  private hudViewContext(): HudViewContext {
+    const renderer = this.renderer!;
     return {
-      fps: this.perf.fps,
-      tick: state.tick,
-      elapsedSec: state.tick * FIXED_DT,
-      fixedDtMs: FIXED_DT * 1000,
-      accumulatorMs: this.clock.accumulatorSec * 1000,
-      alpha: this.clock.alpha,
-      position: p.position,
-      speedKmh,
-      grounded: p.grounded,
-      edgeState: this.edgeLabel.label,
-      edgeStateTone: this.edgeLabel.tone,
-      condition: p.condition,
-      conditionTone: (p.condition === 'RIDING'
-        ? 'good'
-        : p.condition === 'RECOVERING'
-          ? 'warn'
-          : 'bad') as 'good' | 'warn' | 'bad' | 'info',
-      mode: this.controlMode,
-      pisteLine,
-      runLine,
-      prompt: this.promptText(),
+      state: this.simulation!.state,
+      session: this.session.snapshot,
+      perf: {
+        fps: this.perf.fps,
+        frameMsAvg: this.perf.frameMsAvg,
+        frameMsMax: this.perf.frameMsMax,
+        lastSimSteps: this.perf.lastSimSteps,
+        lastSimMs: this.perf.lastSimMs,
+      },
+      clock: { alpha: this.clock.alpha, accumulatorSec: this.clock.accumulatorSec },
+      controlMode: this.controlMode,
+      assistTurnStabilization: this.simulation!.assist.turnStabilization,
+      boardingZones: this.boardingZones,
+      renderInfo: {
+        calls: renderer.renderInfo.render.calls,
+        triangles: renderer.renderInfo.render.triangles,
+      },
+      camera: { fovDeg: renderer.cameraInfo.fovDeg, rollDeg: renderer.cameraInfo.rollDeg },
+      physicsName: this.physics?.name ?? null,
+      telemetrySamples: this.recorder.length,
+      feedbackDescription: this.debugControls.describeFeedback(),
+      gizmosDescription: this.debugControls.describe(),
     };
   }
 
@@ -585,96 +536,5 @@ export class GameApp {
       lateral: player.boardLateral,
       steering: this.lastInput ? desiredDirection(this.lastInput) : null,
     };
-  }
-
-  private debugRows(): DebugRow[] {
-    const state = this.simulation!.state;
-    const p = state.player;
-    const info = this.renderer!.renderInfo.render;
-    const speed = Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z);
-    const fmtVec = (v: { x: number; y: number; z: number }) =>
-      `${v.x.toFixed(2)}, ${v.y.toFixed(2)}, ${v.z.toFixed(2)}`;
-    const session = this.session.snapshot;
-
-    return [
-      { label: 'FPS', value: `${this.perf.fps}` },
-      {
-        label: 'FRAME TIME',
-        value: `avg ${this.perf.frameMsAvg.toFixed(2)}ms / max ${this.perf.frameMsMax.toFixed(2)}ms`,
-      },
-      {
-        label: 'TICK',
-        value: `${state.tick} @ ${SIMULATION_HZ} Hz`,
-      },
-      {
-        label: 'STEPS/FRAME',
-        value: `${this.perf.lastSimSteps} (${this.perf.lastSimMs.toFixed(2)}ms)`,
-      },
-      { label: 'EDGE STATE', value: this.edgeLabel.label, tone: this.edgeLabel.tone },
-      {
-        label: 'MODE',
-        value: `${this.controlMode.toUpperCase()} · stab ${this.simulation!.assist.turnStabilization.toFixed(2)}`,
-      },
-      {
-        label: 'RUN',
-        value: `${state.run.status} #${state.run.index} · ${state.run.elapsedTicks} ticks`,
-      },
-      {
-        label: 'PISTE',
-        value: `${state.piste.currentPisteId ?? 'off-piste'} · near ${state.piste.nearestPisteId ?? '—'} · ${Number.isFinite(state.piste.distanceFromCenterline) ? state.piste.distanceFromCenterline.toFixed(1) + ' m' : '∞'}`,
-      },
-      {
-        label: 'TRANSPORT',
-        value: `${state.transport.status}${state.transport.liftId ? ` · ${state.transport.liftId}` : ''} · ${state.transport.speedScale}x`,
-      },
-      {
-        label: 'SESSION',
-        value: `${session.runs.length} runs · ${session.liftsTaken.length} lifts · F2 debug map`,
-      },
-      {
-        label: 'CAM',
-        value: `${this.renderer!.cameraInfo.fovDeg.toFixed(1)}° fov · roll ${this.renderer!.cameraInfo.rollDeg.toFixed(1)}°`,
-      },
-      { label: 'FEEDBACK', value: this.debugControls.describeFeedback() },
-      { label: 'VEL (m/s)', value: fmtVec(p.velocity) },
-      { label: 'SPEED', value: `${(speed * 3.6).toFixed(1)} km/h (${speed.toFixed(2)} m/s)` },
-      {
-        label: 'BOARD HEAD',
-        value: `${p.board.boardHeadingDeg.toFixed(0)}°`,
-      },
-      {
-        label: 'VEL HEAD',
-        value: `${p.board.velocityHeadingDeg.toFixed(0)}°`,
-      },
-      { label: 'SLIP', value: `${p.board.slipAngleDeg.toFixed(1)}°` },
-      { label: 'GROUNDED', value: p.grounded ? 'sim' : 'não' },
-      { label: 'RIDER', value: `${p.condition} · authority ${p.controlAuthority.toFixed(2)}` },
-      { label: 'ROUGHNESS', value: p.surfaceRoughness.toFixed(2) },
-      { label: 'SKATE CD', value: `${p.skateCooldownSec.toFixed(2)} s` },
-      { label: 'GND NORMAL', value: fmtVec(p.groundNormal) },
-      { label: 'GND POINT', value: fmtVec(p.groundPoint) },
-      {
-        label: 'DIST GND',
-        value: Number.isFinite(p.distanceFromGround) ? `${p.distanceFromGround.toFixed(2)} m` : '∞',
-      },
-      { label: 'SLOPE', value: `${p.slopeAngleDeg.toFixed(1)}°` },
-      {
-        label: 'EDGE',
-        value: `${p.board.edgeSide} ${p.board.edgeAngleDeg.toFixed(1)}° · pressão ${p.board.edgePressure.toFixed(2)}`,
-      },
-      { label: 'GRIP', value: `${p.board.grip.toFixed(2)}` },
-      { label: 'SKID RATIO', value: p.board.skidRatio.toFixed(2) },
-      {
-        label: 'TURN RADIUS',
-        value: p.board.turnRadius > 0 ? `${p.board.turnRadius.toFixed(1)} m` : '—',
-      },
-      { label: 'AIRTIME', value: `${p.airtimeSec.toFixed(2)} s` },
-      { label: 'TELEMETRY', value: `${this.recorder.length} amostras · F9 exporta JSON` },
-      { label: 'GIZMOS', value: `F4 · ${this.debugControls.describe()}` },
-      {
-        label: 'RENDER',
-        value: `${info.calls} calls · ${info.triangles} tris · ${this.physics?.name ?? '—'}`,
-      },
-    ];
   }
 }
