@@ -14,6 +14,7 @@ import { SnowboarderAvatar } from './objects/SnowboarderAvatar';
 import { ChaseCamera, type CollisionProbe } from './cameras/ChaseCamera';
 import { DebugGizmos, type DebugGizmoData, type DebugGizmoToggles } from './debug/DebugGizmos';
 import { addSky, HORIZON_COLOR, SUN_DIR, type Sky } from './SkyDome';
+import { FogRestore } from './fogRestore';
 import { updateHorizonMaterials } from './mountain/HorizonMaterial';
 import { buildPisteMarkers } from './mountain/PisteMarkers';
 import { addCumulusField, type CumulusField } from './mountain/CloudSea';
@@ -66,6 +67,8 @@ export class Renderer {
   private debugView: MountainDebugView | null = null;
   private overviewCamera: THREE.PerspectiveCamera | null = null;
   private overviewEnabled = false;
+  /** Idempotent F5 fog save/restore (P12.1 C) — see fogRestore.ts. */
+  private readonly fogRestore: FogRestore;
   private pisteMarkers: THREE.Group | null = null;
   private cloudSea: CumulusField | null = null;
   private readonly spray = new SnowSpray();
@@ -99,6 +102,7 @@ export class Renderer {
     // Keep sun/exposure fixed; indirect sky and snow bounce keep occluded
     // snow blue-white instead of charcoal without flattening cast shadows.
     this.scene.fog = new THREE.Fog(HORIZON_COLOR.getHex(), 650, 7200);
+    this.fogRestore = new FogRestore(this.scene.fog as THREE.Fog);
     // r41: ambient pulled down (env 0.62->0.52, hemi 1.55->1.2) so occluded
     // faces model against the lit slope; SnowMaterial lifts the albedo to
     // keep sunlit snow high-key.
@@ -338,40 +342,33 @@ export class Renderer {
   }
 
   /** Overrides the mist band for maps that want a tighter horizon (dream).
-   *  Seeds fogNear/fogFar so the overview toggle still restores this range. */
+   *  Applies to the live fog (when the normal camera is active) AND re-stashes
+   *  the pair the overview toggle restores — a legit normal-camera change must
+   *  survive an F5 round trip (P12.1 C). */
   setFogRange(near: number, far: number): void {
     const fog = this.scene.fog;
     if (!(fog instanceof THREE.Fog)) return;
-    this.fogNear = near;
-    this.fogFar = far;
-    fog.near = near;
-    fog.far = far;
+    this.fogRestore.stashRange(near, far);
+    if (!this.fogRestore.isEnabled) {
+      fog.near = near;
+      fog.far = far;
+    }
   }
 
   /** Toggles the dev overview camera (does not touch the chase camera).
-   *  Pushes the fog with it: the overview sits kilometers away from the massif. */
+   *  Pushes the fog with it: the overview sits kilometers away from the
+   *  massif. Idempotent (P12.1 C): called every frame, acts only on real
+   *  transitions — the original fog range is saved once on entry and
+   *  restored verbatim on exit. */
   setOverviewCamera(enabled: boolean): void {
-    this.overviewEnabled = enabled;
     const camera = this.overviewCamera;
-    if (enabled && camera) {
+    if (enabled && camera && !this.overviewEnabled) {
       camera.aspect = this.containerSize.width / this.containerSize.height;
       camera.updateProjectionMatrix();
     }
-    const fog = this.scene.fog;
-    if (fog instanceof THREE.Fog) {
-      if (enabled) {
-        this.fogNear = fog.near;
-        this.fogFar = fog.far;
-        fog.near = 2500;
-        fog.far = 16000;
-      } else if (this.fogFar > 0) {
-        fog.near = this.fogNear;
-        fog.far = this.fogFar;
-      }
-    }
+    this.overviewEnabled = enabled;
+    this.fogRestore.setEnabled(enabled);
   }
-  private fogNear = 0;
-  private fogFar = 0;
 
   /** Per-frame chair sync (simulation poses, same order/count). Distance-gated
    *  against the last interpolated player position (one frame stale — fine at
