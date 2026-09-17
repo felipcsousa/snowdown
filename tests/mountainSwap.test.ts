@@ -90,8 +90,12 @@ function scriptedLoop(definition: MountainDefinition, seedPiste: number): LoopTr
   const pisteB = definition.pistes[1 - seedPiste]!;
   const midB = pisteB.centerline[pisteB.centerline.length - 1]!;
   stepTo(midB.x, midB.z);
-  // 5. finish comum
-  const finish = definition.regions.find((r) => r.kind === 'run-finish')!;
+  // 5. finish válido PARA A LARGADA em questão (P12.1 B: chegada
+  //    incompatível não conclui — o script pede a chegada associada)
+  const finishId = startA.finishRegionIds?.[0];
+  const finish = finishId
+    ? definition.regions.find((r) => r.id === finishId)!
+    : definition.regions.find((r) => r.kind === 'run-finish')!;
   stepTo(finish.position.x, finish.position.z);
   trace.completedRuns = runSystem.completed.length;
   trace.routeTypes = runSystem.completed[0]?.route.map((segment) => segment.type) ?? [];

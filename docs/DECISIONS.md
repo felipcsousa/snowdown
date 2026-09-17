@@ -358,3 +358,33 @@ adicionadas no fim; não reescreva entradas antigas.
   quadro→ticks (testado com 1:1, [0,2] e [0,1,2,5]); replay/replay futuro
   continuam `seed + inputs[] → estados`; `LiftSystem` não muda de assinatura
   (continua recebendo `LiftInput` booleans por tick).
+
+## ADR-023 — Integridade da corrida: associação explícita largada→chegadas; lift interrompe
+
+- **Status:** aceita (2026-09-17, P12.1)
+- **Contexto:** o RunSystem aceitava QUALQUER `run-finish` para qualquer
+  corrida (associação implícita por convenção de nomes/ordem); embarcar no
+  lift pausava as stats mas mantinha a run RUNNING — a posição de referência
+  do integrador de distância ficava pré-embarque, inflando distância/desnível
+  no primeiro tick pós-desembarque; e o HUD calculava tempo de corrida como
+  `finishTick − startTick` enquanto stats/result usavam ticks rideados
+  (definições divergentes). O MOUNTAIN_SYSTEM.md §"Uma run ≠ uma piste" já
+  dizia "embarcar cancela a run" — o código divergia do contrato.
+- **Decisão:** (1) `RegionDefinition.finishRegionIds` — associação explícita
+  run-start → chegadas válidas, obrigatória e validada no construtor do
+  RunSystem (lista vazia ou id pendulado = erro de autoria); o pipeline
+  Blender ganha `finish_region_ids` (gameplay.json) e o El Colorado de
+  referência foi autorado por drena de centerline (tail ≤ 150 m da chegada;
+  largadas sem drena clara mantêm todas as chegadas, dívida de autoria de
+  mapa descartado). (2) Status `ABORTED`: o primeiro tick com o corpo nas
+  mãos do transporte interrompe a run — nunca vira completed/sessão; nova
+  corrida parte de uma largada válida pós-desembarque (reset total de
+  stats/rota/referência). (3) Tempo de corrida = `elapsedTicks × fixedDt`
+  em TODOS os consumidores (HUD, stats, overlay). Alternativa descartada:
+  pausar e atualizar a referência no embarque (mantinha ambiguidade de
+  "corrida de qual descida" ao desmontar em outra região da montanha).
+- **Consequências:** travessia por gate incompatível não conclui corrida (a
+  exploração off-piste e multi-pista segue livre — só o gate é seletivo);
+  transporte nunca contamina distância/desnível/velocidade máx/tempo;
+  `mountainSwap` e o teste de pausa antigo foram atualizados para o novo
+  contrato; runs concluídas permanecem imutáveis (garantido por teste).

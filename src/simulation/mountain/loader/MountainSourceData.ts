@@ -47,6 +47,9 @@ export interface MountainSourceRegion {
   /** Single point, Blender coords. */
   position: number[];
   radius: number;
+  /** P12.1 B (run-start only): ids of the run-finish regions that may
+   *  complete a run begun here — required by RunSystem. */
+  finish_region_ids?: string[];
 }
 
 export interface MountainSourceSpawn {

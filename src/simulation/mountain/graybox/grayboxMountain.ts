@@ -210,21 +210,31 @@ const REGIONS: RegionDefinition[] = [
   // Starts no leque superior (z≈−200, sobre os corredores, ~40 m ABAIXO do
   // pátio de desembarque): a descida natural de quem sai do lift cruza uma
   // start region — escolha espacial das três linhas no mesmo leque.
+  // Associação explícita largada → chegada (P12.1 B): cada linha só conclui
+  // no seu próprio gate da bacia.
   {
     id: GRAYBOX_IDS.startBlueA,
     kind: 'run-start',
     position: { x: -245, y: 0, z: -200 },
     radius: 24,
+    finishRegionIds: [GRAYBOX_IDS.finishBlue],
   },
-  { id: GRAYBOX_IDS.startRedA, kind: 'run-start', position: { x: -49, y: 0, z: -200 }, radius: 24 },
+  {
+    id: GRAYBOX_IDS.startRedA,
+    kind: 'run-start',
+    position: { x: -49, y: 0, z: -200 },
+    radius: 24,
+    finishRegionIds: [GRAYBOX_IDS.finishRed],
+  },
   {
     id: GRAYBOX_IDS.startBlackA,
     kind: 'run-start',
     position: { x: 233, y: 0, z: -260 },
     radius: 26,
+    finishRegionIds: [GRAYBOX_IDS.finishBlack],
   },
-  // Três zonas de finish (uma por linha) — RunSystem finaliza em qualquer
-  // run-finish; da bacia da base patina-se até o lift.
+  // Três zonas de finish (uma por linha); da bacia da base patina-se até o
+  // lift para outra voltada.
   {
     id: GRAYBOX_IDS.finishBlue,
     kind: 'run-finish',

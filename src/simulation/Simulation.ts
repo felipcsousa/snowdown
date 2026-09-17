@@ -341,8 +341,8 @@ export class Simulation {
         }
         // BOARDING: nothing is reset. A fall penalty SURVIVES boarding (the
         // transport kinematics keep the body safe), so the rider dismounts
-        // still owing the recovery — and mid-run stats stay owned by
-        // RunSystem's riding flag instead of a forced status change.
+        // still owing the recovery — and a RUNNING run is ABORTED by
+        // RunSystem on the first transport-owned tick (P12.1 B).
       }
       if (!ridingNow) {
         // Suspended above the ground: not real airtime.

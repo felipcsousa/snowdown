@@ -21,16 +21,24 @@ export interface CompletedRun {
  * Run state machine + per-tick stat accumulation (P7 §10–12). Runs inside
  * Simulation.step: everything is tick-based — never wall-clock. Stats freeze
  * at FINISHED; the player keeps riding physically (§11).
+ *
+ * P12.1 B: a run started at region S may only finish in the regions listed
+ * in S.finishRegionIds (explicit association, validated at construction);
+ * crossing any other run-finish leaves it RUNNING. Boarding a lift (any
+ * transport-owned tick while RUNNING) ABORTS the run — transport is not
+ * descent, and the aborted run never reaches `completed`.
  */
 export class RunSystem {
   /** Finished runs awaiting consumption by the app layer (session + overlay). */
   readonly completed: CompletedRun[] = [];
 
   private readonly startRegions: RegionDefinition[];
-  private readonly finishRegions: RegionDefinition[];
+  private readonly finishByStart = new Map<string, RegionDefinition[]>();
   private readonly definition: MountainDefinition;
   private readonly route = new RunRouteTracker();
   private stats: RunStats = createRunStats();
+  /** Finish regions valid for the run in progress (set at startRun). */
+  private activeFinishRegions: RegionDefinition[] = [];
   private lastX = 0;
   private lastY = 0;
   private lastZ = 0;
@@ -38,16 +46,38 @@ export class RunSystem {
   constructor(definition: MountainDefinition) {
     this.definition = definition;
     this.startRegions = definition.regions.filter((region) => region.kind === 'run-start');
-    this.finishRegions = definition.regions.filter((region) => region.kind === 'run-finish');
+    const finishById = new Map(
+      definition.regions
+        .filter((region) => region.kind === 'run-finish')
+        .map((region) => [region.id, region] as const),
+    );
+    for (const region of definition.regions) {
+      if (region.kind !== 'run-start') continue;
+      const ids = region.finishRegionIds ?? [];
+      if (ids.length === 0) {
+        throw new Error(
+          `RunSystem: start region "${region.id}" sem finishRegionIds (associação explícita é obrigatória)`,
+        );
+      }
+      const finishes: RegionDefinition[] = [];
+      for (const id of ids) {
+        const finish = finishById.get(id);
+        if (!finish) {
+          throw new Error(`RunSystem: start region "${region.id}" referencia chegada ausente "${id}"`);
+        }
+        finishes.push(finish);
+      }
+      this.finishByStart.set(region.id, finishes);
+    }
   }
 
   /**
    * @param run mutable RunState living in SimulationState (prev/curr share it
    *        logically; scalars are copied by copyState)
    * @param riding false while the transport owns the body (boarding hold, ON
-   *        LIFT, disembark tick): stats/route pause — a chairlift is not a
-   *        descent — but the run itself stays RUNNING so finishing after the
-   *        dismount still works when geographically valid.
+   *        LIFT, disembark tick): a RUNNING run is ABORTED there — transport
+   *        is not descent (P12.1 B). Aborted runs are not recorded; the next
+   *        run starts by reaching a valid run-start again.
    */
   update(
     run: RunState,
@@ -58,16 +88,25 @@ export class RunSystem {
     dt: number,
     riding = true,
   ): void {
+    if (!riding && run.status === 'RUNNING') {
+      this.abortRun(run);
+      return;
+    }
     if (riding && run.status === 'RUNNING') {
       this.accumulate(run, prev, curr, dt);
       this.route.push(tracking);
     }
 
-    if (run.status !== 'RUNNING' && this.insideAny(this.startRegions, curr)) {
-      this.startRun(run, curr, tick, tracking);
-      return;
+    // Starts need the body back (post-dismount): a start region overlapping a
+    // boarding hold must not spawn a run the next lift tick would abort.
+    if (riding && run.status !== 'RUNNING') {
+      const startHit = this.findInside(this.startRegions, curr);
+      if (startHit) {
+        this.startRun(run, curr, tick, tracking, startHit);
+        return;
+      }
     }
-    if (run.status === 'RUNNING' && this.insideAny(this.finishRegions, curr)) {
+    if (run.status === 'RUNNING' && this.findInside(this.activeFinishRegions, curr)) {
       this.finishRun(run, tick);
     }
   }
@@ -77,18 +116,33 @@ export class RunSystem {
     curr: Readonly<PlayerState>,
     tick: number,
     tracking: Readonly<PisteTracking>,
+    startRegion: RegionDefinition,
   ): void {
     run.status = 'RUNNING';
     run.index += 1;
     run.startTick = tick;
     run.finishTick = 0;
     run.elapsedTicks = 0;
+    this.activeFinishRegions = this.finishByStart.get(startRegion.id) ?? [];
     this.stats = createRunStats();
     this.route.reset();
     this.route.push(tracking);
     this.lastX = curr.position.x;
     this.lastY = curr.position.y;
     this.lastZ = curr.position.z;
+  }
+
+  /**
+   * Transport took over the body mid-run (P12.1 B): the run ends WITHOUT
+   * being recorded — chairlift distance/vertical/speed were never descent
+   * stats, and the disembark teleport must not feed the distance integrator
+   * (lastX/Y/Z of a NEW run are seeded at its own start).
+   */
+  private abortRun(run: RunState): void {
+    run.status = 'ABORTED';
+    run.finishTick = 0;
+    run.elapsedTicks = 0;
+    this.activeFinishRegions = [];
   }
 
   private accumulate(
@@ -142,13 +196,19 @@ export class RunSystem {
     });
   }
 
-  private insideAny(regions: RegionDefinition[], curr: Readonly<PlayerState>): boolean {
+  private findInside(
+    regions: readonly RegionDefinition[],
+    curr: Readonly<PlayerState>,
+  ): RegionDefinition | null {
     const { x, y, z } = curr.position;
     // A trigger only fires on real contact: the rider must be grounded, or
     // (for regions that author an optional Y band) inside that band. Without
     // it, flying OVER the volume would start/finish a run from the air.
-    return regions.some(
-      (region) => regionContains(region, x, z) && (curr.grounded || regionContainsY(region, y)),
-    );
+    for (const region of regions) {
+      if (regionContains(region, x, z) && (curr.grounded || regionContainsY(region, y))) {
+        return region;
+      }
+    }
+    return null;
   }
 }

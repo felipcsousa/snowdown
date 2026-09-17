@@ -118,6 +118,7 @@ const FALL_MOUNTAIN: MountainDefinition = {
       // stats de queda/airtime não teriam dono.
       minY: 10,
       maxY: 20,
+      finishRegionIds: ['finish'],
     },
     // finish além do ponto de pouso: o run só termina DEPOIS do impacto
     { id: 'finish', kind: 'run-finish', position: { x: 0, y: 0, z: -16 }, radius: 4 },

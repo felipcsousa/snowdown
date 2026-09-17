@@ -170,7 +170,10 @@
         205.0,
         488.372
       ],
-      "radius": 30.0
+      "radius": 30.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_west"
+      ]
     },
     {
       "id": "RUN_START_condor_top",
@@ -180,7 +183,13 @@
         -490.0,
         963.598
       ],
-      "radius": 32.0
+      "radius": 32.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_east",
+        "RUN_FINISH_base_main",
+        "RUN_FINISH_base_west",
+        "RUN_FINISH_las_zorras"
+      ]
     },
     {
       "id": "RUN_START_copa_base",
@@ -190,7 +199,10 @@
         1005.0,
         303.013
       ],
-      "radius": 32.0
+      "radius": 32.0,
+      "finish_region_ids": [
+        "RUN_FINISH_las_zorras"
+      ]
     },
     {
       "id": "RUN_START_cornisa_mid",
@@ -200,7 +212,13 @@
         -500.0,
         896.778
       ],
-      "radius": 28.0
+      "radius": 28.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_east",
+        "RUN_FINISH_base_main",
+        "RUN_FINISH_base_west",
+        "RUN_FINISH_las_zorras"
+      ]
     },
     {
       "id": "RUN_START_cornisa_top",
@@ -210,7 +228,13 @@
         -325.0,
         795.997
       ],
-      "radius": 30.0
+      "radius": 30.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_east",
+        "RUN_FINISH_base_main",
+        "RUN_FINISH_base_west",
+        "RUN_FINISH_las_zorras"
+      ]
     },
     {
       "id": "RUN_START_cornisa_west",
@@ -220,7 +244,13 @@
         -700.0,
         1064.278
       ],
-      "radius": 32.0
+      "radius": 32.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_east",
+        "RUN_FINISH_base_main",
+        "RUN_FINISH_base_west",
+        "RUN_FINISH_las_zorras"
+      ]
     },
     {
       "id": "RUN_START_cururo",
@@ -230,7 +260,13 @@
         515.0,
         446.309
       ],
-      "radius": 28.0
+      "radius": 28.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_east",
+        "RUN_FINISH_base_main",
+        "RUN_FINISH_base_west",
+        "RUN_FINISH_las_zorras"
+      ]
     },
     {
       "id": "RUN_START_face_east",
@@ -240,7 +276,13 @@
         -150.0,
         715.294
       ],
-      "radius": 30.0
+      "radius": 30.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_east",
+        "RUN_FINISH_base_main",
+        "RUN_FINISH_base_west",
+        "RUN_FINISH_las_zorras"
+      ]
     },
     {
       "id": "RUN_START_mid_east",
@@ -250,7 +292,11 @@
         415.0,
         485.473
       ],
-      "radius": 30.0
+      "radius": 30.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_east",
+        "RUN_FINISH_base_main"
+      ]
     },
     {
       "id": "RUN_START_mirador",
@@ -260,7 +306,10 @@
         565.0,
         429.356
       ],
-      "radius": 32.0
+      "radius": 32.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_main"
+      ]
     },
     {
       "id": "RUN_START_olimpo",
@@ -270,7 +319,13 @@
         185.0,
         612.122
       ],
-      "radius": 30.0
+      "radius": 30.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_east",
+        "RUN_FINISH_base_main",
+        "RUN_FINISH_base_west",
+        "RUN_FINISH_las_zorras"
+      ]
     },
     {
       "id": "RUN_START_pinguino",
@@ -280,7 +335,13 @@
         475.0,
         458.981
       ],
-      "radius": 28.0
+      "radius": 28.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_east",
+        "RUN_FINISH_base_main",
+        "RUN_FINISH_base_west",
+        "RUN_FINISH_las_zorras"
+      ]
     },
     {
       "id": "RUN_START_pioneros",
@@ -290,7 +351,13 @@
         -285.0,
         666.052
       ],
-      "radius": 30.0
+      "radius": 30.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_east",
+        "RUN_FINISH_base_main",
+        "RUN_FINISH_base_west",
+        "RUN_FINISH_las_zorras"
+      ]
     },
     {
       "id": "RUN_START_summit_central",
@@ -300,7 +367,13 @@
         -545.0,
         987.497
       ],
-      "radius": 34.0
+      "radius": 34.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_east",
+        "RUN_FINISH_base_main",
+        "RUN_FINISH_base_west",
+        "RUN_FINISH_las_zorras"
+      ]
     },
     {
       "id": "RUN_START_summit_east",
@@ -310,7 +383,13 @@
         -465.0,
         941.919
       ],
-      "radius": 34.0
+      "radius": 34.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_east",
+        "RUN_FINISH_base_main",
+        "RUN_FINISH_base_west",
+        "RUN_FINISH_las_zorras"
+      ]
     },
     {
       "id": "RUN_START_summit_west",
@@ -320,7 +399,13 @@
         -565.0,
         870.638
       ],
-      "radius": 34.0
+      "radius": 34.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_east",
+        "RUN_FINISH_base_main",
+        "RUN_FINISH_base_west",
+        "RUN_FINISH_las_zorras"
+      ]
     },
     {
       "id": "RUN_START_valley_east",
@@ -330,7 +415,13 @@
         1085.0,
         204.052
       ],
-      "radius": 30.0
+      "radius": 30.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_east",
+        "RUN_FINISH_base_main",
+        "RUN_FINISH_base_west",
+        "RUN_FINISH_las_zorras"
+      ]
     },
     {
       "id": "RUN_START_yaretas",
@@ -340,14 +431,20 @@
         -115.0,
         572.161
       ],
-      "radius": 30.0
+      "radius": 30.0,
+      "finish_region_ids": [
+        "RUN_FINISH_base_east",
+        "RUN_FINISH_base_main",
+        "RUN_FINISH_base_west",
+        "RUN_FINISH_las_zorras"
+      ]
     }
   ],
   "signs": [
     {
       "difficulty": "blue",
       "id": "SIGN_chico",
-      "label": "↓ 76 · 78",
+      "label": "\u2193 76 \u00b7 78",
       "position": [
         -590.0,
         250.0,
@@ -358,7 +455,7 @@
     {
       "difficulty": "red",
       "id": "SIGN_cornisa_top_east",
-      "label": "→ 31 OLIMPO",
+      "label": "\u2192 31 OLIMPO",
       "position": [
         1020.0,
         -290.0,
@@ -369,7 +466,7 @@
     {
       "difficulty": "black",
       "id": "SIGN_cornisa_top_west",
-      "label": "↑ CORNISA",
+      "label": "\u2191 CORNISA",
       "position": [
         1000.0,
         -350.0,
@@ -380,7 +477,7 @@
     {
       "difficulty": "blue",
       "id": "SIGN_cururo",
-      "label": "↓ 85 · 86 · 89",
+      "label": "\u2193 85 \u00b7 86 \u00b7 89",
       "position": [
         402.0,
         545.0,
@@ -391,7 +488,7 @@
     {
       "difficulty": "green",
       "id": "SIGN_mirador",
-      "label": "↓ 79 · 80 · 82",
+      "label": "\u2193 79 \u00b7 80 \u00b7 82",
       "position": [
         -45.0,
         545.0,
@@ -402,7 +499,7 @@
     {
       "difficulty": "blue",
       "id": "SIGN_olimpo",
-      "label": "↓ 38 · 44",
+      "label": "\u2193 38 \u00b7 44",
       "position": [
         1150.0,
         220.0,
@@ -413,7 +510,7 @@
     {
       "difficulty": "blue",
       "id": "SIGN_pioneros",
-      "label": "↓ 50 · 56 · 67",
+      "label": "\u2193 50 \u00b7 56 \u00b7 67",
       "position": [
         1510.0,
         -250.0,
@@ -424,7 +521,7 @@
     {
       "difficulty": "blue",
       "id": "SIGN_summit_central",
-      "label": "↓ 5·6·7",
+      "label": "\u2193 5\u00b76\u00b77",
       "position": [
         -150.0,
         -585.0,
@@ -435,7 +532,7 @@
     {
       "difficulty": "black",
       "id": "SIGN_summit_cornisa",
-      "label": "↗ CORNISA 25·26",
+      "label": "\u2197 CORNISA 25\u00b726",
       "position": [
         -60.0,
         -585.0,
@@ -446,7 +543,7 @@
     {
       "difficulty": "blue",
       "id": "SIGN_summit_east",
-      "label": "→ 8-15",
+      "label": "\u2192 8-15",
       "position": [
         -104.0,
         -585.0,
@@ -457,7 +554,7 @@
     {
       "difficulty": "red",
       "id": "SIGN_summit_west",
-      "label": "← 3·4",
+      "label": "\u2190 3\u00b74",
       "position": [
         -196.0,
         -585.0,
@@ -468,7 +565,7 @@
     {
       "difficulty": "blue",
       "id": "SIGN_yaretas",
-      "label": "↓ 73 · 74 · 75",
+      "label": "\u2193 73 \u00b7 74 \u00b7 75",
       "position": [
         -990.0,
         -80.0,

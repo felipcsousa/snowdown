@@ -205,7 +205,7 @@ describe('RunSystem — estado da run', () => {
     expect(run.status).toBe('FINISHED');
   });
 
-  it('riding=false (transport no comando) pausa stats/route mas mantém a run RUNNING', () => {
+  it('embarcar no lift (riding=false) INTERROMPE a run — nunca vira completed (P12.1 B)', () => {
     const system = new RunSystem(definition);
     const run = createRunState();
     const atStart = testPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
@@ -227,20 +227,179 @@ describe('RunSystem — estado da run', () => {
       pos = next;
     }
     const ticksBefore = run.elapsedTicks;
-    const completedBefore = system.completed.length; // 0 — run ainda RUNNING
 
-    // 60 ticks suspensos (ON_LIFT): elapsedTicks congelado, run segue RUNNING
+    // primeiro tick nas mãos do transporte: run ABORTADA, sem registro
+    const teleportedByChair = testPlayerState({
+      position: { x: 5, y: pos.position.y + 40, z: pos.position.z - 80 },
+      grounded: false,
+    });
+    tick(system, run, pos, teleportedByChair, trackingOff('blue-test'), 40, 1 / 60, false);
+    expect(run.status).toBe('ABORTED');
+    expect(system.completed).toHaveLength(0);
+
+    // ticks seguintes no lift: nada muda, nada é registrado
     for (let i = 0; i < 60; i++) {
       const next = testPlayerState({
-        position: { x: 0, y: pos.position.y, z: pos.position.z },
+        position: { x: 5, y: teleportedByChair.position.y, z: teleportedByChair.position.z - 2 },
         grounded: false,
       });
-      tick(system, run, pos, next, trackingInside('blue-test'), 40 + i, 1 / 60, false);
+      tick(system, run, teleportedByChair, next, trackingOff('blue-test'), 41 + i, 1 / 60, false);
+    }
+    expect(run.status).toBe('ABORTED');
+    expect(run.elapsedTicks).toBe(0);
+    expect(run.elapsedTicks).not.toBe(ticksBefore); // ticks da run anterior descartados
+    expect(system.completed).toHaveLength(0);
+  });
+
+  it('pós-desembarque: nova run numa largada válida NÃO herda distância do transporte', () => {
+    const system = new RunSystem(definition);
+    const run = createRunState();
+    // run 1: começa, anda um pouco
+    const atStart = testPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
+    tick(system, run, atStart, atStart, trackingInside('blue-test'), 1);
+    const mid = testPlayerState({ position: { x: 0, y: 495, z: -30 }, grounded: true });
+    tick(system, run, atStart, mid, trackingInside('blue-test'), 2);
+
+    // embarca → aborta
+    tick(system, run, mid, mid, trackingOff('blue-test'), 3, 1 / 60, false);
+    expect(run.status).toBe('ABORTED');
+
+    // desembarca LONGE (teleporte de cadeira); volta a uma largada e desce
+    // até a chegada em passos curtos: a distância da run 2 é a do caminho
+    // dela (~900 m), sem o arco da cadeira que a posição pré-embarque
+    // injetaria no integrador no design antigo (run RUNNING através do lift)
+    const newStart = testPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
+    tick(system, run, mid, newStart, trackingInside('blue-test'), 200);
+    expect(run.status).toBe('RUNNING');
+    expect(run.index).toBe(2);
+    expect(run.elapsedTicks).toBe(0);
+
+    let pos = newStart;
+    for (let i = 0; i < 60; i++) {
+      const next = testPlayerState({
+        position: { x: 0, y: pos.position.y - 6.6, z: pos.position.z - 15 },
+        grounded: true,
+      });
+      tick(system, run, pos, next, trackingInside('blue-test'), 201 + i);
       pos = next;
     }
+    const finish = testPlayerState({ position: { x: 0, y: 100, z: -900 }, grounded: true });
+    tick(system, run, pos, finish, trackingInside('blue-test'), 261);
+
+    const stats = system.completed[0]!.stats;
+    // caminho ≈ 60 × 16,4 m ≈ 985 m; o arco da cadeira (centenas de metros
+    // extras no primeiro tick pós-desembarque) não pode estar presente
+    expect(stats.distanceM).toBeGreaterThan(900);
+    expect(stats.distanceM).toBeLessThan(1100);
+    // desnível da run 2 ≈ 400 m (500 → 100), sem o transporte
+    expect(stats.verticalDropM).toBeLessThan(450);
+  });
+
+  it('chegada INCOMPATÍVEL não conclui; a chegada associada conclui', () => {
+    const system = new RunSystem(definition);
+    const run = createRunState();
+    // largada da blue (start-blue → finish-test em x=0)
+    const atStart = testPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
+    tick(system, run, atStart, atStart, trackingInside('blue-test'), 1);
+
+    // cruza o gate da RED (finish-test-red em x=200): corrida segue RUNNING
+    const atRedFinish = testPlayerState({ position: { x: 200, y: 100, z: -900 }, grounded: true });
+    tick(system, run, atStart, atRedFinish, trackingOff('red-test'), 2);
     expect(run.status).toBe('RUNNING');
-    expect(run.elapsedTicks).toBe(ticksBefore);
-    expect(system.completed).toHaveLength(completedBefore);
+    expect(system.completed).toHaveLength(0);
+
+    // chega no gate da blue: conclui
+    const atBlueFinish = testPlayerState({ position: { x: 0, y: 100, z: -900 }, grounded: true });
+    tick(system, run, atRedFinish, atBlueFinish, trackingOff('blue-test'), 3);
+    expect(run.status).toBe('FINISHED');
+    expect(system.completed).toHaveLength(1);
+  });
+
+  it('sair da pista e voltar NÃO encerra a corrida (run ≠ piste segue válido)', () => {
+    const system = new RunSystem(definition);
+    const run = createRunState();
+    const atStart = testPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
+    tick(system, run, atStart, atStart, trackingInside('blue-test'), 1);
+    const offPiste = testPlayerState({ position: { x: 120, y: 400, z: -300 }, grounded: true });
+    tick(system, run, atStart, offPiste, trackingOff('blue-test'), 2);
+    const backOnPiste = testPlayerState({ position: { x: 200, y: 380, z: -350 }, grounded: true });
+    tick(system, run, offPiste, backOnPiste, trackingInside('red-test'), 3);
+    expect(run.status).toBe('RUNNING');
+    const finish = testPlayerState({ position: { x: 0, y: 100, z: -900 }, grounded: true });
+    tick(system, run, backOnPiste, finish, trackingInside('blue-test'), 4);
+    expect(run.status).toBe('FINISHED');
+    // a rota continua registrando o desvio off-piste → red → (chegada na blue)
+    expect(system.completed[0]!.route).toEqual([
+      { type: 'piste', pisteId: 'blue-test' },
+      { type: 'off-piste' },
+      { type: 'piste', pisteId: 'red-test' },
+      { type: 'piste', pisteId: 'blue-test' },
+    ]);
+  });
+
+  it('tempo único: completed.elapsedTicks × dt === stats.timeSec (definição do HUD)', () => {
+    const system = new RunSystem(definition);
+    const run = createRunState();
+    const atStart = testPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
+    tick(system, run, atStart, atStart, trackingInside('blue-test'), 1);
+    let pos = atStart;
+    for (let i = 0; i < 41; i++) {
+      const next = testPlayerState({
+        position: { x: 0, y: pos.position.y - 1, z: pos.position.z - 2 },
+        grounded: true,
+      });
+      tick(system, run, pos, next, trackingInside('blue-test'), 2 + i);
+      pos = next;
+    }
+    const finish = testPlayerState({ position: { x: 0, y: 100, z: -900 }, grounded: true });
+    tick(system, run, pos, finish, trackingInside('blue-test'), 100);
+    const completed = system.completed[0]!;
+    expect(completed.stats.timeSec).toBeCloseTo(completed.elapsedTicks * FIXED_DT, 10);
+    expect(completed.stats.timeSec).toBeCloseTo(run.elapsedTicks * FIXED_DT, 10);
+  });
+
+  it('stats e rota de corrida concluída são imutáveis após a próxima corrida', () => {
+    const system = new RunSystem(definition);
+    const run = createRunState();
+    const atStart = testPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
+    tick(system, run, atStart, atStart, trackingInside('blue-test'), 1);
+    const finish = testPlayerState({ position: { x: 0, y: 480, z: -900 }, grounded: true });
+    tick(system, run, atStart, finish, trackingInside('blue-test'), 2);
+    const first = system.completed[0]!;
+    const frozenStats = { ...first.stats };
+    const frozenRoute = first.route.map((s) => ({ ...s }));
+
+    // corrida 2: anda bastante e conclui
+    tick(system, run, finish, atStart, trackingInside('blue-test'), 3);
+    let pos = atStart;
+    for (let i = 0; i < 50; i++) {
+      const next = testPlayerState({
+        position: { x: 5, y: pos.position.y - 1, z: pos.position.z - 3 },
+        grounded: true,
+      });
+      tick(system, run, pos, next, trackingInside('blue-test'), 4 + i);
+      pos = next;
+    }
+    tick(system, run, pos, finish, trackingInside('blue-test'), 100);
+
+    expect(first.stats).toEqual(frozenStats);
+    expect(first.route).toEqual(frozenRoute);
+    expect(system.completed[1]!.stats.distanceM).not.toBe(first.stats.distanceM);
+    // a run 2 não herda nada da 1
+    expect(system.completed[1]!.index).toBe(2);
+    expect(system.completed[1]!.stats.timeSec).toBeCloseTo(system.completed[1]!.elapsedTicks * FIXED_DT, 10);
+  });
+
+  it('autoria: start sem finishRegionIds ou com id pendulado lança no construtor', () => {
+    const missing = { ...definition, regions: definition.regions.map((r) => ({ ...r })) };
+    const startMissing = missing.regions.find((r) => r.id === 'start-blue')!;
+    delete startMissing.finishRegionIds;
+    expect(() => new RunSystem(missing)).toThrow(/sem finishRegionIds/);
+
+    const dangling = { ...definition, regions: definition.regions.map((r) => ({ ...r })) };
+    const startDangling = dangling.regions.find((r) => r.id === 'start-blue')!;
+    startDangling.finishRegionIds = ['finish-inexistente'];
+    expect(() => new RunSystem(dangling)).toThrow(/chegada ausente/);
   });
 });
 

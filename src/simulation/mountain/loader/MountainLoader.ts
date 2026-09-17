@@ -133,6 +133,8 @@ export function buildMountainDefinition(
       kind,
       position: blenderPointToRuntime(region.position),
       radius: requirePositive(region.id, region.radius, 4, 120),
+      // P12.1 B: start → valid finishes association (run-start only).
+      finishRegionIds: region.finish_region_ids?.map(normalizeObjectId),
     });
   }
 

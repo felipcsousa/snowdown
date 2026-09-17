@@ -149,13 +149,14 @@ describe('LiftSystem', () => {
     expect(rampToward(2, 2, 1.5, FIXED_DT)).toBe(2);
   });
 
-  it('embarcar no meio de uma run RUNNING NÃO cancela a run (RunSystem pausa por conta própria)', () => {
+  it('embarcar muda o transporte; a interrupção da run é responsabilidade do RunSystem (P12.1 B)', () => {
     const { system } = makeSystem();
     const player = playerAtBoarding();
     system.update(65, FIXED_DT, player, { ...NO_INPUT, interactPressed: true });
     expect(system.transport.status).toBe('LIFT_BOARDING');
-    // O LiftSystem nunca mais toca em RunState: quem pausa as stats é o
-    // RunSystem via flag riding (Simulation passa transport === 'RIDING').
+    // O LiftSystem nunca toca em RunState: quem interrompe a corrida é o
+    // RunSystem ao ver o primeiro tick com riding=false (testado em
+    // RunSystem.test.ts — "embarcar no lift INTERROMPE a run").
   });
 
   it('chairCount tem piso mínimo (lifts curtos mostram cadeiras)', () => {

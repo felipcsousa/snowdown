@@ -526,12 +526,11 @@ export class GameApp {
     const state = this.simulation!.state;
     const p = state.player;
     const run = state.run;
+    // Single run-time definition (P12.1 B): ridden ticks × fixedDt — the
+    // same value RunStats.timeSec carries and the result overlay shows
+    // (transport ticks never count; aborted runs show no time).
     const runSec =
-      run.status === 'RUNNING'
-        ? run.elapsedTicks * FIXED_DT
-        : run.status === 'FINISHED'
-          ? (run.finishTick - run.startTick) * FIXED_DT
-          : 0;
+      run.status === 'RUNNING' || run.status === 'FINISHED' ? run.elapsedTicks * FIXED_DT : 0;
     const pisteLine = state.piste.insideKnownPiste
       ? `${state.piste.currentPisteId?.toUpperCase()} · ${state.piste.distanceFromCenterline.toFixed(0)} m`
       : state.piste.nearestPisteId
@@ -541,7 +540,9 @@ export class GameApp {
     const runLine =
       run.status === 'IDLE'
         ? '—'
-        : `#${run.index} · ${formatRunTime(runSec)}${run.status === 'FINISHED' ? ' ✓' : ''}`;
+        : run.status === 'ABORTED'
+          ? `#${run.index} · interrompida (lift)`
+          : `#${run.index} · ${formatRunTime(runSec)}${run.status === 'FINISHED' ? ' ✓' : ''}`;
     return {
       fps: this.perf.fps,
       tick: state.tick,

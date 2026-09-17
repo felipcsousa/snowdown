@@ -46,7 +46,9 @@ neve natural fora. Nunca é derivado da centerline em runtime.
   pontos reamostrados a 14 m — mesmo passo do exporter).
 - **Custom properties:** pista `difficulty|width|start_region|display_label`;
   lift `type|speed_mps|seat_drop_m|display_name|bottom_station|top_station|boarding|exit_spawn`;
-  regiões `radius`; saídas/spawns `yaw_deg`; placas `label|difficulty|yaw_deg`.
+  regiões `radius` e, em `RUN_START_*`, `finish_region_ids` (ids das `RUN_FINISH_*`
+  que podem concluir a corrida — P12.1 B; o loader normaliza e o RunSystem
+  exige a associação); saídas/spawns `yaw_deg`; placas `label|difficulty|yaw_deg`.
 - **Unidades:** 1 unidade = 1 m. Z-up no Blender; **+Y = descida (sul)**.
 
 ## Conversão de eixos (fronteira exportador/loader, ADR-020)

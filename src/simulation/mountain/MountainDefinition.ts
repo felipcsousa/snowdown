@@ -69,6 +69,15 @@ export interface RegionDefinition {
   position: Vec3;
   radius: number;
   /**
+   * Explicit start → valid finishes association (P12.1 B; run-start only):
+   * a run begun in this region may ONLY finish in one of these regions.
+   * Crossing any other run-finish leaves the run RUNNING — the player can
+   * still explore off-piste and through other pistes; only the FINISH is
+   * gated. Required on every run-start (RunSystem validates at construction);
+   * an empty/dangling list is an authoring error, not a silent "any finish".
+   */
+  finishRegionIds?: string[];
+  /**
    * Optional vertical band (runtime guard, NOT authored in the current JSON
    * pipeline): when present, triggers/boarding may additionally require the
    * player to be inside [minY, maxY] so flying over the volume cannot fire

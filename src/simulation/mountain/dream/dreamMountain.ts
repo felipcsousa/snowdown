@@ -384,13 +384,27 @@ export function buildDreamDefinition(): MountainDefinition {
         boardingRegionId: 'dream-boarding-3', exitSpawnId: 'dream-lift-exit-3', seatDropM: 4 },
     ],
     regions: [
-      { id: 'dream-run-start', kind: 'run-start', position: surface(dreamCenterX(-65), -65), radius: 29 },
+      // Associação explícita largada → chegadas válidas (P12.1 B): cada linha
+      // do DREAM só conclui a corrida no seu próprio gate.
+      {
+        id: 'dream-run-start', kind: 'run-start', position: surface(dreamCenterX(-65), -65), radius: 29,
+        finishRegionIds: ['dream-run-finish'],
+      },
       { id: 'dream-run-finish', kind: 'run-finish', position: surface(0, -4400), radius: 38 },
-      { id: 'dream-run-start-pinguino', kind: 'run-start', position: surface(-346, -440), radius: 30 },
+      {
+        id: 'dream-run-start-pinguino', kind: 'run-start', position: surface(-346, -440), radius: 30,
+        finishRegionIds: ['dream-run-finish-pinguino'],
+      },
       { id: 'dream-run-finish-pinguino', kind: 'run-finish', position: surface(-284, -4130), radius: 42 },
-      { id: 'dream-run-start-zorros', kind: 'run-start', position: surface(-556, -540), radius: 30 },
+      {
+        id: 'dream-run-start-zorros', kind: 'run-start', position: surface(-556, -540), radius: 30,
+        finishRegionIds: ['dream-run-finish-zorros'],
+      },
       { id: 'dream-run-finish-zorros', kind: 'run-finish', position: surface(-490, -4330), radius: 42 },
-      { id: 'dream-run-start-mirador', kind: 'run-start', position: surface(584, -540), radius: 30 },
+      {
+        id: 'dream-run-start-mirador', kind: 'run-start', position: surface(584, -540), radius: 30,
+        finishRegionIds: ['dream-run-finish-mirador'],
+      },
       { id: 'dream-run-finish-mirador', kind: 'run-finish', position: surface(660, -4020), radius: 42 },
       { id: 'dream-boarding', kind: 'lift-boarding', position: { ...bottom }, radius: 24 },
       { id: 'dream-boarding-2', kind: 'lift-boarding', position: { ...bottom2 }, radius: 24 },

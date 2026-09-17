@@ -141,8 +141,9 @@ export class LiftSystem {
 
   /**
    * Steps the transport FSM one tick. Deliberately does NOT touch the run
-   * state: boarding no longer cancels a run — RunSystem pauses stats while
-   * the transport owns the body and re-evaluates triggers on real contact.
+   * state: RunSystem owns the P12.1 B rule — the first transport-owned tick
+   * (riding=false) ABORTS a RUNNING run, so lift travel is never recorded as
+   * descent and a new run starts by reaching a run-start after dismounting.
    */
   update(tick: number, dt: number, player: PlayerState, input: LiftInput): void {
     if (input.liftSpeedToggle) {
@@ -247,10 +248,8 @@ export class LiftSystem {
     lift.boardingTicksLeft = BOARDING_TICKS;
     lift.rideStartTick = tick;
     lift.playerChair = -1;
-    // A run em curso NÃO é cancelada aqui: RunSystem pausa o stats/route
-    // enquanto o transport detém o corpo (riding=false) e reavalia os
-    // gatilhos por contato real — finalizar após o desembarque continua
-    // válido se a geografia permitir.
+    // LiftSystem nunca toca em RunState (P12.1 B): quem interrompe a run é o
+    // RunSystem ao ver o primeiro tick com o corpo nas mãos do transporte.
   }
 
   private attachToChair(lift: LiftRuntime): void {

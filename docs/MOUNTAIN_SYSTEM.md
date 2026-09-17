@@ -37,7 +37,7 @@ TerrainGrid (heights + groomed assados)
             bottomStation, topStation, speedMetersPerSecond,
             boardingRegionId, exitSpawnId, seatDropM }],
   regions: [{ id, kind: run-start|run-finish|lift-boarding,
-              position, radius }],
+              position, radius, finishRegionIds? (run-start) }],
   signs: [{ position, yawDeg, label, difficulty }],
 }
 ```
@@ -58,17 +58,26 @@ A run é a descida que o jogador **realmente** fez:
 BLUE A → OFF-PISTE → RED A
 ```
 
-- `RunState { status: IDLE|RUNNING|FINISHED, index, startTick, finishTick,
-elapsedTicks }` — 100% tick-based (nunca `Date.now()`).
-- Começa ao cruzar uma região `run-start`; congela numa `run-finish` comum
-  perto da base. **Congelar stats ≠ congelar física**: o jogador continua
-  deslizando até o lift.
+- `RunState { status: IDLE|RUNNING|FINISHED|ABORTED, index, startTick,
+finishTick, elapsedTicks }` — 100% tick-based (nunca `Date.now()`).
+- Começa ao cruzar uma região `run-start`; congela numa `run-finish`
+  **associada àquela largada** (`finishRegionIds`, P12.1 B — associação
+  explícita validada no construtor do RunSystem; chegar em cima de um gate
+  incompatível deixa a run RUNNING). **Congelar stats ≠ congelar física**:
+  o jogador continua deslizando até o lift.
+- Tempo de corrida tem UMA definição: `elapsedTicks × fixedDt` (ticks
+  efetivamente rideados) — HUD e result overlay leem o mesmo valor que
+  `RunStats.timeSec`.
 - `RunStats`: tempo, distância, vertical, max/avg speed, clean carve, skid,
   airtime, falls (transições RIDING → FALLEN da FSM de condição do rider,
   P8 — o sinal físico do gatilho vive em `RiderConditionSystem`/
   `docs/PHYSICS.md`). Score final vem depois.
 - `RunRoute` registra a sequência piste/off-piste com hysteresis.
-- Embarcar no lift com run RUNNING **cancela** a run (lift não é descida).
+- Embarcar no lift com run RUNNING **interrompe** a run (P12.1 B): status
+  `ABORTED`, fora de `completed`/sessão; outra run começa ao alcançar uma
+  largada válida depois do desembarque. Distância/velocidade/desnível do
+  transporte nunca entram nas stats (a run já terminou no embarque e a
+  próxima reset referência/rota/stats na própria largada).
 
 ## Lift
 

@@ -60,9 +60,25 @@ export function syntheticMountain(): MountainDefinition {
       },
     ],
     regions: [
-      { id: 'start-blue', kind: 'run-start', position: { x: 0, y: 500, z: 0 }, radius: 10 },
-      { id: 'start-red', kind: 'run-start', position: { x: 200, y: 500, z: 0 }, radius: 10 },
+      // Associação explícita largada → chegada (P12.1 B): a blue só conclui
+      // no gate da blue; a red, no gate da red (cruzando o gate errado a
+      // corrida segue RUNNING — comportamento testado).
+      {
+        id: 'start-blue',
+        kind: 'run-start',
+        position: { x: 0, y: 500, z: 0 },
+        radius: 10,
+        finishRegionIds: ['finish-test'],
+      },
+      {
+        id: 'start-red',
+        kind: 'run-start',
+        position: { x: 200, y: 500, z: 0 },
+        radius: 10,
+        finishRegionIds: ['finish-test-red'],
+      },
       { id: 'finish-test', kind: 'run-finish', position: { x: 0, y: 100, z: -900 }, radius: 25 },
+      { id: 'finish-test-red', kind: 'run-finish', position: { x: 200, y: 100, z: -900 }, radius: 25 },
       { id: 'board-main', kind: 'lift-boarding', position: { x: 30, y: 60, z: 0 }, radius: 12 },
     ],
     signs: [],
