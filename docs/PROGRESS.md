@@ -342,3 +342,27 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
   tris); GLB 7,4 MB (−64%); Apple Silicon (dev), navegador baseado em
   Chromium/IAB — reportar hardware real ao reproduzir.
 - **Capturas:** `dev-captures/p10/{baseline,groom-pass,material-pass,atmosphere-pass,props-pass,final,comparisons}` — antes/depois e pares vs GoPro.
+
+### P12.1 — Estabilização técnica ✅ (2026-09-17)
+
+- [x] **A — Eventos discretos exatamente uma vez:** fila drenada pelo
+      primeiro tick consumidor em `Simulation` (multi-tick não duplica,
+      quadro 0-tick não perde, double-tap preserva); latch de teclado
+      estendido a G/H (bug encontrado no smoke). ADR-022.
+- [x] **B — Integridade de corridas/lifts:** `finishRegionIds` (associação
+      explícita largada→chegadas, obrigatória, validada no construtor;
+      pipeline Blender `finish_region_ids`); embarque interrompe a corrida
+      (`ABORTED`, nunca completed — realinha código ao MOUNTAIN_SYSTEM.md);
+      tempo único = `elapsedTicks × fixedDt` em HUD/stats/overlay. ADR-023.
+- [x] **C — Névoa F5 idempotente:** `FogRestore` (só transições reais);
+      restauração exata 480/5400 validada ao vivo em 4 ciclos com hold.
+- [x] **D — Assets sem trabalho duplicado:** single-flight (menu+Play
+      compartilham 1 operação; rejeição limpa o cache) + personagem por
+      prioridade (1 fetch no caminho feliz; falha isolada por candidato).
+      Ao vivo: `dream-library.glb` ×1, só `explorer-rigged.glb`.
+- [x] Validação: typecheck ✅ · lint ✅ (2 erros pré-existentes do P11
+      corrigidos) · testes 45 arquivos/269 ✅ (era 41/232) · build ✅ ·
+      smoke browser (agent-browser + preview) com boot SIMPLE, corrida
+      RUNNING, embarque→ABORTED ao vivo, skip/desembarque, F5, R, console
+      limpo. Relatório: `docs/P12_1_STABILIZATION_REPORT.md`.
+- Branch `p12-1-stabilization` (commits `1a67462`…`64e5580`), sem merge.
