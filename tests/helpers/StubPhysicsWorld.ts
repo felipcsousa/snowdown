@@ -83,8 +83,8 @@ export class StubPhysicsWorld implements PhysicsWorld {
   readonly name = 'stub';
 
   private readonly bodies = new Map<BodyHandle, Body>();
-  private heightfield: HeightfieldDesc | null = null;
-  private trimesh: TrimeshDesc | null = null;
+  heightfield: HeightfieldDesc | null = null;
+  trimesh: TrimeshDesc | null = null;
   private nextHandle = 1;
 
   async init(): Promise<void> {}
@@ -115,7 +115,7 @@ export class StubPhysicsWorld implements PhysicsWorld {
   }
 
   /** Highest intersection of a downward ray with the stored trimesh. */
-  private trimeshHit(origin: Vec3, maxDist: number): RayHit | null {
+  trimeshHit(origin: Vec3, maxDist: number): RayHit | null {
     const mesh = this.trimesh;
     if (!mesh) return null;
     const { positions, indices } = mesh;

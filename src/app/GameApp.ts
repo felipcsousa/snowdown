@@ -23,25 +23,16 @@ import {
   SIMULATION_HZ,
 } from '../simulation/config';
 import { Simulation } from '../simulation/Simulation';
-import type { WorldSetup } from '../simulation/Simulation';
 import { SimulationClock } from '../simulation/SimulationClock';
 import { TelemetryRecorder } from '../simulation/telemetry/TelemetryRecorder';
 import { desiredDirection, type InputSnapshot } from '../simulation/state/InputSnapshot';
-import { buildGrayboxMountain } from '../simulation/mountain/graybox/grayboxMountain';
 import {
-  buildDreamPeaks,
   buildDreamTerrain,
-  dreamHeight,
   type DreamMountainSource,
 } from '../simulation/mountain/dream/dreamMountain';
-import { buildDreamDressing } from '../render/mountain/dream/dreamLibrary';
-import { bakeObstacleCollider, mergeObstacleColliders } from '../render/mountain/terrainProps';
-import type { TrimeshDesc } from '../physics/PhysicsWorld';
-import * as THREE from 'three';
 import type { Group as ThreeGroup } from 'three';
 import {
   regionById,
-  spawnById,
   type MountainDefinition,
   type RegionDefinition,
 } from '../simulation/mountain/MountainDefinition';
@@ -50,9 +41,8 @@ import {
   buildHudData,
   type HudViewContext,
 } from '../ui/hudViewModel';
-import { createGrayboxMountainWorld } from '../simulation/mountain/graybox/grayboxWorld';
-import { terrainHeightAt } from '../simulation/mountain/TerrainGrid';
-import { createMeshMountainWorld } from '../simulation/mountain/loader/MeshMountainWorld';
+import { buildGrayboxBundle } from './grayboxBundle';
+import { buildDreamBundle } from './dreamBundle';
 import { MountainSession } from '../simulation/session/MountainSession';
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
 import { AssetManager } from '../assets/AssetManager';
@@ -62,41 +52,6 @@ import {
   loadCharacterByPriority,
 } from '../assets/characterFallback';
 import { createSingleFlightLoader } from '../assets/singleFlight';
-import { extractMeshTerrain, type MeshTerrain } from '../render/mountain/MeshTerrain';
-
-/**
- * One ground-seated cylinder per interior lift tower (P11: towers are solid).
- * Cable path points carry +12 m clearance, so towers re-seat on the terrain
- * via the procedural height function (dream-only content).
- */
-function bakeTowerColliders(definition: MountainDefinition): TrimeshDesc | null {
-  const template = new THREE.CylinderGeometry(0.5, 0.7, 16, 8).toNonIndexed();
-  const srcPos = template.attributes.position!;
-  const vertsPerTower = srcPos.count;
-  const towers: Array<{ x: number; z: number }> = [];
-  for (const lift of definition.lifts) {
-    for (let i = 1; i < lift.path.length - 1; i++) {
-      const pt = lift.path[i]!;
-      towers.push({ x: pt.x, z: pt.z });
-    }
-  }
-  if (towers.length === 0) return null;
-  const positions = new Float32Array(vertsPerTower * 3 * towers.length);
-  const indices = new Uint32Array(vertsPerTower * towers.length);
-  let v = 0;
-  for (const tower of towers) {
-    const baseY = dreamHeight(tower.x, tower.z);
-    for (let i = 0; i < vertsPerTower; i++) {
-      positions[v * 3] = srcPos.getX(i) + tower.x;
-      positions[v * 3 + 1] = srcPos.getY(i) + baseY + 8;
-      positions[v * 3 + 2] = srcPos.getZ(i) + tower.z;
-      indices[v] = v;
-      v++;
-    }
-  }
-  template.dispose();
-  return { positions, indices };
-}
 
 /** Boarding zones of ALL lifts (HUD prompt); empty when absent. */
 function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[] {  return definition.lifts
@@ -234,55 +189,28 @@ export class GameApp {
 
     // Character GLB loads in parallel with the mountain bundle; the priority
     // chain keeps the primitive fallback rider on total failure (avatar
-    // contract is unaffected). The DREAM library shares the menu's
-    // single-flight preload (P12.1 D) — never a second concurrent load.
+    // contract is unaffected).
     const characterLoad = this.loadCharacter();
-    const dreamLibraryLoad = useGraybox ? null : this.dreamLibraryOnce();
 
-    let worldSetup: WorldSetup;
-    let definition: MountainDefinition;
-    let graybox: ReturnType<typeof buildGrayboxMountain> | null = null;
-    if (useGraybox) {
-      graybox = buildGrayboxMountain({ cellSize: 5 });
-      definition = graybox.definition;
-      worldSetup = createGrayboxMountainWorld(graybox);
-    } else {
-      document.title = 'STG:dream-await-bundle';
-      const bundle = await this.dreamTerrainOnce();
-      document.title = 'STG:dream-extract';
-      definition = bundle.definition;
-      this.meshTerrain = extractMeshTerrain(
-        bundle.scene, definition, { smoothGroom: false });
-      document.title = 'STG:dream-await-library';
-      const library = await (dreamLibraryLoad ?? Promise.resolve(null));
-      document.title = 'STG:dream-dressing';
-      let dressingCollider: TrimeshDesc | null = null;
-      if (library) {
-        const dressing = buildDreamDressing(library);
-        dressing.updateMatrixWorld(true);
-        dressingCollider = bakeObstacleCollider(dressing);
-        this.renderer.addObject(dressing);
-      }
-      this.renderer.addObject(buildDreamPeaks());
-      // Intermediate mist band (P11): closes the view in so the run reads as
-      // high alpine; the overview key still pushes the fog out to 16 km.
-      this.renderer.setFogRange(480, 5400);
-      // Static obstacle colliders (P11, user call): props (pines, rocks,
-      // fences) + village + one cylinder per interior lift tower.
-      worldSetup = createMeshMountainWorld(
-        this.meshTerrain.collider,
-        spawnById(definition, 'spawn-summit-plaza')!.position,
-        mergeObstacleColliders([
-          this.meshTerrain.propsCollider,
-          dressingCollider,
-          bakeTowerColliders(definition),
-        ]),
-      );
-    }
+    // ONE mountain behind ONE interface (P12.1 C1): the flavor builders own
+    // terrain extraction, dressing, obstacle colliders and fog — the app
+    // layer never assembles a mountain by hand. The DREAM bundle shares the
+    // menu's single-flight preloads (P12.1 D) — never a second load.
     // The El Colorado playable map was discarded (P11, user decision): the
-    // dream showcase IS the game now and receives El Colorado's real piste
-    // traces (PISTE_82/83/80 live on as Zorros/Pinguino/Mirador). The GLB,
-    // manifests and elColorado test suites stay as the trace/reference source.
+    // dream showcase IS the game and carries El Colorado's real piste traces
+    // (PISTE_82/83/80 live on as Zorros/Pinguino/Mirador); `#graybox` keeps
+    // the fixture for regression.
+    const bundle = useGraybox
+      ? buildGrayboxBundle()
+      : await buildDreamBundle({
+          terrain: this.dreamTerrainOnce(),
+          library: this.dreamLibraryOnce(),
+          onStage: (label) => {
+            document.title = label;
+          },
+        });
+    const definition = bundle.definition;
+
     this.boardingZones = resolveBoardingZones(definition);
     this.minimapPistes = definition.pistes.map((piste) => ({
       id: piste.id,
@@ -299,7 +227,7 @@ export class GameApp {
     this.simulation = new Simulation({
       physics: this.physics,
       seed: DEFAULT_SEED,
-      worldSetup,
+      worldSetup: bundle.worldSetup,
       mountain: definition,
       controlMode: mode,
       assist: ASSIST_BY_MODE[mode],
@@ -308,22 +236,8 @@ export class GameApp {
     document.title = 'STG:sim-built';
 
     const liftSystem = this.simulation.mountainSystems!.liftSystem;
-    if (this.meshTerrain) {
-      document.title = 'STG:mmw-enter';
-      this.renderer.addMeshMountainWorld(this.meshTerrain, definition, (liftId) =>
-        liftSystem.chairCount(liftId),
-      );
-      document.title = 'STG:mmw-done';
-    } else {
-      // Graybox fixture world — same mountain the simulation was built from.
-      const mountain = graybox!;
-      this.renderer.addMountainWorld(
-        mountain.terrain,
-        definition,
-        (x, z) => terrainHeightAt(mountain.terrain, x, z),
-        (liftId) => liftSystem.chairCount(liftId),
-      );
-    }
+    document.title = 'STG:renderer-attach';
+    bundle.attach(this.renderer, (liftId) => liftSystem.chairCount(liftId));
 
     this.renderer.setCollisionProbe((origin, dir, maxDist) => {
       const hit = this.physics?.raycast(origin, dir, maxDist, this.simulation?.playerBody);
@@ -495,7 +409,6 @@ export class GameApp {
 
   /** Boarding zones of all lifts, resolved once at start (HUD prompt). */
   private boardingZones: RegionDefinition[] = [];
-  private meshTerrain: MeshTerrain | null = null;
 
   /** Plain-data snapshot handed to the pure HUD view-model (its interface
    *  is the test surface — see src/ui/hudViewModel.test.ts). */
