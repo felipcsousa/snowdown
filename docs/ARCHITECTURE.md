@@ -55,6 +55,7 @@ Three.js (apenas visualização)
 | Caminho                               | Responsabilidade                                                                                                               |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `src/app/GameApp.ts`                  | Composição e main loop (accumulator, steps, alpha, UI). Sem regras de gameplay.                                                |
+| `src/app/{mountainBundle,dreamBundle,grayboxBundle}.ts` | A montanha atrás de UMA interface: builders por flavor donos da montagem (terreno, dressing, colliders, fog). |
 | `src/simulation/Simulation.ts`        | Estado autoritativo; `step()` avança um tick fixo.                                                                             |
 | `src/simulation/SimulationClock.ts`   | Accumulator de timestep fixo + proteção contra spiral of death.                                                                |
 | `src/simulation/state/*`              | Tipos puros serializáveis (`SimulationState`, `PlayerState`, `BoardState`, `RunState`, `TransportState`, `InputSnapshot`, `Vec3`, interpolação). |
@@ -68,7 +69,7 @@ Three.js (apenas visualização)
 | `src/physics/RapierPhysicsAdapter.ts` | Único arquivo que conhece Rapier (terreno = trimesh do grid).                                                                  |
 | `src/input/*`                         | Dispositivos → `InputSnapshot`. Bordas de eventos (edges) calculadas na amostragem.                                            |
 | `src/render/*`                        | Three.js: cena, luzes, avatar, terreno, lift, placas, câmera chase, interpolação visual.                                       |
-| `src/ui/*`                            | HUD, ModeMenu, ResultOverlay (dumb views; GameApp monta os valores).                                                           |
+| `src/ui/*`                            | Views dumb (Hud, ModeMenu, ResultOverlay) + `hudViewModel` (mapping puro — a interface é a test surface).                     |
 | `src/diagnostics/*`                   | FPS/frame times, overlay de debug (F3), debug view da montanha (F2).                                                           |
 | `src/assets/*`                        | Manifest + carregador (GLB/texturas).                                                                                          |
 

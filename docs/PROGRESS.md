@@ -365,4 +365,10 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
       smoke browser (agent-browser + preview) com boot SIMPLE, corrida
       RUNNING, embarque→ABORTED ao vivo, skip/desembarque, F5, R, console
       limpo. Relatório: `docs/P12_1_STABILIZATION_REPORT.md`.
-- Branch `p12-1-stabilization` (commits `1a67462`…`64e5580`), sem merge.
+- Branch `p12-1-stabilization` (commits `1a67462`…`21759a6`), sem merge.
+- **Review de arquitetura pós-entrega (C1–C3):** seam `MountainBundle`
+  (builders dream/graybox atrás de `definition+worldSetup+attach`; montagem
+  de montanha sai do GameApp, 724→455 linhas no total), `HudViewModel`
+  (mapping puro de HUD/prompt/debug — interface é a test surface, format.ts
+  testado) e `DebugControls` com segundo adapter + guarda e.repeat.
+  `CONTEXT.md` criado como glossário de domínio.

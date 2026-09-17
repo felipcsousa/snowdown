@@ -284,7 +284,22 @@ branch (comportamento externo preservado, suíte 269→271):
   `KeyboardInput` colapsado numa tabela binding→ação; drain da fila de
   eventos dobrado uma vez num record por kind (deleta `hasTickEvent`).
 
-## 9. Critério de conclusão
+## 9. Aprofundamentos da revisão de arquitetura (C1–C3, mesmo dia)
+
+Review de arquitetura (relatório HTML em $TMPDIR) elegeu 3 candidatos;
+implementados como follow-up na mesma branch:
+
+- **C1 — seam `MountainBundle`**: builders por flavor (`dreamBundle`,
+  `grayboxBundle`) atrás de `definition + worldSetup + attach(renderer)`;
+  montagem de montanha (torres/dressing/colliders/fog) sai do GameApp
+  (540→455 linhas). Terceira montanha = builder novo, zero edit no app.
+- **C2 — `HudViewModel`**: mapping puro de HUD/prompt/debug rows
+  (interface = test surface); GameApp 724→540; `format.ts` testado.
+- **C3 — `DebugControls`**: segundo adapter (FakeTarget) torna a seam
+  real; guarda `e.repeat` (auto-repeat alternava toggles ~30×/s).
+- **`CONTEXT.md`** criado (glossário de domínio + modules nomeados).
+
+## 10. Critério de conclusão
 
 - [x] Eventos discretos consumidos exatamente uma vez (fila + latch; testes
       1:1, [0,2], [0,1,2,5]; mutação validou a cobertura)
@@ -299,5 +314,6 @@ branch (comportamento externo preservado, suíte 269→271):
 - [x] Typecheck, lint, testes (269) e build passando
 - [x] Sem regressões conhecidas nas funcionalidades modificadas (gates de
       ride incluídos)
+- [x] Pós-review: aprofundamentos C1–C3 aplicados (seção 9)
 
 Base estável para a **P12.2 — World Design** e a produção visual do DREAM.
