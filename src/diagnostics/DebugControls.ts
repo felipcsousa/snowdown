@@ -21,6 +21,9 @@ export class DebugControls {
 
   constructor(target: Pick<Window, 'addEventListener' | 'removeEventListener'> = window) {
     this.onKeyDown = (e) => {
+      // Auto-repeat do SO segurando F2–F10 alternaria o toggle ~30×/s —
+      // repeat nunca é um toggle intencional (P12.1 review C3).
+      if (e.repeat) return;
       if (e.code === 'F2') {
         e.preventDefault();
         this.mountainViewEnabled = !this.mountainViewEnabled;
