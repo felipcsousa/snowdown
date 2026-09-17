@@ -104,8 +104,10 @@ export function buildDreamDressing(library: ThreeGroup): ThreeGroup {
   }
 
   // --- south hamlet: six chalets below the finish line -----------------------
+  // P12.2: rows end by z −4720 — the south moraine (base-basin wall) rises
+  // south of that; the pad feather keeps these seats flat.
   for (let i = 0; i < 6; i++) {
-    const z = -4620 - i * 34;
+    const z = -4590 - i * 26;
     const x = BASE_PAD.xCenter + 230 + (dreamHash(i * 4.3, 17.9) - 0.5) * 60;
     const variant = i % 2 === 0 ? 'CHALET_A' : 'CHALET_B';
     const yaw = Math.PI / 2 + (dreamHash(x, z) - 0.5) * 0.2;

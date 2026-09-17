@@ -345,8 +345,10 @@ export function buildDreamDefinition(): MountainDefinition {
   const top2 = surface(430, -240);
   // Pinguino haul: straight line on the WEST flank, outside both the S bends
   // and the Pinguino lane (lane edge ≥ −379, S feather edge ≥ −304 at the
-  // z≈−3300 pinch) so no tower ever stands on groomed snow.
-  const bottom3 = surface(-420, -3960);
+  // z≈−3300 pinch) so no tower ever stands on groomed snow. P12.2 B: the
+  // BOTTOM moved onto the drained base pad (z −3960 sat on the runout ramp
+  // 70 m above every finish drain — boarding required an impossible climb).
+  const bottom3 = surface(-420, -4380);
   const top3 = surface(-420, -440);
   return {
     id: 'dream', name: 'DREAM Alpine Resort',
@@ -354,7 +356,9 @@ export function buildDreamDefinition(): MountainDefinition {
       { id: 'spawn-summit-plaza', position: surface(0, -20, 1), yawDeg: 0 },
       { id: 'dream-lift-exit', position: surface(-295, 15, 1), yawDeg: -90 },
       { id: 'dream-lift-exit-2', position: surface(400, -220, 1), yawDeg: 90 },
-      { id: 'dream-lift-exit-3', position: surface(-398, -465, 1), yawDeg: 0 },
+      // P12.2 B: exit above BOTH west starts (was (−398,−465), 35 m BELOW the
+      // Pinguino gate — disembark left the start region unclimbable).
+      { id: 'dream-lift-exit-3', position: surface(-430, -410, 1), yawDeg: 0 },
     ],
     pistes: [
       { id: 'dream-main', name: 'DREAM S', difficulty: 'blue', centerline,
