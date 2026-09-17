@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildDreamTerrain,
-  DREAM,
   dreamCenterX,
   dreamHeight,
   miradorCenterX,
@@ -158,7 +157,6 @@ describe('DREAM procedural mountain', () => {
   });
 
   it('flattens the base village pad and keeps descents riding into it', () => {
-    const source = buildDreamTerrain();
     // Village pad seats (rows, anchor, base terminal, finishes) are FLAT.
     for (const [x, z] of [
       [-320, -4400], [90, -4350], [-130, -4430], [-285, -4475],
