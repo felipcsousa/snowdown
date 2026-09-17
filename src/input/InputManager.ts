@@ -70,8 +70,8 @@ export class InputManager {
     snapshot.skatePressed = merged.skate && !this.previousSkate;
     snapshot.interact = merged.interact;
     snapshot.interactPressed = merged.interact && !this.previousInteract;
-    snapshot.liftSpeedToggle = merged.liftSpeedToggle && !this.previousLiftSpeed;
-    snapshot.liftSkipToTop = merged.liftSkipToTop && !this.previousLiftSkip;
+    snapshot.liftSpeedPressed = merged.liftSpeedToggle && !this.previousLiftSpeed;
+    snapshot.liftSkipPressed = merged.liftSkipToTop && !this.previousLiftSkip;
 
     this.previousJump = merged.jump;
     this.previousSkate = merged.skate;

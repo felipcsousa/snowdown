@@ -27,10 +27,11 @@ reverificado contra o HEAD antes de qualquer mudança. Nada foi assumido.
 - **Já resolvido no HEAD (não reimplementado):** `jump`/`skate` já tinham
   buffer de sim-time com dedup por `seq` (`Simulation.intentFromInput`) —
   exatamente-uma-vez em quadros multi-tick.
-- **Confirmado:** `interactPressed`, `liftSpeedToggle` e `liftSkipToTop`
+- **Confirmado:** `interactPressed` e os edges de lift (então `liftSpeedToggle`/
+  `liftSkipToTop`; renomeados na remediação para `liftSpeedPressed`/`liftSkipPressed`)
   eram lidos crus do snapshot corrente em CADA tick
   (`Simulation.liftCommand`): um quadro com 2+ ticks disparava o mesmo
-  press várias vezes (`liftSpeedToggle` alternava 1x↔4x e voltava ao
+  press várias vezes (o toggle de velocidade alternava 1x↔4x e voltava ao
   original); e `GameApp.frame` chama `applyInput` ANTES do loop de ticks
   mesmo quando 0 ticks rodam — o press era sobrescrito pelo snapshot
   seguinte sem nunca ser consumido (perda em quadros 0-tick, inclusive
@@ -263,7 +264,27 @@ run→lift→desembarque foi exercitado ao vivo via harness `__snowdown`.
   de risco; não investigado nesta etapa).
 - PROGRESS.md não tinha seção P11; P12.1 registrada ao final do arquivo.
 
-## 8. Critério de conclusão
+## 8. Remediação da revisão termo-nuclear (2026-09-17, mesmo dia)
+
+Revisão de qualidade pós-entrega apontou P1/P2/P3; todos resolvidos na
+branch (comportamento externo preservado, suíte 269→271):
+
+- **P1:** `abortRun` não zera mais `elapsedTicks` — stats congelam no aborto
+  como o contrato do `RunState` documenta ("frozen at FINISHED/ABORTED").
+- **P2:** `FogRestore.setNormalRange` unifica a decisão de range (o Renderer
+  para de raciocinar sobre o estado interno do helper); getter morto
+  `stashedRange` removido; `CharacterAttach.model` agora é `THREE.Group` — o
+  único cast vive no helper, que é quem sabe que os candidatos são GLBs.
+- **P3:** `RegionDefinition` virou union discriminada
+  (`RunStartRegion` exige `finishRegionIds` em COMPILE TIME; loader
+  constrói por kind e valida `finish_region_ids` — presença e resolução
+  para run-finish); edges do InputSnapshot renomeadas para o sufixo
+  `Pressed` (`liftSpeedPressed`/`liftSkipPressed` — mesmo vocabulário de
+  `jumpPressed`, distinguindo dos estados HELD do `RawActions`); latch do
+  `KeyboardInput` colapsado numa tabela binding→ação; drain da fila de
+  eventos dobrado uma vez num record por kind (deleta `hasTickEvent`).
+
+## 9. Critério de conclusão
 
 - [x] Eventos discretos consumidos exatamente uma vez (fila + latch; testes
       1:1, [0,2], [0,1,2,5]; mutação validou a cobertura)

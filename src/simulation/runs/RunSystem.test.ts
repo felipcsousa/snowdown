@@ -6,6 +6,7 @@ import { syntheticMountain } from '../../../tests/helpers/syntheticMountain';
 import { FIXED_DT } from '../config';
 import type { PisteTracking } from '../mountain/PisteTrackingSystem';
 import type { PlayerState } from '../state/PlayerState';
+import type { RegionDefinition } from '../mountain/MountainDefinition';
 
 const definition = syntheticMountain();
 
@@ -237,7 +238,8 @@ describe('RunSystem — estado da run', () => {
     expect(run.status).toBe('ABORTED');
     expect(system.completed).toHaveLength(0);
 
-    // ticks seguintes no lift: nada muda, nada é registrado
+    // ticks seguintes no lift: stats CONGELAM no valor do aborto (RunState:
+    // frozen at FINISHED/ABORTED) — sem registro, sem acumulação
     for (let i = 0; i < 60; i++) {
       const next = testPlayerState({
         position: { x: 5, y: teleportedByChair.position.y, z: teleportedByChair.position.z - 2 },
@@ -246,8 +248,7 @@ describe('RunSystem — estado da run', () => {
       tick(system, run, teleportedByChair, next, trackingOff('blue-test'), 41 + i, 1 / 60, false);
     }
     expect(run.status).toBe('ABORTED');
-    expect(run.elapsedTicks).toBe(0);
-    expect(run.elapsedTicks).not.toBe(ticksBefore); // ticks da run anterior descartados
+    expect(run.elapsedTicks).toBe(ticksBefore); // congelado, não zerado
     expect(system.completed).toHaveLength(0);
   });
 
@@ -391,14 +392,26 @@ describe('RunSystem — estado da run', () => {
   });
 
   it('autoria: start sem finishRegionIds ou com id pendulado lança no construtor', () => {
-    const missing = { ...definition, regions: definition.regions.map((r) => ({ ...r })) };
-    const startMissing = missing.regions.find((r) => r.id === 'start-blue')!;
-    delete startMissing.finishRegionIds;
+    // "sem associação" simula dado que chegou de fora do sistema de tipos
+    // (JSON/loader): o campo obrigatório simplesmente não veio.
+    const missing = {
+      ...definition,
+      regions: definition.regions.map((r) =>
+        r.id === 'start-blue'
+          ? ({ ...r, finishRegionIds: undefined } as unknown as RegionDefinition)
+          : r,
+      ),
+    };
     expect(() => new RunSystem(missing)).toThrow(/sem finishRegionIds/);
 
-    const dangling = { ...definition, regions: definition.regions.map((r) => ({ ...r })) };
-    const startDangling = dangling.regions.find((r) => r.id === 'start-blue')!;
-    startDangling.finishRegionIds = ['finish-inexistente'];
+    const dangling = {
+      ...definition,
+      regions: definition.regions.map((r) =>
+        r.id === 'start-blue' && r.kind === 'run-start'
+          ? { ...r, finishRegionIds: ['finish-inexistente'] }
+          : r,
+      ),
+    };
     expect(() => new RunSystem(dangling)).toThrow(/chegada ausente/);
   });
 });

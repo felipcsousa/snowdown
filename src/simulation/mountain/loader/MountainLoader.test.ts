@@ -59,7 +59,13 @@ function validSource(): MountainSourceBundle {
         { id: 'LIFT_EXIT_main', position: [40, 90, 405], yaw_deg: -8 },
       ],
       regions: [
-        { id: 'RUN_START_top', kind: 'run-start', position: [0, 0, 500], radius: 26 },
+        {
+          id: 'RUN_START_top',
+          kind: 'run-start',
+          position: [0, 0, 500],
+          radius: 26,
+          finish_region_ids: ['RUN_FINISH_base'],
+        },
         { id: 'RUN_FINISH_base', kind: 'run-finish', position: [20, 200, 95], radius: 30 },
         { id: 'LIFT_BOARD_main', kind: 'lift-boarding', position: [30, 200, 100], radius: 20 },
       ],
@@ -149,6 +155,27 @@ describe('buildMountainDefinition', () => {
     const source = validSource();
     source.pistes.pistes[0]!.start_region = 'RUN_START_fantasma';
     expect(() => buildMountainDefinition(source)).toThrow(/start region ausente/);
+  });
+
+  it('rejeita run-start sem finish_region_ids (P12.1 B)', () => {
+    const source = validSource();
+    const start = source.gameplay.regions[0] as { finish_region_ids?: string[] };
+    delete start.finish_region_ids;
+    expect(() => buildMountainDefinition(source)).toThrow(/sem finish_region_ids/);
+  });
+
+  it('rejeita run-start cuja chegada associada não existe ou não é run-finish', () => {
+    const dangling = validSource();
+    (dangling.gameplay.regions[0] as { finish_region_ids: string[] }).finish_region_ids = [
+      'RUN_FINISH_fantasma',
+    ];
+    expect(() => buildMountainDefinition(dangling)).toThrow(/ausente\/inválida/);
+
+    const wrongKind = validSource();
+    (wrongKind.gameplay.regions[0] as { finish_region_ids: string[] }).finish_region_ids = [
+      'LIFT_BOARD_main',
+    ];
+    expect(() => buildMountainDefinition(wrongKind)).toThrow(/ausente\/inválida/);
   });
 
   it('rejeita spawn de desembarque ausente', () => {

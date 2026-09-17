@@ -59,9 +59,7 @@ describe('FogRestore — névoa da câmera F5 (P12.1 C)', () => {
   it('mudança legítima no range normal (setFogRange) sobrevive ao ciclo F5', () => {
     const { fog, restore } = makeFog(650, 7200);
     // o mapa dream aperta a névoa depois do boot (GameApp.setFogRange)
-    restore.stashRange(480, 5400);
-    fog.near = 480;
-    fog.far = 5400;
+    restore.setNormalRange(480, 5400);
 
     restore.setEnabled(true);
     for (let frame = 0; frame < 120; frame++) restore.setEnabled(true);
@@ -70,10 +68,10 @@ describe('FogRestore — névoa da câmera F5 (P12.1 C)', () => {
     expect(fog.far).toBe(5400);
   });
 
-  it('mudança legítica ENQUANTO o overview está ativo re-stasheia sem tocar o fog vivo', () => {
+  it('mudança legítima ENQUANTO o overview está ativo re-stasheia sem tocar o fog vivo', () => {
     const { fog, restore } = makeFog(650, 7200);
     restore.setEnabled(true);
-    restore.stashRange(480, 5400); // re-stash com overview ativo
+    restore.setNormalRange(480, 5400); // mudança legítima com overview ativo
     expect(fog.near).toBe(OVERVIEW_FOG_NEAR); // vivo continua overview
     restore.setEnabled(false);
     expect(fog.near).toBe(480); // sai com o range novo

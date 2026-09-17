@@ -10,6 +10,11 @@
  * v4 (P7): discrete world actions — interact (board a lift) and dev lift
  * cable controls — with edge detection, so the continuous-mountain loop is
  * fully replayable.
+ *
+ * v5 (P12.1): every edge field carries the `Pressed` suffix —
+ * `liftSpeedPressed`/`liftSkipPressed` (before, the same names as the HELD
+ * RawActions fields described a different concept; the edge semantics became
+ * load-bearing with the discrete-event queue).
  */
 import type { Vec3 } from './Vec3';
 
@@ -40,10 +45,10 @@ export interface InputSnapshot {
   interact: boolean;
   /** Edge-detected interact press. */
   interactPressed: boolean;
-  /** Edge-detected dev toggle of lift cable speed (1x ↔ 4x). */
-  liftSpeedToggle: boolean;
-  /** Edge-detected dev skip of the current lift ride to the top. */
-  liftSkipToTop: boolean;
+  /** Edge-detected dev toggle press of lift cable speed (1x ↔ 4x). */
+  liftSpeedPressed: boolean;
+  /** Edge-detected dev press of skip-to-top for the current lift ride. */
+  liftSkipPressed: boolean;
 }
 
 export function createInputSnapshot(seq = 0): InputSnapshot {
@@ -61,8 +66,8 @@ export function createInputSnapshot(seq = 0): InputSnapshot {
     skatePressed: false,
     interact: false,
     interactPressed: false,
-    liftSpeedToggle: false,
-    liftSkipToTop: false,
+    liftSpeedPressed: false,
+    liftSkipPressed: false,
   };
 }
 

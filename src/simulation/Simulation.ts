@@ -40,6 +40,14 @@ export interface DiscreteEvent {
   seq: number;
 }
 
+const DISCRETE_EVENT_KINDS: readonly DiscreteEventKind[] = [
+  'jump',
+  'skate',
+  'interact',
+  'liftSpeed',
+  'liftSkip',
+];
+
 /** Mountain-layer systems, built together when a definition is present. */
 interface MountainSystems {
   pisteTracker: PisteTrackingSystem;
@@ -125,7 +133,14 @@ export class Simulation {
   // them. Instead, applyInput ENQUEUES each edge; the first step that runs
   // DRAINS the queue — every discrete action reaches exactly one tick.
   private pendingEvents: DiscreteEvent[] = [];
-  private tickEvents: DiscreteEvent[] = [];
+  /** Folded view of THIS tick's drained events (reset+folded at step start). */
+  private readonly tickDiscrete: Record<DiscreteEventKind, boolean> = {
+    jump: false,
+    skate: false,
+    interact: false,
+    liftSpeed: false,
+    liftSkip: false,
+  };
   /** Mountain systems; null when no mountain definition was provided. */
   readonly mountainSystems: MountainSystems | null = null;
 
@@ -187,8 +202,8 @@ export class Simulation {
     if (input.jumpPressed) this.pendingEvents.push({ kind: 'jump', seq: input.seq });
     if (input.skatePressed) this.pendingEvents.push({ kind: 'skate', seq: input.seq });
     if (input.interactPressed) this.pendingEvents.push({ kind: 'interact', seq: input.seq });
-    if (input.liftSpeedToggle) this.pendingEvents.push({ kind: 'liftSpeed', seq: input.seq });
-    if (input.liftSkipToTop) this.pendingEvents.push({ kind: 'liftSkip', seq: input.seq });
+    if (input.liftSpeedPressed) this.pendingEvents.push({ kind: 'liftSpeed', seq: input.seq });
+    if (input.liftSkipPressed) this.pendingEvents.push({ kind: 'liftSkip', seq: input.seq });
   }
 
   /** Last intent mapped from the input (debug/tests view; do not mutate). */
@@ -212,10 +227,10 @@ export class Simulation {
     const i = this.currentInput;
     const intent = this.intent;
     const nowSec = this.simTimeSec;
-    if (this.hasTickEvent('jump')) {
+    if (this.tickDiscrete.jump) {
       this.popArmedUntilSec = nowSec + this.tuning.popBufferMs / 1000;
     }
-    if (this.hasTickEvent('skate')) {
+    if (this.tickDiscrete.skate) {
       this.skateArmedUntilSec = nowSec + this.tuning.skateBufferMs / 1000;
     }
 
@@ -247,13 +262,14 @@ export class Simulation {
   /** Advances exactly one fixed tick. */
   step(): void {
     const { curr, prev } = this;
-    // Discrete events drained by the FIRST tick after the press: later ticks
-    // of the same frame see an empty queue (exactly-once), and ticks of a
-    // later frame still see events queued by 0-tick frames (never dropped).
-    const drained = this.pendingEvents;
-    this.pendingEvents = this.tickEvents;
+    // Discrete events drained by the FIRST tick after the press: the queue is
+    // folded once into per-kind flags, so later ticks of the same frame see
+    // all-false (exactly-once) while ticks of a later frame still see events
+    // queued by 0-tick frames (never dropped). The array is reused — no
+    // allocation per tick.
+    for (const kind of DISCRETE_EVENT_KINDS) this.tickDiscrete[kind] = false;
+    for (const event of this.pendingEvents) this.tickDiscrete[event.kind] = true;
     this.pendingEvents.length = 0;
-    this.tickEvents = drained;
 
     copySimulationState(prev, curr);
 
@@ -360,18 +376,10 @@ export class Simulation {
 
   private liftCommand(): LiftInput {
     const c = this.liftScratch;
-    c.interactPressed = this.hasTickEvent('interact');
-    c.liftSpeedToggle = this.hasTickEvent('liftSpeed');
-    c.liftSkipToTop = this.hasTickEvent('liftSkip');
+    c.interactPressed = this.tickDiscrete.interact;
+    c.liftSpeedToggle = this.tickDiscrete.liftSpeed;
+    c.liftSkipToTop = this.tickDiscrete.liftSkip;
     return c;
-  }
-
-  /** True when the drained events of THIS tick include `kind`. */
-  private hasTickEvent(kind: DiscreteEventKind): boolean {
-    for (const event of this.tickEvents) {
-      if (event.kind === kind) return true;
-    }
-    return false;
   }
 
   private zeroIntent(): void {

@@ -62,21 +62,11 @@ export interface LiftDefinition {
 
 export type RegionKind = 'run-start' | 'run-finish' | 'lift-boarding';
 
-/** Circular trigger volume in world space (graybox; future formats may add oriented boxes). */
-export interface RegionDefinition {
+/** Shared shape of every trigger volume (circular, world space). */
+interface RegionBase {
   id: string;
-  kind: RegionKind;
   position: Vec3;
   radius: number;
-  /**
-   * Explicit start → valid finishes association (P12.1 B; run-start only):
-   * a run begun in this region may ONLY finish in one of these regions.
-   * Crossing any other run-finish leaves the run RUNNING — the player can
-   * still explore off-piste and through other pistes; only the FINISH is
-   * gated. Required on every run-start (RunSystem validates at construction);
-   * an empty/dangling list is an authoring error, not a silent "any finish".
-   */
-  finishRegionIds?: string[];
   /**
    * Optional vertical band (runtime guard, NOT authored in the current JSON
    * pipeline): when present, triggers/boarding may additionally require the
@@ -86,6 +76,32 @@ export interface RegionDefinition {
   minY?: number;
   maxY?: number;
 }
+
+/**
+ * Explicit start → valid finishes association (P12.1 B): a run begun in this
+ * region may ONLY finish in one of these regions. Crossing any other
+ * run-finish leaves the run RUNNING — the player can still explore
+ * off-piste and through other pistes; only the FINISH is gated. REQUIRED at
+ * the type level (RunSystem re-validates at construction: an empty/dangling
+ * list is an authoring error, not a silent "any finish").
+ */
+export interface RunStartRegionDefinition extends RegionBase {
+  kind: 'run-start';
+  finishRegionIds: string[];
+}
+
+export interface RunFinishRegionDefinition extends RegionBase {
+  kind: 'run-finish';
+}
+
+export interface LiftBoardingRegionDefinition extends RegionBase {
+  kind: 'lift-boarding';
+}
+
+export type RegionDefinition =
+  | RunStartRegionDefinition
+  | RunFinishRegionDefinition
+  | LiftBoardingRegionDefinition;
 
 export interface SpawnPointDefinition {
   id: string;

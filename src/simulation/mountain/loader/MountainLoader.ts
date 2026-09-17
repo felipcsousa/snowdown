@@ -5,7 +5,6 @@ import type {
   PisteDefinition,
   PisteDifficulty,
   RegionDefinition,
-  RegionKind,
   SpawnPointDefinition,
   SignDefinition,
 } from '../MountainDefinition';
@@ -127,15 +126,21 @@ export function buildMountainDefinition(
     if (regionIds.has(id)) throw new Error(`MountainLoader: região duplicada "${id}"`);
     regionIds.add(id);
     requireFinitePositions(region.id, [region.position]);
-    const kind: RegionKind = region.kind;
-    regions.push({
-      id,
-      kind,
-      position: blenderPointToRuntime(region.position),
-      radius: requirePositive(region.id, region.radius, 4, 120),
-      // P12.1 B: start → valid finishes association (run-start only).
-      finishRegionIds: region.finish_region_ids?.map(normalizeObjectId),
-    });
+    const position = blenderPointToRuntime(region.position);
+    const radius = requirePositive(region.id, region.radius, 4, 120);
+    if (region.kind === 'run-start') {
+      // P12.1 B: a associação largada→chegadas é parte do contrato de dados —
+      // o tipo da definition a exige; sem ela o autor está errando aqui.
+      const ids = region.finish_region_ids;
+      if (!ids || ids.length === 0) {
+        throw new Error(`MountainLoader: run-start "${region.id}" sem finish_region_ids`);
+      }
+      regions.push({ id, kind: 'run-start', position, radius, finishRegionIds: ids.map(normalizeObjectId) });
+    } else if (region.kind === 'run-finish') {
+      regions.push({ id, kind: 'run-finish', position, radius });
+    } else {
+      regions.push({ id, kind: 'lift-boarding', position, radius });
+    }
   }
 
   const spawnPoints: SpawnPointDefinition[] = [];
@@ -257,16 +262,28 @@ function validateReferences(
   regions: RegionDefinition[],
   spawnIds: Set<string>,
 ): void {
-  const regionIds = new Set(regions.map((region) => region.id));
+  const regionById = new Map(regions.map((region) => [region.id, region] as const));
   for (const piste of pistes) {
-    if (!regionIds.has(piste.startRegionId)) {
+    if (!regionById.has(piste.startRegionId)) {
       throw new Error(
         `MountainLoader: piste ${piste.id} referencia start region ausente "${piste.startRegionId}"`,
       );
     }
   }
+  // P12.1 B: toda chegada associada precisa existir e SER uma run-finish.
+  for (const region of regions) {
+    if (region.kind !== 'run-start') continue;
+    for (const finishId of region.finishRegionIds) {
+      const target = regionById.get(finishId);
+      if (!target || target.kind !== 'run-finish') {
+        throw new Error(
+          `MountainLoader: run-start "${region.id}" referencia chegada ausente/inválida "${finishId}"`,
+        );
+      }
+    }
+  }
   for (const lift of lifts) {
-    if (!regionIds.has(lift.boardingRegionId)) {
+    if (!regionById.has(lift.boardingRegionId)) {
       throw new Error(
         `MountainLoader: lift ${lift.id} referencia embarque ausente "${lift.boardingRegionId}"`,
       );

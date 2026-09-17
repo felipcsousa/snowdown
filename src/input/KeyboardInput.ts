@@ -18,6 +18,17 @@ function binds(codes: readonly string[], code: string): boolean {
   return codes.includes(code);
 }
 
+/** RawActions fields whose keydown edge is latched between samples. */
+type LatchedAction = 'jump' | 'skate' | 'interact' | 'liftSpeedToggle' | 'liftSkipToTop';
+
+const LATCHED_BINDINGS: ReadonlyArray<readonly [LatchedAction, readonly string[]]> = [
+  ['jump', keyBindings.jump],
+  ['skate', keyBindings.skate],
+  ['interact', keyBindings.interact],
+  ['liftSpeedToggle', keyBindings.liftSpeed],
+  ['liftSkipToTop', keyBindings.liftSkip],
+];
+
 /**
  * Keyboard device source. The only place keyboard DOM events are read.
  *
@@ -33,11 +44,7 @@ export class KeyboardInput implements InputSource {
   readonly name = 'keyboard';
   private readonly pressed = new Set<string>();
   /** Keydown edges latched between samples (one sample each). */
-  private latchedJump = false;
-  private latchedSkate = false;
-  private latchedInteract = false;
-  private latchedLiftSpeed = false;
-  private latchedLiftSkip = false;
+  private readonly latched = new Set<LatchedAction>();
   /** Current ramped value of each analog action. */
   private readonly ramp: Record<RampField, number> = {
     moveForward: 0,
@@ -53,11 +60,9 @@ export class KeyboardInput implements InputSource {
   ) {
     this.onKeyDown = (e) => {
       if (!e.repeat) {
-        if (binds(keyBindings.jump, e.code)) this.latchedJump = true;
-        if (binds(keyBindings.skate, e.code)) this.latchedSkate = true;
-        if (binds(keyBindings.interact, e.code)) this.latchedInteract = true;
-        if (binds(keyBindings.liftSpeed, e.code)) this.latchedLiftSpeed = true;
-        if (binds(keyBindings.liftSkip, e.code)) this.latchedLiftSkip = true;
+        for (const [action, codes] of LATCHED_BINDINGS) {
+          if (binds(codes, e.code)) this.latched.add(action);
+        }
       }
       this.pressed.add(e.code);
     };
@@ -78,18 +83,12 @@ export class KeyboardInput implements InputSource {
     const target = keyboardActions(this.pressed);
     const actions: RawActions = {
       ...target,
-      // Latched edges survive keyups that happen between samples.
-      jump: target.jump || this.latchedJump,
-      skate: target.skate || this.latchedSkate,
-      interact: target.interact || this.latchedInteract,
-      liftSpeedToggle: target.liftSpeedToggle || this.latchedLiftSpeed,
-      liftSkipToTop: target.liftSkipToTop || this.latchedLiftSkip,
     };
-    this.latchedJump = false;
-    this.latchedSkate = false;
-    this.latchedInteract = false;
-    this.latchedLiftSpeed = false;
-    this.latchedLiftSkip = false;
+    // Latched edges survive keyups that happen between samples.
+    for (const [action] of LATCHED_BINDINGS) {
+      actions[action] = target[action] || this.latched.has(action);
+    }
+    this.latched.clear();
 
     const attackRate = 1000 / INPUT_TUNING.keyboardAttackMs; // 1/s
     const releaseRate = 1000 / INPUT_TUNING.keyboardReleaseMs; // 1/s

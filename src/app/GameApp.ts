@@ -377,7 +377,7 @@ export class GameApp {
     if (!renderer) return;
     const attach = await loadCharacterByPriority(characterAssetManager());
     if (attach) {
-      renderer.setCharacterModel(attach.model as ThreeGroup, attach);
+      renderer.setCharacterModel(attach.model, attach);
     }
   }
 

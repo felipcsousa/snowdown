@@ -342,17 +342,11 @@ export class Renderer {
   }
 
   /** Overrides the mist band for maps that want a tighter horizon (dream).
-   *  Applies to the live fog (when the normal camera is active) AND re-stashes
-   *  the pair the overview toggle restores — a legit normal-camera change must
-   *  survive an F5 round trip (P12.1 C). */
+   *  Delegates wholly to FogRestore: the pair is stashed as the restore
+   *  target and applied live while the normal camera is active (P12.1 C). */
   setFogRange(near: number, far: number): void {
-    const fog = this.scene.fog;
-    if (!(fog instanceof THREE.Fog)) return;
-    this.fogRestore.stashRange(near, far);
-    if (!this.fogRestore.isEnabled) {
-      fog.near = near;
-      fog.far = far;
-    }
+    if (!(this.scene.fog instanceof THREE.Fog)) return;
+    this.fogRestore.setNormalRange(near, far);
   }
 
   /** Toggles the dev overview camera (does not touch the chase camera).

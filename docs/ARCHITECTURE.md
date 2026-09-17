@@ -103,7 +103,9 @@ contrato de consumo difere por natureza do campo:
   ticks alimentados pelo snapshot. A suavização (EMA no `InputManager`) e os
   modos Simple/Pro não mudam.
 - **Eventos discretos** (`jumpPressed`, `skatePressed`, `interactPressed`,
-  `liftSpeedToggle`, `liftSkipToTop`): `Simulation.applyInput` os ENFILEIRA;
+  `liftSpeedPressed`, `liftSkipPressed` — toda edge leva o sufixo
+  `Pressed`, distinguindo-se dos estados HELD do `RawActions`):
+  `Simulation.applyInput` os ENFILEIRA;
   o primeiro `step()` que rodar depois do press DRENA a fila. Um evento é
   entregue a exatamente UM tick — nunca duplicado em quadros multi-tick,
   nunca perdido em quadros com 0 ticks (permanece na fila até o próximo

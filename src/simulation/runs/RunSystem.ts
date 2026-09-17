@@ -53,8 +53,11 @@ export class RunSystem {
     );
     for (const region of definition.regions) {
       if (region.kind !== 'run-start') continue;
-      const ids = region.finishRegionIds ?? [];
-      if (ids.length === 0) {
+      // `!ids` parece morto sob o union type, mas definitions podem vir de
+      // fora do sistema de tipos (JSON): o erro descritivo é melhor que um
+      // TypeError de `.length` em undefined.
+      const ids = region.finishRegionIds;
+      if (!ids || ids.length === 0) {
         throw new Error(
           `RunSystem: start region "${region.id}" sem finishRegionIds (associação explícita é obrigatória)`,
         );
@@ -136,12 +139,12 @@ export class RunSystem {
    * Transport took over the body mid-run (P12.1 B): the run ends WITHOUT
    * being recorded — chairlift distance/vertical/speed were never descent
    * stats, and the disembark teleport must not feed the distance integrator
-   * (lastX/Y/Z of a NEW run are seeded at its own start).
+   * (lastX/Y/Z of a NEW run are seeded at its own start). Stats freeze here
+   * like they do at FINISHED: the ridden ticks stay readable (RunState
+   * contract), the run just never reaches `completed`.
    */
   private abortRun(run: RunState): void {
     run.status = 'ABORTED';
-    run.finishTick = 0;
-    run.elapsedTicks = 0;
     this.activeFinishRegions = [];
   }
 

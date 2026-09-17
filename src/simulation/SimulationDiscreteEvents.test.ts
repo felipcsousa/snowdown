@@ -55,30 +55,30 @@ function settle(sim: Simulation, frames: number, seqStart: number): number {
 }
 
 describe('Eventos discretos — consumo exatamente uma vez (P12.1 A)', () => {
-  it('liftSpeedToggle em quadro de 1 tick alterna uma vez (4x)', () => {
+  it('liftSpeedPressed em quadro de 1 tick alterna uma vez (4x)', () => {
     const sim = makeSim();
     let seq = settle(sim, 90, 0);
     const toggle = neutral(seq++);
-    toggle.liftSpeedToggle = true;
+    toggle.liftSpeedPressed = true;
     frame(sim, toggle, 1);
     expect(sim.state.transport.speedScaleTarget).toBe(4);
   });
 
-  it('liftSpeedToggle em quadro de 2 ticks NÃO alterna duas vezes', () => {
+  it('liftSpeedPressed em quadro de 2 ticks NÃO alterna duas vezes', () => {
     const sim = makeSim();
     let seq = settle(sim, 90, 0);
     const toggle = neutral(seq++);
-    toggle.liftSpeedToggle = true;
+    toggle.liftSpeedPressed = true;
     frame(sim, toggle, 2);
     // O consumo duplo voltaria o alvo a 1 — o bug diagnosticado.
     expect(sim.state.transport.speedScaleTarget).toBe(4);
   });
 
-  it('liftSpeedToggle em quadro de 5 ticks (MAX_SUBSTEPS) alterna uma vez', () => {
+  it('liftSpeedPressed em quadro de 5 ticks (MAX_SUBSTEPS) alterna uma vez', () => {
     const sim = makeSim();
     let seq = settle(sim, 90, 0);
     const toggle = neutral(seq++);
-    toggle.liftSpeedToggle = true;
+    toggle.liftSpeedPressed = true;
     frame(sim, toggle, 5);
     expect(sim.state.transport.speedScaleTarget).toBe(4);
   });
@@ -87,7 +87,7 @@ describe('Eventos discretos — consumo exatamente uma vez (P12.1 A)', () => {
     const sim = makeSim();
     let seq = settle(sim, 90, 0);
     const toggle = neutral(seq++);
-    toggle.liftSpeedToggle = true;
+    toggle.liftSpeedPressed = true;
     frame(sim, toggle, 0); // quadro renderizou, nenhum tick consumiu
     frame(sim, neutral(seq++), 1); // o próximo tick ainda vê o evento
     expect(sim.state.transport.speedScaleTarget).toBe(4);
@@ -98,18 +98,18 @@ describe('Eventos discretos — consumo exatamente uma vez (P12.1 A)', () => {
     let seq = settle(sim, 90, 0);
 
     const press = neutral(seq++);
-    press.liftSpeedToggle = true;
+    press.liftSpeedPressed = true;
     frame(sim, press, 1);
     expect(sim.state.transport.speedScaleTarget).toBe(4);
 
     // segurando (o snapshot só carrega a EDGE do press: quadros seguintes
-    // vêm com liftSpeedToggle=false): nenhum novo toggle
+    // vêm com liftSpeedPressed=false): nenhum novo toggle
     frame(sim, neutral(seq++), 1);
     expect(sim.state.transport.speedScaleTarget).toBe(4);
 
     // novo press (soltou e pressionou de novo): segundo toggle → 1
     const pressAgain = neutral(seq++);
-    pressAgain.liftSpeedToggle = true;
+    pressAgain.liftSpeedPressed = true;
     frame(sim, pressAgain, 1);
     expect(sim.state.transport.speedScaleTarget).toBe(1);
   });
@@ -186,7 +186,7 @@ describe('Eventos discretos — consumo exatamente uma vez (P12.1 A)', () => {
     expect(sim.state.transport.status).toBe('ON_LIFT');
 
     const skip = neutral(seq++);
-    skip.liftSkipToTop = true;
+    skip.liftSkipPressed = true;
     frame(sim, skip, 2); // skip no 1º tick; 2º tick é transição DISEMBARKING
     frame(sim, neutral(seq++), 1);
     expect(sim.state.transport.status).toBe('RIDING');
@@ -223,9 +223,9 @@ describe('Eventos discretos — invariância ao agrupamento de quadros', () => {
     for (let f = 0; f < timeline.length; f++) {
       const action = timeline[f]!;
       const snap = neutral(seq++);
-      if (action.kind === 'toggleSpeed') snap.liftSpeedToggle = true;
+      if (action.kind === 'toggleSpeed') snap.liftSpeedPressed = true;
       if (action.kind === 'interact') snap.interactPressed = true;
-      if (action.kind === 'skip') snap.liftSkipToTop = true;
+      if (action.kind === 'skip') snap.liftSkipPressed = true;
       frame(sim, snap, schedule(f));
     }
     return sim;

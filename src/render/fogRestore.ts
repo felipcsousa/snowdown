@@ -6,14 +6,15 @@ export const OVERVIEW_FOG_NEAR = 2500;
 export const OVERVIEW_FOG_FAR = 16000;
 
 /**
- * Idempotent save/restore of the scene fog for the F5 overview camera
- * (P12.1 C). The renderer calls `setEnabled` EVERY frame — so the switch
- * must act only on real state transitions: re-entering while already active
- * would re-save the overview range as if it were the original, and leaving
- * the overview would then "restore" the wrong values.
+ * Owns every fog-range decision for the F5 overview toggle (P12.1 C).
+ *
+ * The renderer calls `setEnabled` EVERY frame, so the switch must act only
+ * on real state transitions: re-entering while already active would re-save
+ * the overview range as if it were the original, and leaving the overview
+ * would then "restore" the wrong values.
  *
  * Pure logic over a THREE.Fog (no WebGL) — unit-tested headless; the
- * Renderer delegates to it.
+ * Renderer delegates and never reasons about which range is "live".
  */
 export class FogRestore {
   private enabled = false;
@@ -43,19 +44,19 @@ export class FogRestore {
   }
 
   /**
-   * Re-stashes the normal-camera range directly (used by `setFogRange`):
-   * a legitimate change of the normal fog config must survive an F5 round
-   * trip. While the overview is ACTIVE only the stash is updated — the live
-   * range belongs to the overview until it exits.
+   * Sets the NORMAL-camera range (Renderer.setFogRange): re-stashes the
+   * restore pair and, while the overview is inactive, applies it live.
+   * While the overview is ACTIVE only the stash is updated — the live range
+   * belongs to the overview until it exits. A legit change of the normal
+   * fog config thus survives an F5 round trip either way.
    */
-  stashRange(near: number, far: number): void {
+  setNormalRange(near: number, far: number): void {
     this.savedNear = near;
     this.savedFar = far;
     this.hasSave = true;
-  }
-
-  /** The stashed normal-camera range (inspection for tests/debug). */
-  get stashedRange(): { near: number; far: number } {
-    return { near: this.savedNear, far: this.savedFar };
+    if (!this.enabled) {
+      this.fog.near = near;
+      this.fog.far = far;
+    }
   }
 }

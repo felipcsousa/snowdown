@@ -219,7 +219,7 @@ describe('Simulação — condição do rider sobrevive ao embarque', () => {
     for (let tick = 0; tick < 400; tick++) {
       const input = createInputSnapshot(2000 + tick);
       if (!skipSent && simulation.state.transport.status === 'ON_LIFT') {
-        input.liftSkipToTop = true;
+        input.liftSkipPressed = true;
         skipSent = true;
       }
       simulation.applyInput(input);

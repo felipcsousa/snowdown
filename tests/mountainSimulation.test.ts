@@ -76,7 +76,7 @@ describe('Integração Simulation + montanha contínua (via runScenario)', () =>
         snap.interactPressed = true;
       }
       if (state.transport.status === 'ON_LIFT' && !skipSent) {
-        snap.liftSkipToTop = true;
+        snap.liftSkipPressed = true;
         skipSent = true;
       }
       return snap;

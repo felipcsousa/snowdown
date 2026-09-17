@@ -341,7 +341,8 @@ adicionadas no fim; não reescreva entradas antigas.
   `InputSnapshot`. Comandos discretos (embarcar lift, alternar velocidade do
   cabo, skip ao topo, salto, skate) eram lidos direto do snapshot corrente em
   cada tick: um quadro multi-tick disparava o mesmo press várias vezes (ex.:
-  `liftSpeedToggle` alternava duas vezes e voltava ao valor original) e um
+  o toggle de velocidade do cabo alternava duas vezes e voltava ao valor
+  original) e um
   quadro com 0 ticks descartava o press antes de qualquer tick consumi-lo.
   Jump/skate já tinham buffer sim-time com dedup por `seq`; os comandos de
   lift não tinham proteção nenhuma.
