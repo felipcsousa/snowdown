@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Vec3 } from '../../simulation/state/Vec3';
 import { cross } from '../../simulation/physics/snowboardMath';
+import { disposeObject3D } from '../disposeObject3D';
 
 /**
  * Snowboarder avatar (dream-loop low-poly pass): the user-provided rigid GLB
@@ -57,6 +58,28 @@ export class SnowboarderAvatar {
   private readonly tmpBack = new THREE.Vector3();
   private readonly basis = new THREE.Matrix4();
   private readonly worldScratch = new THREE.Vector3();
+  private mixer: THREE.AnimationMixer | null = null;
+  private skinnedSpeed = 0;
+  private walkAction: THREE.AnimationAction | null = null;
+  private readonly poseActions: Partial<Record<'carve' | 'brake' | 'skate', THREE.AnimationAction>> = {};
+  private readonly skinnedPoses = { carve: 0, brake: 0, skate: 0 };
+  // All body meshes share two GPU morph weights: no vertex/mesh walk per frame.
+  // GLB-authored pose targets (pose_carve/brake/skate) are appended after these
+  // two and driven from setPose via poseIndices (present only when the rider
+  // GLB ships the pose library).
+  private readonly carveInfluences = [0, 0];
+  private readonly poseIndices: Partial<Record<'carve' | 'brake' | 'skate', number>> = {};
+  private readonly poseValues = { carve: 0, brake: 0, skate: 0 };
+  private lastPoseMs = 0;
+  /**
+   * Pose-morph strength: the GLB deltas are authored on the Blender-side
+   * stance (arms pre-folded), which the runtime base matches when attached
+   * with `preStanced`. 0.6 reads as a clear carve crouch without detaching
+   * the rider from the board.
+   */
+  // r38: 0.6 -> 0.9 — deep carve/brake pose reads at chase distance like the
+// reference rider's aggressive stance.
+  private static readonly POSE_MORPH_STRENGTH = 0.9;
 
   constructor() {
     const root = new THREE.Group();
@@ -226,27 +249,37 @@ export class SnowboarderAvatar {
     this.sprayAnchor.position.set(0, -0.7, 0.92);
     this.rig.add(this.sprayAnchor);
 
+    this.prepareCarveMorphs(this.bodyGroup, FEET_Y, RIDER_HEIGHT_M, 0, -1, 1, 0);
     this.object = root;
   }
 
   /**
    * Swaps the primitive body for the user-provided rigid GLB rider. The T-pose
-   * arms are warped down into a stance, the model is auto-scaled to
-   * RIDER_HEIGHT_M, planted feet-on-board, and yawed into the carve stance.
-   * The setPose contract and the board under the feet are untouched.
+   * arms are warped down into a stance — unless the model ships pre-posed
+   * (the Blender pose library bakes the stance into its base) — the model is
+   * auto-scaled to RIDER_HEIGHT_M, planted feet-on-board, and yawed into the
+   * carve stance. The setPose contract and the board under the feet are
+   * untouched.
    */
-  attachModel(gltfScene: THREE.Object3D): void {
-    this.warpArmsToStance(gltfScene);
+  attachModel(gltfScene: THREE.Object3D, opts?: { preStanced?: boolean }): void {
+    if (!opts?.preStanced) this.warpArmsToStance(gltfScene);
 
     gltfScene.updateWorldMatrix(true, true);
     const box = new THREE.Box3().setFromObject(gltfScene);
     const size = new THREE.Vector3();
     box.getSize(size);
     const scale = RIDER_HEIGHT_M / Math.max(size.y, 1e-4);
+    // Model +Z is chest-facing. Convert the board's +X rail to model space
+    // for the independent, signed upper-body lean morph.
+    this.prepareCarveMorphs(
+      gltfScene, box.min.y, size.y, 0, 1, Math.cos(MODEL_YAW), Math.sin(MODEL_YAW),
+    );
 
     // Low-poly pivot: facets on the character too. The GLB's baked jacket reads
     // dark crimson at distance — reddish materials get hue-snapped so the rider
-    // identity matches the target's saturated orange.
+    // identity matches the target's saturated orange. Calibrated against the
+    // Tripo rider GLB specifically: a different character asset needs its own
+    // snap (or none).
     gltfScene.traverse((child) => {
       if (!(child instanceof THREE.Mesh)) return;
       child.castShadow = true;
@@ -288,6 +321,98 @@ export class SnowboarderAvatar {
   }
 
   /**
+   * Skinned rider (r21): rigged + walk-animated GLB. No CPU warps — the
+   * skeleton drives the pose. Planted/scaled exactly like attachModel, and
+   * an AnimationMixer plays the walk clip with timeScale following speed.
+   */
+  attachSkinnedModel(gltfScene: THREE.Object3D): void {
+    gltfScene.updateWorldMatrix(true, true);
+    const box = new THREE.Box3().setFromObject(gltfScene);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const scale = RIDER_HEIGHT_M / Math.max(size.y, 1e-4);
+
+    gltfScene.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      child.castShadow = true;
+      child.receiveShadow = false;
+      const materials = Array.isArray(child.material) ? child.material : [child.material];
+      for (const material of materials) {
+        if (material instanceof THREE.MeshStandardMaterial) {
+          material.flatShading = true;
+          material.roughness = Math.min(material.roughness, 0.72);
+          material.needsUpdate = true;
+        }
+      }
+    });
+
+    const wrapper = new THREE.Group();
+    wrapper.name = 'rider-glb';
+    wrapper.rotation.y = MODEL_YAW;
+    wrapper.scale.setScalar(scale);
+    gltfScene.position.set(
+      -(box.min.x + box.max.x) * 0.5,
+      -box.min.y,
+      -(box.min.z + box.max.z) * 0.5,
+    );
+    wrapper.position.y = FEET_Y;
+    wrapper.add(gltfScene);
+
+    this.disposePrimitiveBody();
+    this.disposeRigFootwear();
+    this.rig.add(wrapper);
+
+    this.mixer = new THREE.AnimationMixer(gltfScene);
+    const clip = gltfScene.animations?.find((a) => a.name.toLowerCase().includes('walk'))
+      ?? gltfScene.animations?.[0];
+    if (clip) {
+      this.walkAction = this.mixer.clipAction(clip);
+      this.walkAction.play();
+    }
+    for (const pose of ['carve', 'brake', 'skate'] as const) {
+      const poseClip = gltfScene.animations?.find((a) => a.name === `pose_${pose}`);
+      if (!poseClip) continue;
+      const action = this.mixer.clipAction(poseClip);
+      action.setLoop(THREE.LoopRepeat, Infinity);
+      action.clampWhenFinished = true;
+      action.setEffectiveWeight(0);
+      action.play();
+      this.poseActions[pose] = action;
+    }
+  }
+
+  /** Pose blend targets (0..1 each) driven by edge/brake/skate state. */
+  setSkinnedPoses(targets: { carve: number; brake: number; skate: number }): void {
+    this.skinnedPoses.carve = THREE.MathUtils.clamp(targets.carve, 0, 1);
+    this.skinnedPoses.brake = THREE.MathUtils.clamp(targets.brake, 0, 1);
+    this.skinnedPoses.skate = THREE.MathUtils.clamp(targets.skate, 0, 1);
+  }
+
+  /** Advances the skinned rider's AnimationMixer (no-op when primitive). */
+  updateSkinned(frameDeltaSec: number): void {
+    if (!this.mixer) return;
+    const dt = Math.min(0.05, Math.max(0.001, frameDeltaSec));
+    const k = Math.min(1, dt * 7);
+    const { carve, brake, skate } = this.skinnedPoses;
+    const dominant = Math.max(carve, brake, skate);
+    const walkWeight = Math.max(0.15, 1 - dominant);
+    this.walkAction?.setEffectiveWeight(walkWeight);
+    const pairs: Array<['carve' | 'brake' | 'skate', number]> = [['carve', carve], ['brake', brake], ['skate', skate]];
+    for (const [pose, target] of pairs) {
+      const action = this.poseActions[pose];
+      if (!action) continue;
+      const cur = action.getEffectiveWeight();
+      action.setEffectiveWeight(cur + (target - cur) * k);
+    }
+    this.mixer.update(dt);
+  }
+
+  /** Speed (m/s) that scales the skinned walk cycle; 0 = march in place. */
+  setSkinnedMotion(speedMs: number): void {
+    this.skinnedSpeed = speedMs;
+  }
+
+  /**
    * Rigid-mesh stance pose: swings T-pose arm vertices down around shoulder
    * pivots in model space (outer vertices rotate most, so the arm reads bent).
    * Legs/feet sit inside the pivot and are untouched.
@@ -324,26 +449,103 @@ export class SnowboarderAvatar {
     });
   }
 
+  /** Bake stance-relative deltas once; boots stay planted below 12% height. */
+  private prepareCarveMorphs(
+    body: THREE.Object3D,
+    feetY: number,
+    height: number,
+    chestX: number,
+    chestZ: number,
+    railX: number,
+    railZ: number,
+  ): void {
+    body.updateWorldMatrix(true, true);
+    const rootInverse = body.matrixWorld.clone().invert();
+    body.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const geometry = child.geometry;
+      const position = geometry.getAttribute('position');
+      if (!position) return;
+      const toRoot = new THREE.Matrix4().multiplyMatrices(rootInverse, child.matrixWorld);
+      const fromRoot = toRoot.clone().invert();
+      const crouch = new Float32Array(position.count * 3);
+      const lean = new Float32Array(position.count * 3);
+      const v = new THREE.Vector3();
+      const warped = new THREE.Vector3();
+      for (let i = 0; i < position.count; i++) {
+        v.fromBufferAttribute(position, i).applyMatrix4(toRoot);
+        const h = Math.max(0, (v.y - feetY) / Math.max(height, 1e-4));
+        const lower = THREE.MathUtils.smoothstep(h, 0.12, 0.50);
+        const upper = THREE.MathUtils.smoothstep(h, 0.50, 0.88);
+        // Knee goes forward, hip sits back, chest recovers over the board.
+        const knee = Math.sin(Math.PI * THREE.MathUtils.clamp((h - 0.12) / 0.40, 0, 1));
+        const flex = height * (0.095 * knee - 0.055 * lower + 0.065 * upper);
+        warped.copy(v);
+        warped.x += chestX * flex;
+        warped.z += chestZ * flex;
+        warped.y -= height * 0.15 * lower;
+        warped.applyMatrix4(fromRoot);
+        crouch[i * 3] = warped.x - position.getX(i);
+        crouch[i * 3 + 1] = warped.y - position.getY(i);
+        crouch[i * 3 + 2] = warped.z - position.getZ(i);
+        const bank = height * 0.17 * THREE.MathUtils.smoothstep(h, 0.12, 0.95);
+        warped.copy(v);
+        warped.x += railX * bank;
+        warped.z += railZ * bank;
+        warped.applyMatrix4(fromRoot);
+        lean[i * 3] = warped.x - position.getX(i);
+        lean[i * 3 + 1] = warped.y - position.getY(i);
+        lean[i * 3 + 2] = warped.z - position.getZ(i);
+      }
+      geometry.morphTargetsRelative = true;
+      // Preserve morph targets shipped in the GLB (Blender-authored poses)
+      // — the CPU-baked crouch/lean morphs come first, GLB poses follow.
+      // The GLB also ships morph NORMALS per target; the baked morphs are
+      // pure position, so pad zero-delta normals to keep every attribute
+      // list the same length (three.js requires 1:1 counts).
+      const glbPoses = geometry.morphAttributes.position ?? [];
+      const glbNormals = geometry.morphAttributes.normal ?? [];
+      const zeroNormal = new THREE.Float32BufferAttribute(
+        new Float32Array(position.count * 3), 3,
+      );
+      geometry.morphAttributes.position = [
+        new THREE.Float32BufferAttribute(crouch, 3),
+        new THREE.Float32BufferAttribute(lean, 3),
+        ...glbPoses,
+      ];
+      geometry.morphAttributes.normal = [
+        zeroNormal.clone(), zeroNormal.clone(), ...glbNormals,
+      ];
+      child.updateMorphTargets();
+      if (child.morphTargetInfluences) {
+        while (this.carveInfluences.length < child.morphTargetInfluences.length) {
+          this.carveInfluences.push(0);
+        }
+        child.morphTargetInfluences = this.carveInfluences;
+      }
+      const dict = child.morphTargetDictionary;
+      if (dict) {
+        for (const [pose, key] of [
+          ['carve', 'pose_carve'], ['brake', 'pose_brake'], ['skate', 'pose_skate'],
+        ] as const) {
+          if (dict[key] !== undefined) this.poseIndices[pose] = dict[key];
+        }
+      }
+      geometry.computeBoundingBox();
+      geometry.computeBoundingSphere();
+      // The signed lean can also extend on the negative side of the target.
+      if (geometry.boundingSphere) geometry.boundingSphere.radius += height * 0.17;
+    });
+  }
+
   /** Removes and frees the primitive fallback body (board stays). */
   private disposePrimitiveBody(): void {
-    this.bodyGroup.traverse((child) => {
-      if (child instanceof THREE.Mesh) {
-        child.geometry.dispose();
-        const material = child.material;
-        for (const m of Array.isArray(material) ? material : [material]) m.dispose();
-      }
-    });
-    this.bodyGroup.removeFromParent();
+    disposeObject3D(this.bodyGroup);
   }
 
   /** Removes primitive bindings + boots so they don't double the GLB's feet. */
   private disposeRigFootwear(): void {
-    for (const mesh of [...this.bindings, ...this.boots]) {
-      mesh.geometry.dispose();
-      const material = mesh.material;
-      for (const m of Array.isArray(material) ? material : [material]) m.dispose();
-      mesh.removeFromParent();
-    }
+    for (const mesh of [...this.bindings, ...this.boots]) disposeObject3D(mesh);
     this.bindings.length = 0;
     this.boots.length = 0;
   }
@@ -410,7 +612,11 @@ export class SnowboarderAvatar {
     elbow.add(hand);
   }
 
-  setPose(position: Vec3, right: Vec3, up: Vec3, forward: Vec3, leanRad: number): void {
+  setPose(
+    position: Vec3, right: Vec3, up: Vec3, forward: Vec3, leanRad: number,
+    edgePressure = 0, speed = 0, grounded = true, controlAuthority = 1,
+    drive?: { brake?: number; skate?: number },
+  ): void {
     this.tmpRight.set(right.x, right.y, right.z);
     this.tmpUp.set(up.x, up.y, up.z);
     const back = cross(right, up); // Z local = −forward
@@ -419,6 +625,48 @@ export class SnowboarderAvatar {
     this.object.quaternion.setFromRotationMatrix(this.basis);
     this.object.position.set(position.x, position.y, position.z);
     this.leanGroup.rotation.z = leanRad;
+    // Bank about the board top, not the pelvis. Lift by the half-width of
+    // the deck so the loaded edge stays above the unmodified snow surface.
+    this.leanGroup.position.set(
+      FEET_Y * Math.sin(leanRad),
+      FEET_Y * (1 - Math.cos(leanRad)) + 0.16 * Math.abs(Math.sin(leanRad)),
+      0,
+    );
+    const motion = THREE.MathUtils.smoothstep(speed, 1.5, 10);
+    const edge = Math.min(1, Math.abs(leanRad) / 0.62);
+    const load = THREE.MathUtils.clamp(edgePressure, 0, 1);
+    const authority = grounded ? THREE.MathUtils.clamp(controlAuthority, 0, 1) : 0;
+    // r42: deeper base tuck and faster edge ramp — the reference rider is
+    // visibly crouched the whole descent, not only at peak edge.
+    this.carveInfluences[0] = authority * (0.22 + motion * (0.30 + edge * 0.55 + load * 0.30));
+    this.carveInfluences[1] = -Math.sign(leanRad) * edge * motion * authority * (0.65 + load * 0.35);
+    this.sprayAnchor.position.x = -Math.sign(leanRad) * 0.16;
+
+    // --- GLB-authored pose morphs (carve tuck / brake crouch / skate push) ---
+    const hasPoses = this.poseIndices.carve !== undefined
+      || this.poseIndices.brake !== undefined || this.poseIndices.skate !== undefined;
+    if (hasPoses) {
+      const now = performance.now();
+      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastPoseMs) / 1000));
+      this.lastPoseMs = now;
+      const smooth = (cur: number, target: number): number =>
+        cur + (target - cur) * Math.min(1, dt * 7);
+      this.poseValues.carve = smooth(
+        this.poseValues.carve,
+        authority * Math.min(1, Math.abs(leanRad) / 0.45) * Math.min(1, speed / 10),
+      );
+      this.poseValues.brake = smooth(this.poseValues.brake, authority * Math.min(1, drive?.brake ?? 0));
+      this.poseValues.skate = smooth(this.poseValues.skate, authority * Math.min(1, drive?.skate ?? 0));
+      if (this.poseIndices.carve !== undefined) {
+        this.carveInfluences[this.poseIndices.carve] = this.poseValues.carve * SnowboarderAvatar.POSE_MORPH_STRENGTH;
+      }
+      if (this.poseIndices.brake !== undefined) {
+        this.carveInfluences[this.poseIndices.brake] = this.poseValues.brake * SnowboarderAvatar.POSE_MORPH_STRENGTH;
+      }
+      if (this.poseIndices.skate !== undefined) {
+        this.carveInfluences[this.poseIndices.skate] = this.poseValues.skate * SnowboarderAvatar.POSE_MORPH_STRENGTH;
+      }
+    }
   }
 
   /** World position of the board-tail spray anchor (matrix updated here). */
@@ -428,15 +676,6 @@ export class SnowboarderAvatar {
   }
 
   dispose(): void {
-    this.object.traverse((child) => {
-      if (child instanceof THREE.Mesh) {
-        child.geometry.dispose();
-        const material = child.material;
-        for (const m of Array.isArray(material) ? material : [material]) {
-          if (m instanceof THREE.MeshStandardMaterial) m.map?.dispose();
-          m.dispose();
-        }
-      }
-    });
+    disposeObject3D(this.object);
   }
 }

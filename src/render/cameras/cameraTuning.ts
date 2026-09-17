@@ -33,26 +33,31 @@ export const FOV_CURVE: readonly (readonly [number, number])[] = [
  * Global framing multiplier applied on top of the curve (render-side only):
  * the reference shot uses a tighter, mildly telephoto framing — the rider
  * reads large against compressed background peaks. Keeps the curve's speed
- * response intact.
+ * response intact. 0.9 → effective sweep ≈ 13.5° across the curve.
  */
-export const FOV_FRAMING_SCALE = 0.82;
+export const FOV_FRAMING_SCALE = 0.9;
 
 export function fovCurveKmh(speedKmh: number): number {
   return curveAt(FOV_CURVE, speedKmh);
 }
 
 /** Camera roll follows the edge (deg); clamped so the horizon stays readable. */
-export const ROLL_GAIN_DEG_PER_EDGE_DEG = 0.1;
 export const ROLL_MAX_DEG = 5;
+/** Full roll at this edge angle — matches the avatar's banking reference. */
+export const ROLL_FULL_EDGE_DEG = 60;
+/** Airborne roll factor — matches the avatar banking airborne factor. */
+export const ROLL_AIRBORNE_FACTOR = 0.4;
 
 export function rollTargetDeg(edgeAngleDeg: number, grounded: boolean): number {
-  const raw = edgeAngleDeg * ROLL_GAIN_DEG_PER_EDGE_DEG * (grounded ? 1 : 0.3);
+  const raw =
+    (edgeAngleDeg / ROLL_FULL_EDGE_DEG) * ROLL_MAX_DEG * (grounded ? 1 : ROLL_AIRBORNE_FACTOR);
   return Math.max(-ROLL_MAX_DEG, Math.min(ROLL_MAX_DEG, raw));
 }
 
 /** Wind placeholder loudness (0..1) by speed (km/h); quadratic ramp, capped. */
-export const WIND_REF_KMH = 130;
-export const WIND_MAX_GAIN = 0.55;
+// r41 speed-feel: wind reference 95 -> 80 (audible sooner).
+export const WIND_REF_KMH = 80;
+export const WIND_MAX_GAIN = 0.5;
 
 export function windGain(speedKmh: number): number {
   const t = Math.min(1, Math.max(0, speedKmh / WIND_REF_KMH));
@@ -60,8 +65,10 @@ export function windGain(speedKmh: number): number {
 }
 
 /** Speed lines visibility (0..1) by speed (km/h); zero below the threshold. */
-export const SPEED_LINES_START_KMH = 85;
-export const SPEED_LINES_FULL_KMH = 125;
+// r41 speed-feel: lines wake at 32 and saturate at 68 km/h (was 45/85) —
+// cruise descents now sit deep in the feedback band.
+export const SPEED_LINES_START_KMH = 32;
+export const SPEED_LINES_FULL_KMH = 68;
 
 export function speedLinesIntensity(speedKmh: number): number {
   const t = (speedKmh - SPEED_LINES_START_KMH) / (SPEED_LINES_FULL_KMH - SPEED_LINES_START_KMH);
@@ -86,7 +93,9 @@ export function springStep(
 export const CAMERA_TUNING = {
   /** Spring stiffness (1/s²) for horizontal follow and vertical follow. */
   stiffnessH: 55,
-  stiffnessV: 22,
+  // Closer to H (55): kills vertical drift on rollers while keeping some
+  // smoothing — the softer Y let the camera float on repeated terrain rolls.
+  stiffnessV: 38,
   /** Critically damped by default. */
   dampingRatio: 1,
   /** 1/s — look-target smoothing and FOV smoothing rates. */
@@ -94,18 +103,27 @@ export const CAMERA_TUNING = {
   fovRate: 2.5,
   rollRate: 6,
 
-  // Fidelity pass 3: hero framing — rider ~25% of frame height on the lower
-  // third (dream target), guards keep it playable.
-  behindDist: 4.1,
-  upDist: 2.05,
+  // r36 target-parity framing: rider large in frame like the reference.
+  // The spring's steady-state lag (~2v/ω) stretches the follow at speed, so
+  // speedFollowCompensation cancels it in the desired offset (soft spring
+  // kept) — cruise holds ~behindDist, high speed lets it stretch again.
+  behindDist: 3.5,
+  upDist: 1.95,
+  /** Fraction of the follow lag cancelled in the desired offset (0..1). */
+  speedFollowCompensation: 0.8,
+  /** Floor for the lag-compensated follow distance (m) — never this close. */
+  minFollowDist: 2.3,
   /** Yaw/velocity blend: above this speed the camera trusts the velocity. */
   velocityBlendStart: 3, // m/s
   velocityBlendFull: 12, // m/s
-  velocityBlendAmount: 0.65,
+  // Trust the velocity heading more at speed (drift reads as lag otherwise).
+  velocityBlendAmount: 0.78,
 
   /** Look-ahead: seconds of velocity projected ahead, clamped in meters. */
-  lookaheadSec: 0.35,
-  lookaheadMaxM: 7,
+  // Fidelity pass 4: deep look-ahead so fast descents open the view down the
+  // fall line instead of staring at the rider's back (0.6-0.8 s, cap ≥ 20 m).
+  lookaheadSec: 0.7,
+  lookaheadMaxM: 22,
 
   /** Landing anticipation: airborne look pull toward the landing point. */
   anticipationStartAir: 0.25, // s
@@ -115,15 +133,16 @@ export const CAMERA_TUNING = {
 
   /** Collision avoidance: keep this fraction of the free distance on hit. */
   collisionKeepFraction: 0.9,
-  /** Minimum camera height above the last ground contact (m). */
-  groundClearance: 0.6,
+  /** Minimum camera height above the last ground contact (m): the lens must
+   *  clear the rising snow behind it on steep groom. */
+  groundClearance: 1.5,
 
   /** Impact shake: amplitude per m/s of vertical impact speed, decay (1/s). */
   shakeAmpPerImpactMs: 0.02,
   shakeMinImpactMs: 4, // impacts softer than this don't shake
   shakeDecay: 7,
-  /** Landing dip: impulse velocity per m/s of impact, spring to recover. */
-  dipPerImpactMs: 0.09,
+  /** Landing dip: downward impulse velocity per m/s of impact speed. */
+  dipPerLandingMs: 0.12,
   dipStiffness: 90,
   dipDampingRatio: 0.55,
 } as const;

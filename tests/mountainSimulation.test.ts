@@ -4,6 +4,7 @@ import { StubPhysicsWorld } from './helpers/StubPhysicsWorld';
 import { syntheticMountain } from './helpers/syntheticMountain';
 import { createTerrainGrid } from '../src/simulation/mountain/TerrainGrid';
 import { createInputSnapshot, type InputSnapshot } from '../src/simulation/state/InputSnapshot';
+import { PLAYER_HALF_EXTENT } from '../src/simulation/config';
 import type { PhysicsWorld } from '../src/physics/PhysicsWorld';
 import type { ArenaHandles } from '../src/simulation/systems/WorldSetup';
 import type { WorldSetup } from '../src/simulation/Simulation';
@@ -18,14 +19,18 @@ function flatMountainWorld(spawnId: string): WorldSetup {
     terrain.heights.fill(60);
     const ground = physics.createTerrainCollider(terrain);
     const spawn = definition.spawnPoints.find((point) => point.id === spawnId)!.position;
+    // O y do definition é a altitude da montanha real (ex.: cume 500); aqui o
+    // terreno do fixture é plano em 60. Nasce APOIADO no chão: gatilhos de run
+    // por região exigem contato real desde o R2 (grounded || banda Y).
+    const playerSpawn = { x: spawn.x, y: 60 + PLAYER_HALF_EXTENT, z: spawn.z };
     const player = physics.createBody({
       bodyType: 'dynamic',
       shape: { kind: 'capsule', halfHeight: 0.5, radius: 0.3 },
-      position: { ...spawn },
+      position: { ...playerSpawn },
       lockRotations: true,
       friction: 0,
     });
-    return { ground, player, spawn: { ...spawn } };
+    return { ground, player, spawn: { ...playerSpawn } };
   };
 }
 

@@ -8,12 +8,33 @@ import type { ChairPose } from '../../simulation/mountain/LiftSystem';
  * dark-steel pylons with orange base pads at interior path waypoints, station
  * boxes and one InstancedMesh of chairs synced to the simulation's chair
  * poses. The PATH is the data; this is just a view.
+ *
+ * Perf: all towers of a lift are merged into ~5 meshes keyed by material
+ * (vs 9 meshes per tower before) — shadow casting survives only on the merged
+ * columns and feet; sheaves/crossbars/pads are too thin to matter.
  */
+
+/** Beyond this distance from the player a lift's chairs freeze at their last
+ *  synced poses (the per-frame matrix upload is skipped). Empty cables read
+ *  as broken lifts, so far lifts keep rendering — 1100 m covers riding beside
+ *  a lift whose centroid is already well down-slope. */
+export const CHAIR_UPDATE_MAX_DIST_M = 1100;
+
+/** Material-keyed merge slots for the tower parts. */
+type TowerSlot = 'feet' | 'pads' | 'columns' | 'tops' | 'sheaves';
 export class LiftVisuals {
   readonly group = new THREE.Group();
 
+  /**
+   * Static proxy for where the chairs concentrate (path average). The
+   * Renderer distance-gates the per-frame chair sync against it; computed
+   * once from the lift path.
+   */
+  readonly chairCentroid = new THREE.Vector3();
+
   private readonly chairs: THREE.InstancedMesh;
   private readonly chairCount: number;
+  private chairsHidden = false;
   private readonly matrix = new THREE.Matrix4();
   private readonly quaternion = new THREE.Quaternion();
   private readonly euler = new THREE.Euler();
@@ -27,6 +48,16 @@ export class LiftVisuals {
     private readonly groundY: (x: number, z: number) => number,
   ) {
     this.group.name = `lift-${lift.id}`;
+
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    for (const p of lift.path) {
+      cx += p.x;
+      cy += p.y;
+      cz += p.z;
+    }
+    this.chairCentroid.set(cx / lift.path.length, cy / lift.path.length, cz / lift.path.length);
 
     // --- cabo (polilinha densificada, com catenária entre torres) ---
     const cablePoints: THREE.Vector3[] = [];
@@ -58,7 +89,9 @@ export class LiftVisuals {
 
     // --- torres nos waypoints internos: coluna + travessa + polias ---
     // Medium-grey galvanized steel (the target reads light against snow, not
-    // near-black) with a vivid orange pad at the base.
+    // near-black) with a vivid orange pad at the base. All towers are baked
+    // into ONE merged geometry per material slot (5 draws per lift, was
+    // 9 meshes per tower); shadow casting stays on columns/feet only.
     const columnGeo = new THREE.CylinderGeometry(0.36, 0.58, 1, 10);
     const columnTopGeo = new THREE.CylinderGeometry(0.24, 0.36, 1, 8);
     const crossbarGeo = new THREE.BoxGeometry(4.4, 0.35, 0.35);
@@ -90,6 +123,33 @@ export class LiftVisuals {
       padMat,
       concreteMat,
     );
+    const towerParts: Record<TowerSlot, THREE.BufferGeometry[]> = {
+      feet: [],
+      pads: [],
+      columns: [],
+      tops: [],
+      sheaves: [],
+    };
+    const partMatrix = new THREE.Matrix4();
+    const partPos = new THREE.Vector3();
+    const partQuat = new THREE.Quaternion();
+    const partScale = new THREE.Vector3();
+    const identityQuat = new THREE.Quaternion();
+    const bake = (
+      slot: TowerSlot,
+      geo: THREE.BufferGeometry,
+      x: number,
+      y: number,
+      z: number,
+      quat: THREE.Quaternion,
+      sy: number,
+    ): void => {
+      partPos.set(x, y, z);
+      partQuat.copy(quat);
+      partScale.set(1, sy, 1);
+      partMatrix.compose(partPos, partQuat, partScale);
+      towerParts[slot].push(geo.clone().applyMatrix4(partMatrix));
+    };
     for (let i = 1; i < lift.path.length - 1; i++) {
       const p = lift.path[i]!;
       const ground = this.groundY(p.x, p.z);
@@ -98,47 +158,57 @@ export class LiftVisuals {
       const prev = lift.path[i - 1]!;
       const next = lift.path[i + 1]!;
       const yaw = Math.atan2(next.x - prev.x, next.z - prev.z);
-      const tower = new THREE.Group();
-      tower.position.set(p.x, ground, p.z);
-
-      const foot = new THREE.Mesh(footGeo, concreteMat);
-      foot.position.y = 0.35;
-      tower.add(foot);
-
-      // orange protective pad around the column base (operational areas)
-      const pad = new THREE.Mesh(padGeo, padMat);
-      pad.position.y = 1.3;
-      pad.castShadow = true;
-      tower.add(pad);
-
-      const column = new THREE.Mesh(columnGeo, steelMat);
-      column.scale.set(1, height * 0.72, 1);
-      column.position.y = height * 0.36 + 0.55;
-      column.castShadow = true;
-      tower.add(column);
-
-      const columnTop = new THREE.Mesh(columnTopGeo, steelLightMat);
-      columnTop.scale.set(1, height * 0.34, 1);
-      columnTop.position.y = height * 0.89;
-      columnTop.castShadow = true;
-      tower.add(columnTop);
-
-      // crossbar + sheave pairs perpendicular to the cable, just below the top
-      const bar = new THREE.Mesh(crossbarGeo, steelLightMat);
-      bar.position.y = height + 0.12;
-      bar.rotation.y = yaw + Math.PI / 2;
-      bar.castShadow = true;
-      tower.add(bar);
-      const barDirX = Math.sin(yaw + Math.PI / 2);
-      const barDirZ = Math.cos(yaw + Math.PI / 2);
+      const barYaw = yaw + Math.PI / 2;
+      // foot + orange protective pad around the column base (operational areas)
+      bake('feet', footGeo, p.x, ground + 0.35, p.z, identityQuat, 1);
+      bake('pads', padGeo, p.x, ground + 1.3, p.z, identityQuat, 1);
+      bake(
+        'columns',
+        columnGeo,
+        p.x,
+        ground + height * 0.36 + 0.55,
+        p.z,
+        identityQuat,
+        height * 0.72,
+      );
+      bake('tops', columnTopGeo, p.x, ground + height * 0.89, p.z, identityQuat, height * 0.34);
+      // crossbar perpendicular to the cable, just below the top
+      const barQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, barYaw, 0));
+      bake('tops', crossbarGeo, p.x, ground + height + 0.12, p.z, barQuat, 1);
+      const barDirX = Math.sin(barYaw);
+      const barDirZ = Math.cos(barYaw);
+      const sheaveQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0));
       for (const side of [-1.55, -0.55, 0.55, 1.55]) {
-        const wheel = new THREE.Mesh(sheaveGeo, steelMat);
-        wheel.position.set(barDirX * side, height + 0.6, barDirZ * side);
-        wheel.rotation.y = yaw;
-        tower.add(wheel);
+        bake(
+          'sheaves',
+          sheaveGeo,
+          p.x + barDirX * side,
+          ground + height + 0.6,
+          p.z + barDirZ * side,
+          sheaveQuat,
+          1,
+        );
       }
-      this.group.add(tower);
     }
+    const addMergedTowers = (
+      slot: TowerSlot,
+      material: THREE.Material,
+      castShadow: boolean,
+    ): void => {
+      const parts = towerParts[slot];
+      const merged = mergeGeometries(parts);
+      for (const geo of parts) geo.dispose();
+      if (!merged) return;
+      const mesh = new THREE.Mesh(merged, material);
+      mesh.castShadow = castShadow;
+      this.group.add(mesh);
+      this.disposables.push(merged);
+    };
+    addMergedTowers('feet', concreteMat, true);
+    addMergedTowers('pads', padMat, false);
+    addMergedTowers('columns', steelMat, true);
+    addMergedTowers('tops', steelLightMat, false);
+    addMergedTowers('sheaves', steelMat, false);
 
     // --- estações: corpo em madeira + telhado nevado + boca do bullwheel ---
     const bodyGeo = new THREE.BoxGeometry(10, 4, 7);
@@ -198,6 +268,7 @@ export class LiftVisuals {
       chairRedMat,
     );
     this.chairs = new THREE.InstancedMesh(chairGeo, chairMats, count);
+    this.chairs.count = 0; // no synced poses yet — never draw identity matrices
     this.chairs.castShadow = true;
     this.chairs.frustumCulled = false;
     this.group.add(this.chairs);
@@ -205,6 +276,7 @@ export class LiftVisuals {
 
   /** Syncs instance matrices to the simulation's chair poses (same order). */
   updateChairs(poses: readonly ChairPose[]): void {
+    this.chairsHidden = false;
     const n = Math.min(poses.length, this.chairCount);
     for (let i = 0; i < n; i++) {
       const pose = poses[i]!;
@@ -216,6 +288,14 @@ export class LiftVisuals {
     }
     this.chairs.count = n;
     this.chairs.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Distance gate (CHAIR_UPDATE_MAX_DIST_M): skip the matrix upload and
+   *  freeze the chairs at their last synced poses — idempotent so far lifts
+   *  cost one branch per frame. Never zeroes the count: empty cables read as
+   *  broken lifts. */
+  hideChairs(): void {
+    this.chairsHidden = true;
   }
 
   dispose(): void {

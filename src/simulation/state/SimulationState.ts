@@ -54,4 +54,5 @@ export function copySimulationState(dst: SimulationState, src: SimulationState):
   dst.transport.status = src.transport.status;
   dst.transport.liftId = src.transport.liftId;
   dst.transport.speedScale = src.transport.speedScale;
+  dst.transport.speedScaleTarget = src.transport.speedScaleTarget;
 }

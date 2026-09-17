@@ -70,7 +70,7 @@ function scriptedLoop(definition: MountainDefinition, seedPiste: number): LoopTr
     tick += 1;
     const tracking = tracker.update(player.position.x, player.position.z);
     runSystem.update(run, prev, player, tracking, tick, FIXED_DT);
-    liftSystem.update(tick, FIXED_DT, player, input, run);
+    liftSystem.update(tick, FIXED_DT, player, input);
     if (runStatusChanged(trace, run.status)) trace.runStatuses.push(run.status);
     if (transportChanged(trace, liftSystem.transport.status)) {
       trace.transportStatuses.push(liftSystem.transport.status);

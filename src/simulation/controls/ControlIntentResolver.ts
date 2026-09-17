@@ -24,6 +24,14 @@ export class ControlIntentResolver {
     this.assistPressure = 0;
   }
 
+  /**
+   * Warm-starts the assist ramp without a hard reset — used on lift exit so
+   * the first carve after disembarking already has the assist's base grip.
+   */
+  seedAssistPressure(pressure01: number): void {
+    this.assistPressure = clamp01(pressure01);
+  }
+
   resolve(
     intent: SnowboardControlIntent,
     mode: ControlMode,

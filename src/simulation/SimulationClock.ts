@@ -14,9 +14,10 @@ export interface SimulationClockOptions {
  * → alpha = remainder / fixedDt for render interpolation.
  *
  * Spiral-of-death protection: frame deltas are clamped to maxFrameDelta and
- * the accumulator is capped at maxSubSteps * fixedDt. Under sustained overload
- * the simulation slows down (runs at most maxSubSteps ticks per frame) instead
- * of demanding an unbounded number of steps.
+ * the accumulator is capped at maxSubSteps * fixedDt. Under sustained
+ * overload the sim runs at most maxSubSteps ticks per frame (5 → ≤300 ticks/s
+ * aggregate) — i.e. slow-motion, never catch-up: the game world lags behind
+ * wall time instead of demanding an unbounded number of steps.
  */
 export class SimulationClock {
   readonly fixedDt: number;

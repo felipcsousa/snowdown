@@ -3,6 +3,7 @@ import type { PlayerState } from '../state/PlayerState';
 import { DOWN, PLAYER_HALF_EXTENT } from '../config';
 import { DEFAULT_TUNING, type SnowboardTuning } from '../tuning/SnowboardTuning';
 import type { GroundProbeSystem } from './GroundProbeSystem';
+import { isFiniteVec3 } from '../state/Vec3';
 
 /**
  * Conservative contact retention over rollers (P8, docs/PHYSICS.md). Generic
@@ -34,6 +35,10 @@ export class SurfaceFollowSystem {
     const maxDist = PLAYER_HALF_EXTENT + this.tuning.surfaceFollowClearance;
     const hit = this.physics.raycast(curr.position, DOWN, maxDist, this.handle);
     if (!hit) return;
+    // NaN guard: the normal drives the outward-velocity projection and the
+    // snap below — a non-finite hit would launch the body arbitrarily.
+    // Bailing out (staying airborne this tick) is the safest fallback.
+    if (!isFiniteVec3(hit.normal)) return;
 
     // Rising along the contact normal = real takeoff (pop, kicker lip).
     // On steep terrain world vy stays negative even mid-launch — only the

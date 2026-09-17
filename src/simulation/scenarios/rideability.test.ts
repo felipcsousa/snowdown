@@ -108,7 +108,17 @@ const FALL_MOUNTAIN: MountainDefinition = {
   pistes: [],
   lifts: [],
   regions: [
-    { id: 'start', kind: 'run-start', position: { x: 0, y: 0, z: 0 }, radius: 6 },
+    {
+      id: 'start',
+      kind: 'run-start',
+      position: { x: 0, y: 0, z: 0 },
+      radius: 6,
+      // Banda Y (guard R2): a queda nasce NO AR (y 14) e pousa fora do raio
+      // XZ — sem a banda o gatilho grounded-only nunca iniciaria a run e as
+      // stats de queda/airtime não teriam dono.
+      minY: 10,
+      maxY: 20,
+    },
     // finish além do ponto de pouso: o run só termina DEPOIS do impacto
     { id: 'finish', kind: 'run-finish', position: { x: 0, y: 0, z: -16 }, radius: 4 },
   ],

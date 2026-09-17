@@ -15,12 +15,24 @@ export const EL_COLORADO_ASSET_DIR = 'assets/mountains/el-colorado';
  */
 export const bootstrapManifest: readonly AssetEntry[] = [];
 
-/** User-provided rigid rider mesh (no rig/animations, Y-up, ~1 m tall). */
+/** User-provided rigid rider mesh (no rig/animations, Y-up, ~1 m tall) plus
+ *  the Blender-authored pose variant (same base + carve/brake/skate morph
+ *  targets) — loadCharacter prefers the pose-enriched one when present. */
 export const characterManifest: readonly AssetEntry[] = [
+  {
+    id: 'character-explorer',
+    type: 'glb',
+    url: 'assets/characters/explorer-rigged.glb',
+  },
   {
     id: 'character-snowboarder',
     type: 'glb',
     url: 'assets/characters/snowboarder.glb',
+  },
+  {
+    id: 'character-poses',
+    type: 'glb',
+    url: 'assets/characters/snowboarder-poses.glb',
   },
 ];
 
@@ -48,5 +60,29 @@ export const elColoradoManifest: readonly AssetEntry[] = [
     id: 'mountain-el-colorado-gameplay',
     type: 'json',
     url: `${EL_COLORADO_ASSET_DIR}/gameplay.json`,
+  },
+];
+
+/** Path (relative to base) of the Blender-authored DREAM asset library. */
+export const DREAM_ASSET_DIR = 'assets/dream';
+
+/** El Colorado village enrichment: Tripo building models (geometry detail,
+ *  single gray material — tinted warm at instantiate time). */
+export const elcoloradoVillageManifest: readonly AssetEntry[] = [
+  { id: 'village-residential-small', type: 'glb', url: 'assets/elcolorado/village/BLD_Residential_Small_A_Brazil.glb' },
+  { id: 'village-residential-medium', type: 'glb', url: 'assets/elcolorado/village/BLD_Residential_Medium_A_Brazil.glb' },
+  { id: 'village-store-small', type: 'glb', url: 'assets/elcolorado/village/BLD_Store_Small_A_Brazil.glb' },
+];
+
+/**
+ * DREAM showcase library (r9 hybrid pipeline): Blender-authored low-poly
+ * templates (6 village buildings, lift tower/chair, summit station, 3 pines)
+ * instanced by code at the procedural layout positions.
+ */
+export const dreamLibraryManifest: readonly AssetEntry[] = [
+  {
+    id: 'dream-library',
+    type: 'glb',
+    url: 'assets/dream/dream-library.glb',
   },
 ];

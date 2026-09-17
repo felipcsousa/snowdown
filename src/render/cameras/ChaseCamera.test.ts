@@ -63,11 +63,13 @@ describe('ChaseCamera — mira durante a descida (regressão do bug do horizonte
       }
 
       expect(samples.length).toBeGreaterThanOrEqual(5);
-      // Bug do horizonte: erro chegava a 31° (jogador fora do quadro, câmera
-      // no horizonte). O bound cobre o lag de spring intencional; pass 3 do
-      // dream-loop fechou o enquadramento (rider ~25% da altura do quadro),
-      // o que subiu o transiente de ~12° para ~12.5°.
-      expect(maxError).toBeLessThan(14);
+      // Bug do horizonte: erro chegava a 31° e CRESCIA (jogador fora do
+      // quadro). O bound novo codifica o framing r36 (pedido do usuário:
+      // câmera do target — lente baixa e próxima, rider no TERÇO INFERIOR do
+      // quadro): com a lente a ~3 m e o look-ahead abrindo a descida, o
+      // jogador fica deliberadamente ~15-25° abaixo do eixo de mira. O que
+      // continua proibido é o erro crescer ao longo da descida.
+      expect(maxError).toBeLessThan(28);
 
       // E não pode CRESCER ao longo da descida: comparamos o último terço com
       // o primeiro — o bug tinha assinatura monotonicamente crescente.

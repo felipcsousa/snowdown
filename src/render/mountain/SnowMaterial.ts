@@ -23,13 +23,14 @@ import { SUN_DIR } from '../SkyDome';
 
 export interface SnowMaterial extends THREE.MeshStandardMaterial {
   uniforms: {
-    snowHazeColor: { value: THREE.Color };
     sunDir: { value: THREE.Vector3 };
   };
 }
 
 const VERTEX_HEAD = /* glsl */ `
   attribute float groomW;
+  attribute float groomBlend;
+  varying float vGroomBlend;
   varying vec3 vWorldPos;
   varying vec3 vWorldNormalS;
   varying float vGroom;
@@ -39,13 +40,14 @@ const VERTEX_BODY = /* glsl */ `
   vWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
   vWorldNormalS = normalize(mat3(modelMatrix) * objectNormal);
   vGroom = groomW;
+  vGroomBlend = groomBlend;
 `;
 
 const FRAG_HEAD = /* glsl */ `
+  varying float vGroomBlend;
   varying vec3 vWorldPos;
   varying vec3 vWorldNormalS;
   varying float vGroom;
-  uniform vec3 snowHazeColor;
   uniform vec3 sunDir;
 
   float hash13(vec3 p) {
@@ -76,7 +78,10 @@ const FRAG_HEAD = /* glsl */ `
 
 const FRAG_BODY = /* glsl */ `
   vec3 wN = normalize(vWorldNormalS); // smooth normal — albedo masks only
-  float groom = vGroom;
+  float groom = clamp(vGroom, 0.0, 1.0);
+  // Narrow only the visual albedo feather: on the existing 16 m geometric
+  // mask these thresholds span roughly 3.5 m. Geometry/facet mask stay intact.
+  float lane = smoothstep(0.78, 0.98, vGroomBlend);
 
   float distToCam = length(vWorldPos - cameraPosition);
   vec3 V = normalize(cameraPosition - vWorldPos);
@@ -90,26 +95,40 @@ const FRAG_BODY = /* glsl */ `
   // and the smooth normal takes over (target keeps far snow clean).
   vec3 flatNw = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)));
   if (dot(flatNw, V) < 0.0) flatNw = -flatNw;
-  float facet = 1.0 - smoothstep(18.0, 110.0, distToCam);
+  // The same broad mask as geometric grooming: smooth corduroy inside,
+  // original low-poly face lighting outside, no hard piste-edge seam.
+  float facet = (1.0 - smoothstep(18.0, 110.0, distToCam)) * (1.0 - vGroomBlend);
   vec3 lightNw = normalize(mix(wN, flatNw, facet));
   normal = normalize((viewMatrix * vec4(lightNw, 0.0)).xyz);
 
-  // corduroy (groomed pistes): faint albedo striping across the fall line —
-  // kept as albedo only; facets, not micro-normals, carry the shading now.
+  // Parallel fine ribs along the smooth fall line; never derive their
+  // direction from the intentionally faceted off-piste lighting normal.
+  float cordRib = 0.0;
   float cordSheen = 0.0;
   {
-    vec3 g = vec3(0.0, -1.0, 0.0);
-    vec3 tangential = g - dot(g, lightNw) * lightNw;
-    float slope = length(tangential);
-    vec3 fall = tangential / max(slope, 1e-4);
-    vec2 perp = normalize(vec2(-fall.z, fall.x));
-    float phase = dot(vWorldPos.xz, perp) * 11.5;
-    float aa = exp(-pow(fwidth(phase) * 0.75, 2.0));
-    float camFade = 1.0 - smoothstep(35.0, 340.0, distToCam);
-    float weight = step(0.02, slope) * groom * camFade;
-    float stripe = (sin(phase) * 0.5 + 0.5) * aa;
-    diffuseColor.rgb *= 1.0 + (stripe - 0.5 * aa) * 0.07 * weight;
-    cordSheen = stripe * groom * (1.0 - smoothstep(90.0, 560.0, distToCam));
+    vec2 downhill = wN.xz;
+    float slope = length(downhill);
+    vec2 perp = vec2(-downhill.y, downhill.x) / max(slope, 1e-4);
+    float phase = dot(vWorldPos.xz, perp) * 18.0;
+    float footprint = fwidth(phase);
+    float aa = 1.0 - smoothstep(0.65, 2.4, footprint);
+    float camFade = 1.0 - smoothstep(30.0, 100.0, distToCam);
+    float weight = smoothstep(0.02, 0.08, slope) * groom * lane * camFade * aa;
+    float wave = sin(phase);
+    // Second harmonic narrows the groove; fades before it can alias.
+    float rib = wave + 0.25 * cos(2.0 * phase) * (1.0 - smoothstep(0.3, 1.2, footprint));
+    cordRib = rib * weight;
+    cordSheen = (wave * 0.5 + 0.5) * weight;
+
+    // Churned traffic lanes (GoPro reference): broad soft bands along the
+    // fall line — ski/board traffic packed over the corduroy. Wavier and
+    // wider than the groom ribs; kills a bit of the fresh-corduroy sheen.
+    float trkPhase = dot(vWorldPos.xz, perp) * 0.9 + vnoise(vWorldPos.xzy * 0.013) * 9.0;
+    float trkAA = 1.0 - smoothstep(0.25, 1.1, fwidth(trkPhase));
+    float trkLane = smoothstep(0.42, 0.72, sin(trkPhase) * 0.5 + 0.5) * trkAA;
+    float trkFade = (1.0 - smoothstep(80.0, 420.0, distToCam)) * groom;
+    cordRib -= trkLane * trkFade * 0.45;
+    cordSheen -= trkLane * trkFade * 0.25;
   }
 
   // --- albedo/roughness variation (gentle — facets carry the contrast) -----
@@ -118,11 +137,17 @@ const FRAG_BODY = /* glsl */ `
 
   // lift vertex albedo toward bright sunlit snow with a cool cast (vertex
   // colors carry the altitude ramp; the target look is high-key, not gray)
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.962, 0.972, 1.0), 0.5);
+  // r41: lift 0.5 -> 0.56 — with the dimmer ambient, this keeps sunlit
+  // snow high-key while shadows read deeper (contrast, not gloom).
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.962, 0.972, 1.0), 0.56);
 
-  vec3 tint = mix(vec3(1.0, 0.985, 0.975), vec3(0.985, 0.992, 1.0), groom);
-  diffuseColor.rgb *= tint * (1.0 + 0.05 * macro + 0.035 * sector);
-  diffuseColor.rgb *= 1.0 + cordSheen * 0.10;
+  // Neutral clean snow, not a piste-color tint. Preserve off-piste texture;
+  // groom suppresses dirt-like macro variation and lifts albedo slightly.
+  diffuseColor.rgb *= 1.0 + (0.05 * macro + 0.035 * sector) * (1.0 - lane * 0.65);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), lane * 0.24);
+  // Grooming reads as a clean, directional lane at gameplay distance while
+  // staying far below a physical displacement or high-contrast stripe.
+  diffuseColor.rgb *= 1.0 + lane * 0.035 + cordRib * 0.075;
 
   float groomRough = 0.68 - cordSheen * 0.08;
   float offRough = 0.88 + 0.05 * macro;
@@ -133,7 +158,8 @@ const FRAG_BODY = /* glsl */ `
   vec3 Hv = normalize(L + V);
   float cell = hash13(floor(vWorldPos.xzy * 7.5));
   float glintMask = step(0.988, cell);
-  float align = smoothstep(0.9965, 0.9995, dot(flatNw, Hv));  float sparkle = glintMask * align * (1.0 - smoothstep(3.0, 40.0, distToCam));
+  float align = smoothstep(0.9965, 0.9995, dot(flatNw, Hv));
+  float sparkle = glintMask * align * (1.0 - smoothstep(3.0, 40.0, distToCam));
   // emitted after lighting via emissive so glints stay hot
   sparkleGlow = sparkle;
 
@@ -166,12 +192,10 @@ export function makeSnowMaterial(): SnowMaterial {
     metalness: 0,
   }) as SnowMaterial;
   material.uniforms = {
-    snowHazeColor: { value: new THREE.Color(0xd7e5f2) },
     sunDir: { value: SUN_DIR.clone() },
   };
 
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.snowHazeColor = material.uniforms.snowHazeColor;
     shader.uniforms.sunDir = material.uniforms.sunDir;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${VERTEX_HEAD}`)

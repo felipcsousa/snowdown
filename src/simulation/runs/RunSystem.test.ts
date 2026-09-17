@@ -37,8 +37,10 @@ function tick(
   to: PlayerState,
   tracking: PisteTracking,
   tickNumber: number,
+  dt: number = FIXED_DT,
+  riding: boolean = true,
 ): void {
-  system.update(run, from, to, tracking, tickNumber, FIXED_DT);
+  system.update(run, from, to, tracking, tickNumber, dt, riding);
 }
 
 describe('RunSystem — estado da run', () => {
@@ -148,6 +150,97 @@ describe('RunSystem — estado da run', () => {
     const atFinish = testPlayerState({ position: { x: 0, y: 300, z: -900 }, grounded: true });
     tick(system, run, recovered, atFinish, trackingInside('blue-test'), 4);
     expect(system.completed[0]!.stats.falls).toBe(1);
+  });
+  it('voando sobre a região NÃO dispara start/finish (exige contato ou banda Y)', () => {
+    const system = new RunSystem(definition);
+    const run = createRunState();
+
+    // airborne sobre a start region: nada acontece
+    const overhead = testPlayerState({
+      position: { x: 0, y: 520, z: -2 },
+      grounded: false,
+    });
+    tick(system, run, overhead, overhead, trackingInside('blue-test'), 1);
+    expect(run.status).toBe('IDLE');
+
+    // ...mas pousando dentro dela inicia a run
+    tick(
+      system,
+      run,
+      overhead,
+      testPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true }),
+      trackingInside('blue-test'),
+      2,
+    );
+    expect(run.status).toBe('RUNNING');
+
+    // desce até perto do finish
+    let pos = testPlayerState({ position: { x: 0, y: 499, z: -10 }, grounded: true });
+    for (let i = 0; i < 10; i++) {
+      const next = testPlayerState({
+        position: { x: 0, y: pos.position.y - 1, z: pos.position.z - 5 },
+        grounded: true,
+      });
+      tick(system, run, pos, next, trackingInside('blue-test'), 3 + i);
+      pos = next;
+    }
+
+    // airborne sobre o finish: NÃO finaliza (sem banda Y autorada)
+    const airborneOverFinish = testPlayerState({
+      position: { x: 0, y: pos.position.y, z: -900 },
+      grounded: false,
+    });
+    tick(system, run, pos, airborneOverFinish, trackingInside('blue-test'), 20);
+    expect(run.status).toBe('RUNNING');
+
+    // contato no finish finaliza
+    tick(
+      system,
+      run,
+      airborneOverFinish,
+      testPlayerState({ position: { x: 0, y: 300, z: -901 }, grounded: true }),
+      trackingInside('blue-test'),
+      21,
+    );
+    expect(run.status).toBe('FINISHED');
+  });
+
+  it('riding=false (transport no comando) pausa stats/route mas mantém a run RUNNING', () => {
+    const system = new RunSystem(definition);
+    const run = createRunState();
+    const atStart = testPlayerState({ position: { x: 0, y: 500, z: -2 }, grounded: true });
+    tick(system, run, atStart, atStart, trackingInside('blue-test'), 1);
+    expect(run.status).toBe('RUNNING');
+
+    let pos = testPlayerState({
+      position: { x: 0, y: 499, z: -10 },
+      velocity: { x: 0, y: -1, z: -10 },
+      grounded: true,
+    });
+    for (let i = 0; i < 30; i++) {
+      const next = testPlayerState({
+        position: { x: 0, y: pos.position.y - 0.5, z: pos.position.z - 0.5 },
+        velocity: { x: 0, y: -1, z: -10 },
+        grounded: true,
+      });
+      tick(system, run, pos, next, trackingInside('blue-test'), 2 + i);
+      pos = next;
+    }
+    const ticksBefore = run.elapsedTicks;
+    const completedBefore = system.completed.length; // 0 — run ainda RUNNING
+
+    // 60 ticks suspensos (ON_LIFT): elapsedTicks congelado, run segue RUNNING
+    for (let i = 0; i < 60; i++) {
+      const next = testPlayerState({
+        position: { x: 0, y: pos.position.y, z: pos.position.z },
+        grounded: false,
+      });
+      tick(system, run, pos, next, trackingInside('blue-test'), 40 + i, 1 / 60, false);
+      pos = next;
+    }
+    expect(run.status).toBe('RUNNING');
+    expect(run.elapsedTicks).toBe(ticksBefore);
+    expect(system.completed).toHaveLength(completedBefore);
   });
 });
 

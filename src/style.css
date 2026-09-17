@@ -90,6 +90,22 @@ body {
   text-align: right;
 }
 
+/* Speed is the primary periphery readout: big, bold, tabular. */
+.hud-value.hud-speed {
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.5px;
+}
+
+/* EDGE regime must read from the corner of the eye: bolder and larger, with
+   the tone classes carrying the color (good/warn/bad/info). */
+.hud-value.hud-edge {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
 /* --- Debug overlay --- */
 .debug-overlay {
   position: absolute;
@@ -237,8 +253,11 @@ body {
 .hud-prompt {
   position: absolute;
   left: 50%;
-  bottom: 12%;
+  bottom: 14%;
   transform: translateX(-50%);
+  /* Center-bottom, clear of the bottom-left panel: capped width keeps the
+     prompt out of the panel's lane on narrow windows (ellipsis degrades). */
+  max-width: min(44vw, 560px);
   padding: 10px 22px;
   border: 1px solid rgba(157, 197, 232, 0.45);
   border-radius: 8px;
@@ -247,6 +266,9 @@ body {
   font-size: 15px;
   letter-spacing: 1px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
 }
 
 .result-overlay {
@@ -332,4 +354,19 @@ body {
 .result-close:hover {
   border-color: #ffd43b;
   color: #ffd43b;
+}
+
+/* --- Minimap (world position HUD) --- */
+.minimap {
+  position: absolute;
+  top: 96px;
+  right: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 6px;
+  overflow: hidden;
+  z-index: 11;
+}
+
+.minimap canvas {
+  display: block;
 }

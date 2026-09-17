@@ -25,6 +25,13 @@ export interface BodyDesc {
   linearDamping?: number;
   friction?: number;
   restitution?: number;
+  /**
+   * Continuous collision detection (swept motion within a tick). Off by
+   * default; enable on fast bodies whose per-tick travel can exceed a
+   * collider's thickness (the player capsule vs thin terrain trimeshes —
+   * without it a 40 m/s fall can tunnel through in one 1/60 s step).
+   */
+  ccd?: boolean;
 }
 
 export function quatFromAxisAngle(axis: Vec3, angleRad: number): Quat {

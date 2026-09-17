@@ -91,6 +91,14 @@ export interface SnowboardTuning {
   drag: number;
   /** Drag multiplier while tucking. */
   tuckDragFactor: number;
+  /**
+   * Hard cap on TOTAL speed (horizontal + vertical, m/s). 34 ≈ 122 km/h sits
+   * ABOVE the tuck terminal drag reaches on a 30° fall line (~32.5 measured),
+   * so normal riding — including the ride gate's >15 m/s sanity — never feels
+   * it; it only stops extreme blowups (teleports with residual velocity,
+   * geometry edge cases) from growing without bound.
+   */
+  terminalVelocityMs: number;
   /** Pop along boardUp (m/s). */
   jumpSpeed: number;
 
@@ -145,6 +153,36 @@ export interface SnowboardTuning {
   skateMaxSlopeDeg: number;
   /** Cooldown between pushes (s). */
   skateCooldownSec: number;
+
+  // --- yaw authority composition ---
+  /** Yaw authority of a flat base (edge grip = 0). */
+  flatBaseYawAuthority: number;
+  /** Authority a full-bite edge adds on top of the flat-base floor (0..1). */
+  edgeAuthorityRange: number;
+  /** Yaw response traded away per unit tuck and per unit stabilization (0..1). */
+  tuckStabilizationTradeoff: number;
+  /** Slip angle (deg) at which stabilization's yaw damp saturates. */
+  slipStabilityDampDeg: number;
+  /** Extra yaw authority per unit tail weight (loose stance pivots more). */
+  tailAuthorityBonus: number;
+
+  // --- grip modifiers ---
+  /** Extra edge-load grip per unit nose weight (nose bites more). */
+  nosePressureBonus: number;
+  /** Grip fraction removed per unit brake (braking breaks traction early). */
+  brakeGripRelease: number;
+
+  // --- scrub (kinetic lateral friction) ---
+  /** Extra lateral scrub per unit tail weight (loose tail washes more). */
+  tailScrubBonus: number;
+  /** Slip window for scrub = this × slipFullReleaseDeg (saturation point). */
+  slipScrubSaturationFactor: number;
+
+  // --- press buffers (sim-time; presses just before landing still fire) ---
+  /** Window (ms) a pop press stays armed waiting for a grounded tick. */
+  popBufferMs: number;
+  /** Window (ms) a skate press stays armed waiting for a valid tick. */
+  skateBufferMs: number;
 }
 
 export const DEFAULT_TUNING: SnowboardTuning = {
@@ -184,6 +222,7 @@ export const DEFAULT_TUNING: SnowboardTuning = {
 
   drag: 0.006,
   tuckDragFactor: 0.55,
+  terminalVelocityMs: 34,
   jumpSpeed: 4.5,
 
   groundCheckMargin: 0.25,
@@ -215,6 +254,21 @@ export const DEFAULT_TUNING: SnowboardTuning = {
   skateMaxSpeedMs: 8,
   skateMaxSlopeDeg: 4,
   skateCooldownSec: 0.7,
+
+  flatBaseYawAuthority: 0.35,
+  edgeAuthorityRange: 0.65,
+  tuckStabilizationTradeoff: 0.4,
+  slipStabilityDampDeg: 30,
+  tailAuthorityBonus: 0.15,
+
+  nosePressureBonus: 0.08,
+  brakeGripRelease: 0.45,
+
+  tailScrubBonus: 0.25,
+  slipScrubSaturationFactor: 2,
+
+  popBufferMs: 180,
+  skateBufferMs: 200,
 };
 
 // ---------------------------------------------------------------------------

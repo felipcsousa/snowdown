@@ -122,6 +122,10 @@ export class DebugGizmos {
     this.rayPoints = new Float32Array(6);
     const rayGeometry = new THREE.BufferGeometry();
     rayGeometry.setAttribute('position', new THREE.BufferAttribute(this.rayPoints, 3));
+    // The ray tail follows the rider every update — a per-frame
+    // computeBoundingSphere is wasted work on a debug-only helper, so park a
+    // huge sphere (same trick as SnowSpray) and never recompute.
+    rayGeometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e9);
     this.groundRay = new THREE.Line(
       rayGeometry,
       new THREE.LineBasicMaterial({ color: 0xbcc7d4, transparent: true, opacity: 0.8 }),
@@ -194,7 +198,6 @@ export class DebugGizmos {
     this.rayPoints[4] = data.position.y - (PLAYER_CAPSULE.halfHeight + PLAYER_CAPSULE.radius + 0.2);
     this.rayPoints[5] = data.position.z;
     (this.groundRay.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-    this.groundRay.geometry.computeBoundingSphere();
 
     this.collider.position.set(data.position.x, data.position.y, data.position.z);
     this.centerOfMass.position.set(data.position.x, data.position.y, data.position.z);

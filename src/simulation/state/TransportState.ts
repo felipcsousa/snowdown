@@ -8,10 +8,13 @@ export interface TransportState {
   status: TransportStatus;
   /** Lift currently being ridden (or last boarded); null while RIDING. */
   liftId: string | null;
-  /** Dev speed multiplier of the lift cable (1x or 4x). */
+  /** Current cable speed multiplier — ramps toward speedScaleTarget. */
   speedScale: number;
+  /** What the dev toggle asked for (1x or 4x); the flip is instant, the
+   *  applied scale ramps so the chair visibly accelerates/decelerates. */
+  speedScaleTarget: number;
 }
 
 export function createTransportState(): TransportState {
-  return { status: 'RIDING', liftId: null, speedScale: 1 };
+  return { status: 'RIDING', liftId: null, speedScale: 1, speedScaleTarget: 1 };
 }

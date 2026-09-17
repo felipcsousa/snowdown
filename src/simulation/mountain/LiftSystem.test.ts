@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { LiftSystem } from './LiftSystem';
+import { LiftSystem, rampToward } from './LiftSystem';
 import { StubPhysicsWorld } from '../../../tests/helpers/StubPhysicsWorld';
 import { testPlayerState } from '../../../tests/helpers/testPlayerState';
 import { syntheticMountain } from '../../../tests/helpers/syntheticMountain';
 import { FIXED_DT } from '../config';
 import type { PlayerState } from '../state/PlayerState';
-import type { RunState } from '../state/RunState';
-import { createRunState } from '../state/RunState';
 import type { LiftInput } from './LiftSystem';
 
 const definition = syntheticMountain();
@@ -40,18 +38,17 @@ describe('LiftSystem', () => {
   it('embarque altera o estado: RIDING → LIFT_BOARDING → ON_LIFT', () => {
     const { system } = makeSystem();
     const player = playerAtBoarding();
-    const run = createRunState();
     const tick = 100;
 
-    system.update(tick, FIXED_DT, player, { ...NO_INPUT, interactPressed: true }, run);
+    system.update(tick, FIXED_DT, player, { ...NO_INPUT, interactPressed: true });
     expect(system.transport.status).toBe('LIFT_BOARDING');
     expect(system.transport.liftId).toBe('lift-test');
 
     for (let i = 0; i < 71; i++) {
-      system.update(tick + 1 + i, FIXED_DT, player, NO_INPUT, run);
+      system.update(tick + 1 + i, FIXED_DT, player, NO_INPUT);
     }
     expect(system.transport.status).toBe('LIFT_BOARDING'); // ainda segurando (~72 ticks)
-    system.update(tick + 72, FIXED_DT, player, NO_INPUT, run);
+    system.update(tick + 72, FIXED_DT, player, NO_INPUT);
     expect(system.transport.status).toBe('ON_LIFT');
     // preso à cadeira: acima do solo, alinhado ao path (cabo = terreno + 12, seat −4)
     expect(player.position.y).toBeGreaterThan(55);
@@ -61,15 +58,14 @@ describe('LiftSystem', () => {
   it('chegar ao fim desembarca no exit spawn com velocidade baixa', () => {
     const { system } = makeSystem();
     const player = playerAtBoarding();
-    const run = createRunState();
     let tick = 0;
-    system.update(tick++, FIXED_DT, player, { ...NO_INPUT, interactPressed: true }, run);
-    for (let i = 0; i < 72; i++) system.update(tick++, FIXED_DT, player, NO_INPUT, run);
+    system.update(tick++, FIXED_DT, player, { ...NO_INPUT, interactPressed: true });
+    for (let i = 0; i < 72; i++) system.update(tick++, FIXED_DT, player, NO_INPUT);
     expect(system.transport.status).toBe('ON_LIFT');
 
-    system.update(tick++, FIXED_DT, player, { ...NO_INPUT, liftSkipToTop: true }, run);
+    system.update(tick++, FIXED_DT, player, { ...NO_INPUT, liftSkipToTop: true });
     expect(system.transport.status).toBe('DISEMBARKING'); // skip cruza o gatilho no mesmo tick
-    system.update(tick++, FIXED_DT, player, NO_INPUT, run);
+    system.update(tick++, FIXED_DT, player, NO_INPUT);
     expect(system.transport.status).toBe('RIDING');
     expect(system.transport.liftId).toBeNull();
 
@@ -87,15 +83,14 @@ describe('LiftSystem', () => {
   it('a subida move o player pelo path e as cadeiras avançam', () => {
     const { system } = makeSystem();
     const player = playerAtBoarding();
-    const run = createRunState();
     let tick = 0;
-    system.update(tick++, FIXED_DT, player, { ...NO_INPUT, interactPressed: true }, run);
-    for (let i = 0; i < 72; i++) system.update(tick++, FIXED_DT, player, NO_INPUT, run);
+    system.update(tick++, FIXED_DT, player, { ...NO_INPUT, interactPressed: true });
+    for (let i = 0; i < 72; i++) system.update(tick++, FIXED_DT, player, NO_INPUT);
     expect(system.transport.status).toBe('ON_LIFT');
 
     const s0 = { x: player.position.x, y: player.position.y, z: player.position.z };
     const chairs0 = system.chairPoses('lift-test').map((pose) => pose.position.z);
-    for (let i = 0; i < 30; i++) system.update(tick++, FIXED_DT, player, NO_INPUT, run);
+    for (let i = 0; i < 30; i++) system.update(tick++, FIXED_DT, player, NO_INPUT);
     const s1 = { x: player.position.x, y: player.position.y, z: player.position.z };
     const chairs1 = system.chairPoses('lift-test').map((pose) => pose.position.z);
 
@@ -106,20 +101,26 @@ describe('LiftSystem', () => {
     expect(chairs0).not.toEqual(chairs1); // cadeiras se moveram
   });
 
-  it('G alterna velocidade 1x ↔ 4x; embarque exige zona + devagar + no chão', () => {
+  it('G alterna o ALVO 1x ↔ 4x e o scale aplicado rampa suavemente', () => {
     const { system } = makeSystem();
     const player = playerAtBoarding();
-    const run = createRunState();
     let tick = 0;
 
-    system.update(tick++, FIXED_DT, player, { ...NO_INPUT, liftSpeedToggle: true }, run);
-    expect(system.transport.speedScale).toBe(4);
-    system.update(tick++, FIXED_DT, player, { ...NO_INPUT, liftSpeedToggle: true }, run);
+    system.update(tick++, FIXED_DT, player, { ...NO_INPUT, liftSpeedToggle: true });
+    expect(system.transport.speedScaleTarget).toBe(4); // alvo flipa na hora
+    expect(system.transport.speedScale).toBeGreaterThan(1); // aplicado rampa
+    expect(system.transport.speedScale).toBeLessThan(4);
+    for (let i = 0; i < 300; i++) system.update(tick++, FIXED_DT, player, NO_INPUT);
+    expect(system.transport.speedScale).toBeCloseTo(4, 3); // converge no alvo
+
+    system.update(tick++, FIXED_DT, player, { ...NO_INPUT, liftSpeedToggle: true });
+    expect(system.transport.speedScaleTarget).toBe(1);
+    for (let i = 0; i < 300; i++) system.update(tick++, FIXED_DT, player, NO_INPUT);
     expect(system.transport.speedScale).toBe(1);
 
     // fora da zona: interact não embarca
     const far = testPlayerState({ position: { x: 100, y: 62, z: 0 }, grounded: true });
-    system.update(tick++, FIXED_DT, far, { ...NO_INPUT, interactPressed: true }, run);
+    system.update(tick++, FIXED_DT, far, { ...NO_INPUT, interactPressed: true });
     expect(system.transport.status).toBe('RIDING');
 
     // na zona mas rápido demais: não embarca
@@ -128,7 +129,7 @@ describe('LiftSystem', () => {
       velocity: { x: 0, y: 0, z: 10 },
       grounded: true,
     });
-    system.update(tick++, FIXED_DT, fast, { ...NO_INPUT, interactPressed: true }, run);
+    system.update(tick++, FIXED_DT, fast, { ...NO_INPUT, interactPressed: true });
     expect(system.transport.status).toBe('RIDING');
 
     // no ar: não embarca
@@ -136,22 +137,30 @@ describe('LiftSystem', () => {
       position: { x: 0, y: 62, z: 0 },
       grounded: false,
     });
-    system.update(tick++, FIXED_DT, airborne, { ...NO_INPUT, interactPressed: true }, run);
+    system.update(tick++, FIXED_DT, airborne, { ...NO_INPUT, interactPressed: true });
     expect(system.transport.status).toBe('RIDING');
   });
 
-  it('embarcar no meio de uma run RUNNING cancela a run (lift não é descida)', () => {
+  it('rampToward: passo limitado pela taxa, convergência exata no alvo', () => {
+    expect(rampToward(1, 4, 1.5, FIXED_DT)).toBeCloseTo(1 + 1.5 * FIXED_DT, 12);
+    expect(rampToward(3.99, 4, 1.5, FIXED_DT)).toBe(4); // último passo não ultrapassa
+    expect(rampToward(4, 1, 1.5, FIXED_DT)).toBeCloseTo(4 - 1.5 * FIXED_DT, 12);
+    expect(rampToward(1.01, 1, 1.5, FIXED_DT)).toBe(1);
+    expect(rampToward(2, 2, 1.5, FIXED_DT)).toBe(2);
+  });
+
+  it('embarcar no meio de uma run RUNNING NÃO cancela a run (RunSystem pausa por conta própria)', () => {
     const { system } = makeSystem();
     const player = playerAtBoarding();
-    const run: RunState = {
-      ...createRunState(),
-      status: 'RUNNING',
-      index: 1,
-      startTick: 5,
-      elapsedTicks: 60,
-    };
-    system.update(65, FIXED_DT, player, { ...NO_INPUT, interactPressed: true }, run);
-    expect(run.status).toBe('IDLE');
+    system.update(65, FIXED_DT, player, { ...NO_INPUT, interactPressed: true });
     expect(system.transport.status).toBe('LIFT_BOARDING');
+    // O LiftSystem nunca mais toca em RunState: quem pausa as stats é o
+    // RunSystem via flag riding (Simulation passa transport === 'RIDING').
+  });
+
+  it('chairCount tem piso mínimo (lifts curtos mostram cadeiras)', () => {
+    const { system } = makeSystem();
+    // path sintético ≈ 84.9 m < CHAIR_SPACING_M → cairia em 0/1 sem o piso
+    expect(system.chairCount('lift-test')).toBeGreaterThanOrEqual(4);
   });
 });

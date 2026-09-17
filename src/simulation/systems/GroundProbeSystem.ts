@@ -14,6 +14,7 @@ import {
   lateralFromForwardNormal,
 } from '../physics/snowboardMath';
 import { DEFAULT_TUNING, type SnowboardTuning } from '../tuning/SnowboardTuning';
+import { isFiniteVec3 } from '../state/Vec3';
 
 export interface GroundHit {
   distance: number;
@@ -51,6 +52,9 @@ export class GroundProbeSystem {
       const origin = addVec(position, offsets[i]!);
       const hit = this.physics.raycast(origin, DOWN, maxDist, this.handle);
       if (!hit) continue;
+      // NaN guard: a non-finite normal would poison the average (and every
+      // dot product downstream) — treat the ray as a no-hit.
+      if (!isFiniteVec3(hit.normal)) continue;
       normalSum = addVec(normalSum, hit.normal);
       normalHits += 1;
       if (i === 0) centerHit = hit;

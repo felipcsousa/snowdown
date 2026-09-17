@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { MountainDefinition } from '../../simulation/mountain/MountainDefinition';
+import { seatOnGround } from './placement';
 
 /**
  * Piste edge markers (dream-loop fidelity pass): the red poles with round
@@ -11,8 +12,10 @@ import type { MountainDefinition } from '../../simulation/mountain/MountainDefin
  * Visual only — no collision, no sim interaction.
  */
 
-const SPACING_M = 18;
-const MAX_INSTANCES = 1600;
+// r41 speed-feel: 9 m pairs (was 14) — at 60 km/h a marker pair rushes by
+// every ~0.54 s, which is what actually sells the speedometer.
+const SPACING_M = 9;
+const MAX_INSTANCES = 5200;
 /** Base sink below the sampled ground so grass-level gaps never show. */
 const BASE_SINK_M = 0.15;
 
@@ -25,7 +28,9 @@ export function buildPisteMarkers(
 
   const poleGeo = new THREE.CylinderGeometry(0.055, 0.075, 2.5, 6);
   poleGeo.translate(0, 1.25, 0);
-  const discGeo = new THREE.CircleGeometry(0.44, 16);
+  // ~15% larger than the reference 0.44 m: the disc is the legible part at
+  // 80 m+ descending (the pole is just a stick at that range).
+  const discGeo = new THREE.CircleGeometry(0.5, 16);
   const poleMat = new THREE.MeshStandardMaterial({
     color: 0xe04b28,
     roughness: 0.5,
@@ -40,7 +45,8 @@ export function buildPisteMarkers(
 
   const poles = new THREE.InstancedMesh(poleGeo, poleMat, MAX_INSTANCES);
   const discs = new THREE.InstancedMesh(discGeo, discMat, MAX_INSTANCES);
-  poles.castShadow = true;
+  // No pole shadows: 1600 thin casters in the 2048 sun map cost far more than
+  // they add (the discs — the visible part — are kept shadow-free anyway).
   poles.frustumCulled = false;
   discs.frustumCulled = false;
 
@@ -60,35 +66,33 @@ export function buildPisteMarkers(
       const length = Math.hypot(b.x - a.x, b.z - a.z);
       const steps = Math.max(1, Math.round(length / SPACING_M));
       for (let k = 0; k < steps; k++) {
-        if (count >= MAX_INSTANCES) break outer;
+        if (count >= MAX_INSTANCES - 1) break outer;
         const t = (k + (i % 2) * 0.5) / steps;
         const x = a.x + (b.x - a.x) * t;
         const z = a.z + (b.z - a.z) * t;
-        // alternate sides; skip the first samples near crowded summit areas
-        const side = (count % 2 === 0 ? 1 : -1) * offset;
+        // A PAIR per station — both corridor edges at once (r38: the target
+        // lines the run with side markers, not a single dotted center line).
         // perpendicular to the segment in the XZ plane
         const dx = (b.x - a.x) / length;
         const dz = (b.z - a.z) / length;
-        const px = x - dz * side;
-        const pz = z + dx * side;
-        // re-seat on the live terrain; baked centerline (+0.6 seat) is fallback
-        const sampled = groundY?.(px, pz);
-        const gy = sampled !== undefined && Number.isFinite(sampled)
-          ? sampled
-          : a.y + (b.y - a.y) * t - 0.6;
-        const base = gy - BASE_SINK_M;
-        position.set(px, base, pz);
-        euler.set(0, Math.atan2(dx, dz), 0);
-        quaternion.setFromEuler(euler);
-        matrix.compose(position, quaternion, scale);
-        poles.setMatrixAt(count, matrix);
-        // disc near the pole top, facing along the run (readable descending)
-        position.set(px, base + 1.9, pz);
-        euler.set(0, Math.atan2(dx, dz), 0);
-        quaternion.setFromEuler(euler);
-        matrix.compose(position, quaternion, scale);
-        discs.setMatrixAt(count, matrix);
-        count++;
+        for (const side of [offset, -offset]) {
+          const px = x - dz * side;
+          const pz = z + dx * side;
+          // re-seat on the live terrain; baked centerline height is fallback
+          const base = seatOnGround(groundY, px, pz, a.y + (b.y - a.y) * t - 0.6, BASE_SINK_M);
+          position.set(px, base, pz);
+          euler.set(0, Math.atan2(dx, dz), 0);
+          quaternion.setFromEuler(euler);
+          matrix.compose(position, quaternion, scale);
+          poles.setMatrixAt(count, matrix);
+          // disc near the pole top, facing along the run (readable descending)
+          position.set(px, base + 1.9, pz);
+          euler.set(0, Math.atan2(dx, dz), 0);
+          quaternion.setFromEuler(euler);
+          matrix.compose(position, quaternion, scale);
+          discs.setMatrixAt(count, matrix);
+          count++;
+        }
       }
     }
   }

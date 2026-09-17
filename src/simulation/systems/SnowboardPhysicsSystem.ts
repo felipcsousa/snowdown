@@ -65,15 +65,22 @@ export class SnowboardPhysicsSystem {
     const edgeMagnitude = Math.abs(player.board.edgeAngleDeg);
 
     // --- 2. steering → yaw: authority grows with speed AND edge engagement ---
-    const stabilization = controls.stabilization * (1 - 0.4 * controls.tuck01);
+    const stabilization =
+      controls.stabilization * (1 - this.tuning.tuckStabilizationTradeoff * controls.tuck01);
     const slipMagnitude = Math.abs(player.board.slipAngleDeg);
-    const stabilityDamp = 1 - 0.4 * stabilization * Math.min(1, slipMagnitude / 30);
-    const edgeAuthority = 0.35 + 0.65 * edgeGripFactor(edgeMagnitude, this.tuning);
+    const stabilityDamp =
+      1 -
+      this.tuning.tuckStabilizationTradeoff *
+        stabilization *
+        Math.min(1, slipMagnitude / this.tuning.slipStabilityDampDeg);
+    const edgeAuthority =
+      this.tuning.flatBaseYawAuthority +
+      this.tuning.edgeAuthorityRange * edgeGripFactor(edgeMagnitude, this.tuning);
     const tailness = Math.max(0, controls.frontBackWeight);
     const authority =
       yawSpeedFactor(speed, this.tuning) *
       edgeAuthority *
-      (1 + 0.15 * tailness) *
+      (1 + this.tuning.tailAuthorityBonus * tailness) *
       (grounded ? 1 : this.tuning.airSteerFactor);
     const yawRate =
       controls.steerYaw * this.tuning.yawRateMax * authority * stabilityDamp * control;
@@ -111,7 +118,8 @@ export class SnowboardPhysicsSystem {
     const nosiness = Math.max(0, -controls.frontBackWeight);
     const pressure01 = Math.min(
       1,
-      Math.max(controls.pressure01, player.board.edgePressure) + 0.08 * nosiness,
+      Math.max(controls.pressure01, player.board.edgePressure) +
+        this.tuning.nosePressureBonus * nosiness,
     );
     // Surface roughness (P8) is feel-only: it bleeds grip, never launches.
     const roughGrip = 1 - player.surfaceRoughness * this.tuning.roughGripLoss;
@@ -120,7 +128,7 @@ export class SnowboardPhysicsSystem {
           { edgeAngleDeg: edgeMagnitude, slipAngleDeg, speed: horizontalSpeed, pressure01 },
           this.tuning,
         ) *
-        (1 - 0.45 * controls.brake01) * // brake breaks traction earlier (skid tool)
+        (1 - this.tuning.brakeGripRelease * controls.brake01) * // brake breaks traction earlier (skid tool)
         roughGrip *
         control
       : 0;
@@ -186,10 +194,13 @@ export class SnowboardPhysicsSystem {
       const slideFactor = smoothstep01(
         Math.abs(slipAngleDeg),
         this.tuning.slipBreakDeg,
-        2 * this.tuning.slipFullReleaseDeg,
+        this.tuning.slipScrubSaturationFactor * this.tuning.slipFullReleaseDeg,
       );
       const scrubDecel =
-        this.tuning.surface.kineticFriction * gN * slideFactor * (1 + 0.25 * tailness);
+        this.tuning.surface.kineticFriction *
+        gN *
+        slideFactor *
+        (1 + this.tuning.tailScrubBonus * tailness);
       const scrubDelta = scrubDecel * dtSec;
       let latSpeed = now.latSpeed;
       if (Math.abs(latSpeed) <= scrubDelta) {
@@ -232,6 +243,15 @@ export class SnowboardPhysicsSystem {
         scaleVec(forward, this.tuning.skateImpulseMs * speedFactor * slopeFactor),
       );
       player.skateCooldownSec = this.tuning.skateCooldownSec;
+    }
+
+    // --- 9b. terminal velocity (hard cap on TOTAL speed) ---
+    // 34 m/s sits above the drag-reachable tuck terminal (~32.5 on a 30° fall
+    // line), so it only clamps extremes (teleport/edge-case blowups), never
+    // real riding. See SnowboardTuning.terminalVelocityMs.
+    const totalSpeed = vecLength(next);
+    if (totalSpeed > this.tuning.terminalVelocityMs) {
+      next = scaleVec(next, this.tuning.terminalVelocityMs / totalSpeed);
     }
 
     this.physics.setLinvel(this.handle, next);

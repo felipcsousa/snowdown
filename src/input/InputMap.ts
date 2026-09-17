@@ -1,5 +1,6 @@
 import type { RawActions } from './InputSource';
 import { zeroActions } from './InputSource';
+import { INPUT_TUNING } from './InputTuning';
 
 /**
  * Pure, device-agnostic mapping helpers. One keyboard layout serves both
@@ -63,6 +64,18 @@ export function applyDeadzone(value: number, deadzone: number): number {
 }
 
 /**
+ * Trigger response curve: values at/below the threshold read as zero; above
+ * it the value is normalized into [0, 1] and raised to γ —
+ * v ≤ t → 0, otherwise ((v − t) / (1 − t))^γ. γ > 1 softens the low end, so
+ * light trigger touches stay precise just past the threshold.
+ */
+export function triggerCurve(value: number, threshold: number, gamma: number): number {
+  if (value <= threshold) return 0;
+  const normalized = (value - threshold) / (1 - threshold);
+  return Math.min(1, Math.pow(normalized, gamma));
+}
+
+/**
  * Unified gamepad layout for both control modes:
  * LX steer/lean · LY front-back weight · A pop · B brake · X tuck ·
  * Y interact (board lift) · LT (6) heel pressure · RT (7) toe pressure.
@@ -76,12 +89,21 @@ const GAMEPAD_BUTTONS = {
   skate: 5, // RB / R1 (P8: patinar no plano)
 } as const;
 
-const TRIGGER_THRESHOLD = 0.08;
+const TRIGGER_THRESHOLD = INPUT_TUNING.triggerThreshold;
+const TRIGGER_GAMMA = INPUT_TUNING.triggerGamma;
 
-export function gamepadActions(pad: GamepadLike, deadzone: number): RawActions {
+/** Per-axis resting stick bias in raw axis units (gamepad calibration). */
+export type AxisBias = readonly [number, number];
+const ZERO_BIAS: AxisBias = [0, 0];
+
+export function gamepadActions(
+  pad: GamepadLike,
+  deadzone: number,
+  bias: AxisBias = ZERO_BIAS,
+): RawActions {
   const actions = zeroActions();
-  const ax = pad.axes[0] ?? 0;
-  const ay = pad.axes[1] ?? 0;
+  const ax = (pad.axes[0] ?? 0) - bias[0];
+  const ay = (pad.axes[1] ?? 0) - bias[1];
   actions.moveRight = applyDeadzone(ax, deadzone);
   const forwardAxis = applyDeadzone(ay, deadzone);
   actions.moveForward = forwardAxis === 0 ? 0 : forwardAxis;
@@ -90,9 +112,15 @@ export function gamepadActions(pad: GamepadLike, deadzone: number): RawActions {
   actions.brake = pad.buttons[GAMEPAD_BUTTONS.brake]?.pressed === true ? 1 : 0;
   actions.tuck = pad.buttons[GAMEPAD_BUTTONS.tuck]?.pressed === true ? 1 : 0;
   actions.interact = pad.buttons[GAMEPAD_BUTTONS.interact]?.pressed ?? false;
-  actions.heelPressure =
-    Math.max(0, pad.buttons[6]?.value ?? 0) > TRIGGER_THRESHOLD ? (pad.buttons[6]!.value ?? 0) : 0;
-  actions.toePressure =
-    Math.max(0, pad.buttons[7]?.value ?? 0) > TRIGGER_THRESHOLD ? (pad.buttons[7]!.value ?? 0) : 0;
+  actions.heelPressure = triggerCurve(
+    Math.max(0, pad.buttons[6]?.value ?? 0),
+    TRIGGER_THRESHOLD,
+    TRIGGER_GAMMA,
+  );
+  actions.toePressure = triggerCurve(
+    Math.max(0, pad.buttons[7]?.value ?? 0),
+    TRIGGER_THRESHOLD,
+    TRIGGER_GAMMA,
+  );
   return actions;
 }

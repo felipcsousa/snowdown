@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { HORIZON_COLOR, SUN_DIR, ZENITH_COLOR } from '../SkyDome';
+import { NOISE_2D_GLSL } from '../glslChunks';
 
 /**
  * Horizon material (P10 fidelity pass 2): non-collidable horizon geometry
@@ -15,22 +16,7 @@ import { HORIZON_COLOR, SUN_DIR, ZENITH_COLOR } from '../SkyDome';
  */
 
 const NOISE_GLSL = /* glsl */ `
-  float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-  }
-
-  float vnoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-  }
+  ${NOISE_2D_GLSL}
 
   float fbm4(vec2 p) {
     float v = 0.0;
@@ -52,6 +38,15 @@ const NOISE_GLSL = /* glsl */ `
     float r2 = 1.0 - abs(2.0 * fbm4(p * 3.1 + 7.7) - 1.0);
     r += 0.24 * pow(max(r2, 0.0), 2.2) - 0.1;
     return max(r, 0.0) * amp;
+  }
+
+  // Fragment-side normal variant: first octave only. Skips the r2 detail
+  // octave (~4x fewer noise calls per pixel); normals describe macro slopes,
+  // and the r2 contribution is a 24%-amp fine detail invisible at haze range.
+  float ridgeBase(vec2 wp, float freq, vec2 seed, float amp) {
+    vec2 p = wp * freq + seed;
+    float r = 1.0 - abs(2.0 * fbm4(p) - 1.0);
+    return max(pow(max(r, 0.0), 1.7) - 0.1, 0.0) * amp;
   }
 `;
 
@@ -83,31 +78,46 @@ const FRAGMENT = /* glsl */ `
   ${NOISE_GLSL}
 
   void main() {
+    // --- haze FIRST so fully-hazed pixels skip the expensive normal path ---
+    float dist = length(vWorldPos.xz - cameraPos.xz);
+    float heightT = clamp((vWorldPos.y - 150.0) / 900.0, 0.0, 1.0);
+    vec3 air = mix(hazeColor, mix(hazeColor, zenithColor, 0.5), heightT * 0.45);
+    float t = clamp(1.0 - exp(-dist / uHazeDist), 0.0, hazeMax);
+    float elevation = (vWorldPos.y - cameraPos.y) / max(dist, 1.0);
+    float valley = 1.0 - smoothstep(-0.12, 0.10, elevation);
+    if (uAmp > 0.5) {
+      t = mix(t, max(t, 0.86), valley * 0.65);
+      air = mix(air, hazeColor, valley);
+    }
+
     // --- procedural normal from the same heightfield as the displacement ---
     vec3 n = vec3(0.0, 1.0, 0.0);
     float rockNoise = 0.5;
-    if (uAmp > 0.5) {
+    if (uAmp > 0.5 && t < 0.93) {
       float e = 14.0;
-      float h0 = ridgeHeight(vWorldPos.xz, uFreq, uSeed, uAmp);
-      float hx = ridgeHeight(vWorldPos.xz + vec2(e, 0.0), uFreq, uSeed, uAmp);
-      float hz = ridgeHeight(vWorldPos.xz + vec2(0.0, e), uFreq, uSeed, uAmp);
+      float h0 = ridgeBase(vWorldPos.xz, uFreq, uSeed, uAmp);
+      float hx = ridgeBase(vWorldPos.xz + vec2(e, 0.0), uFreq, uSeed, uAmp);
+      float hz = ridgeBase(vWorldPos.xz + vec2(0.0, e), uFreq, uSeed, uAmp);
       vec3 detail = normalize(vec3(-(hx - h0) / e, 1.0, -(hz - h0) / e));
-      n = normalize(mix(vec3(0.0, 1.0, 0.0), detail, 0.8));
-      rockNoise = fbm4(vWorldPos.xz * uFreq * 6.0 + uSeed * 3.0);
+      n = normalize(mix(vec3(0.0, 1.0, 0.0), detail, 0.92));
+      rockNoise = 0.3 + 0.4 * fract(sin(dot(floor(vWorldPos.xz * 0.02), vec2(127.1, 311.7))) * 43758.5453);
     }
 
     // --- sunlit snow vs blue shadow, rock in the steep couloirs ---
     float lambert = clamp(dot(n, sunDir), 0.0, 1.0);
-    vec3 snow = mix(vec3(0.44, 0.53, 0.69), vec3(1.0, 0.99, 0.965), pow(lambert, 0.62));
+    float light = smoothstep(0.12, 0.82, lambert);
+    vec3 snow = mix(vec3(0.30, 0.41, 0.60), vec3(1.0, 0.99, 0.965), light);
     float slope = 1.0 - n.y;
     float rockMask = smoothstep(0.16, 0.4, slope) * (0.45 + 0.55 * rockNoise);
     vec3 body = mix(snow, vec3(0.3, 0.262, 0.228), rockMask * 0.75);
 
     // --- aerial perspective (per-layer density) ---
-    float dist = length(vWorldPos.xz - cameraPos.xz);
-    float heightT = clamp((vWorldPos.y - 150.0) / 900.0, 0.0, 1.0);
-    vec3 air = mix(hazeColor, mix(hazeColor, zenithColor, 0.5), heightT * 0.45);
-    float t = clamp(1.0 - exp(-dist / uHazeDist), 0.0, hazeMax);
+    // Fade the foot of each ring into valley air, not its entire silhouette.
+    // The undisplaced skirt uses the same depth ramp/color as terrain fog.
+    if (uAmp <= 0.5) {
+      t = smoothstep(650.0, 7200.0, -(viewMatrix * vec4(vWorldPos, 1.0)).z);
+      air = hazeColor;
+    }
     body = mix(body, air, t);
 
     // warm atmospheric glow on the sun-facing side
@@ -132,11 +142,12 @@ export interface HorizonLayerParams {
 /**
  * hazeMax caps how far each layer washes into the sky: the skirt (playable
  * boundary) nearly vanishes, the near Andes keep silhouette contrast, the
- * far Andes sit between.
+ * far Andes sit between. Both knobs are required — the layer tuning table in
+ * MeshTerrain is the single source of per-layer parameters.
  */
 export function makeHorizonMaterial(
-  hazeMax = 0.85,
-  layer: HorizonLayerParams = { amp: 0, freq: 1 / 1200, seed: [0, 0], hazeDist: 4200 },
+  hazeMax: number,
+  layer: HorizonLayerParams,
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: VERTEX,

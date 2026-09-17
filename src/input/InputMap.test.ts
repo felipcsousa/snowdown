@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyDeadzone, gamepadActions, keyboardActions } from './InputMap';
+import { applyDeadzone, gamepadActions, keyboardActions, triggerCurve } from './InputMap';
+import { INPUT_TUNING } from './InputTuning';
 
 describe('InputMap — teclado (layout unificado dos dois modos)', () => {
   it('A/D → steering; W/S → peso nariz/cauda', () => {
@@ -49,20 +50,45 @@ describe('InputMap — gamepad (layout unificado)', () => {
     ],
   };
 
-  it('mapeia stick, botões e gatilhos analógicos', () => {
+  it('mapeia stick, botões e gatilhos analógicos (curva de gatilho)', () => {
     const actions = gamepadActions(pad, 0.15);
     expect(actions.moveRight).toBeGreaterThan(0.3);
     expect(actions.moveForward).toBe(-1); // stick up = nariz
     expect(actions.jump).toBe(true);
     expect(actions.brake).toBe(1);
     expect(actions.tuck).toBe(0);
-    expect(actions.heelPressure).toBeCloseTo(0.7, 5);
-    expect(actions.toePressure).toBeCloseTo(0.25, 5);
+    const { triggerThreshold: t, triggerGamma: g } = INPUT_TUNING;
+    expect(actions.heelPressure).toBeCloseTo(triggerCurve(0.7, t, g), 5);
+    expect(actions.toePressure).toBeCloseTo(triggerCurve(0.25, t, g), 5);
   });
 
   it('gatilhos abaixo do limiar são zero', () => {
     const actions = gamepadActions({ axes: [], buttons: [{ pressed: false, value: 0.05 }] }, 0.15);
     expect(actions.heelPressure).toBe(0);
+  });
+
+  it('curva de gatilho: 0 até o limiar, monotônica acima, cheia em 1', () => {
+    const { triggerThreshold: t, triggerGamma: g } = INPUT_TUNING;
+    expect(triggerCurve(t, t, g)).toBe(0);
+    expect(triggerCurve(0.05, t, g)).toBe(0); // bem abaixo do limiar
+    expect(triggerCurve(1, t, g)).toBe(1);
+    let previous = 0;
+    for (let i = 0; i <= 100; i++) {
+      const v = i / 100;
+      const value = triggerCurve(v, t, g);
+      if (v <= t)
+        expect(value).toBe(0); // abaixo do limiar é exatamente zero
+      else expect(value).toBeGreaterThan(0);
+      expect(value).toBeGreaterThanOrEqual(previous); // monotônica
+      previous = value;
+    }
+  });
+
+  it('bias do stick é subtraído antes da deadzone', () => {
+    const pad = { axes: [0.5, -1], buttons: [] };
+    // stick centrado em 0.2 (bias) lê 0.3 líquido
+    const actions = gamepadActions(pad, 0.15, [0.2, 0]);
+    expect(actions.moveRight).toBe(applyDeadzone(0.3, 0.15));
   });
 
   it('arrays curtos não quebram e deadzone zera stick', () => {

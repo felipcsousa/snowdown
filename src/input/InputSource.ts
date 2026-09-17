@@ -1,6 +1,12 @@
 /**
  * Raw actions read from one device, before merging. Analog where the device
  * allows it; keyboard produces 0/1 values.
+ *
+ * Analog amounts (moveForward/moveRight/heelPressure/toePressure/brake/tuck)
+ * are normalized 0..1 (axes −1..1) authority figures, comparable across
+ * devices AFTER smoothing (InputManager EMA / keyboard ramp): the keyboard
+ * ramps 0→1 over INPUT_TUNING.keyboardAttackMs on press, so brief taps give
+ * partial values instead of full-deflection steps.
  */
 export interface RawActions {
   moveForward: number;

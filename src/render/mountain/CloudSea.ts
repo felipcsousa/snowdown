@@ -1,30 +1,24 @@
 import * as THREE from 'three';
+import { hash2 } from './placement';
 
 /**
  * Cumulus field (dream-loop LOW-POLY pivot): discrete puffy flat-bottomed
  * clouds scattered around the massif between the peaks and the far Andes —
  * the old fbm "sea of clouds" plane read as a fog band; the target wants
  * clouds that read as individual shapes. One InstancedMesh of icosahedron
- * puffs merged into clusters (deterministic placement, no per-frame work).
- * Visual only.
+ * puffs merged into clusters (deterministic placement, static — no per-frame
+ * work, hence no update seam). Visual only.
  */
 
 /** Cloud puff prototype: low-poly blob stretched horizontally. */
 function makePuffGeometry(): THREE.BufferGeometry {
   const puff = new THREE.IcosahedronGeometry(1, 0);
-  puff.scale(1.35, 0.62, 1.0); // puffy: wider than tall, soft top
+  puff.scale(1.35, 0.28, 1.0); // shallow low-poly cloudlets, not tall tufts
   return puff;
 }
 
 export interface CumulusField {
-  group: THREE.Group;
-  update(camera: THREE.Camera, elapsedSec: number): void;
   dispose(): void;
-}
-
-/** Deterministic hash in [0, 1) — same scheme as the rock scatter. */
-function hash2(x: number, z: number): number {
-  return (((Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1) + 1) % 1;
 }
 
 /**
@@ -88,14 +82,15 @@ export function addCumulusField(
       const pz = hash2(c * 41.3 + p, 8.8) - 0.5;
       const s = clusterScale * (0.55 + hash2(c * 23.1 + p, 5.5) * 0.6);
       // flat bottom: every puff's lowest point sits on the cluster base line
+      const heightScale = 0.9 + hash2(c * 9.7 + p, 1.1) * 0.2;
       pos.set(
         cx + (px * Math.cos(clusterYaw) + pz * Math.sin(clusterYaw)) * clusterScale * 2.2,
-        altitude + s * 0.58,
+        altitude + s * heightScale * 0.28 * 0.8506508,
         cz + (-px * Math.sin(clusterYaw) + pz * Math.cos(clusterYaw)) * clusterScale * 1.5,
       );
       euler.set(0, clusterYaw + hash2(c + p, 12.1) * Math.PI, 0);
       quaternion.setFromEuler(euler);
-      scale.set(s, s * (0.8 + hash2(c * 9.7 + p, 1.1) * 0.4), s);
+      scale.set(s, s * heightScale, s);
       matrix.compose(pos, quaternion, scale);
       instances.setMatrixAt(count++, matrix);
     }
@@ -111,10 +106,6 @@ export function addCumulusField(
   scene.add(group);
 
   return {
-    group,
-    update(_camera: THREE.Camera, _elapsedSec: number): void {
-      // static field — nothing to do per frame
-    },
     dispose(): void {
       instances.geometry.dispose();
       (instances.material as THREE.Material).dispose();

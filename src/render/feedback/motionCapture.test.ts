@@ -100,9 +100,10 @@ describe('Debug capture — percepção de movimento a 30/60/90 km/h', () => {
       expect(captures[2]!.fovDeg).toBeGreaterThan(captures[1]!.fovDeg + 2.5);
       expect(captures[2]!.windGain01).toBeGreaterThan(captures[1]!.windGain01);
       expect(captures[1]!.windGain01).toBeGreaterThan(captures[0]!.windGain01);
-      expect(captures[2]!.speedLines01).toBeGreaterThan(0);
-      expect(captures[1]!.speedLines01).toBe(0);
+      // Faixa de feedback 45-85 km/h: linhas nascem no meio da descida.
       expect(captures[0]!.speedLines01).toBe(0);
+      expect(captures[1]!.speedLines01).toBeGreaterThan(0);
+      expect(captures[2]!.speedLines01).toBeGreaterThan(captures[1]!.speedLines01);
     } finally {
       physics.dispose();
     }

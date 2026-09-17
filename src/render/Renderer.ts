@@ -6,7 +6,7 @@ import type { ChairPose } from '../simulation/mountain/LiftSystem';
 import type { MountainDefinition } from '../simulation/mountain/MountainDefinition';
 import type { TerrainGrid } from '../simulation/mountain/TerrainGrid';
 import { buildTerrainMesh } from './mountain/TerrainMesh';
-import { LiftVisuals } from './mountain/LiftVisuals';
+import { CHAIR_UPDATE_MAX_DIST_M, LiftVisuals } from './mountain/LiftVisuals';
 import { buildSigns } from './mountain/Signs';
 import { MountainDebugView } from './mountain/MountainDebugView';
 import type { MeshTerrain } from './mountain/MeshTerrain';
@@ -18,6 +18,7 @@ import { updateHorizonMaterials } from './mountain/HorizonMaterial';
 import { buildPisteMarkers } from './mountain/PisteMarkers';
 import { addCumulusField, type CumulusField } from './mountain/CloudSea';
 import { SnowSpray } from './objects/SnowSpray';
+import { disposeObject3D } from './disposeObject3D';
 
 /** Optional debug visualization payload (gizmos read sim + input state). */
 export type DebugFrameData = Omit<DebugGizmoData, 'position'>;
@@ -26,12 +27,15 @@ export interface FrameVisuals {
   debug?: DebugFrameData;
 }
 
-/** Max lean = max edge angle (tuning); banking halves while airborne. */
-const MAX_BANK_RAD = 0.4;
+/** Presentation-only bank; board frame itself follows the ground normal. */
+// r39: 0.62 -> 0.72 rad and full bank at 50° (was 60°) — the reference rider
+// carves with ~30° of body lean at mid edge angles; the sim's carve pulses
+// peak ~35°, which must read aggressive, not upright.
+const MAX_BANK_RAD = 0.72;
 
-/** Visual banking hint derived from the board's edge state (render policy). */
+/** Positive edge loads the +X rail: local Z rotation must be negative. */
 function bankingFromEdge(edgeAngleDeg: number, grounded: boolean): number {
-  return (edgeAngleDeg / 60) * MAX_BANK_RAD * (grounded ? 1 : 0.4);
+  return -THREE.MathUtils.clamp(edgeAngleDeg / 50, -1, 1) * MAX_BANK_RAD * (grounded ? 1 : 0.4);
 }
 
 /**
@@ -67,6 +71,7 @@ export class Renderer {
   private readonly spray = new SnowSpray();
   private readonly sprayOrigin = new THREE.Vector3();
   private readonly sprayVelocity = new THREE.Vector3();
+  private readonly sprayOutward = new THREE.Vector3();
 
   constructor(private readonly container: HTMLElement) {
     try {
@@ -91,36 +96,46 @@ export class Renderer {
 
     // Cena: céu alpino (domo + env map gerado do gradiente), névoa casada com
     // o horizonte (P10), mundo de 4 km do El Colorado (P9), luzes, avatar.
-    // Fidelity pass 2: o alvo é fotografado a contraste — neve iluminada quase
-    // branca mas NÃO estourada, sombras azuis legíveis. Baixamos exposição e
-    // sol juntos (sol baixo → sombras longas que desenham corduroy e postes),
-    // e escurecemos o hemisfério para as sombras lerem azuis.
-    this.scene.fog = new THREE.Fog(HORIZON_COLOR.getHex(), 900, 11500);
-    this.scene.environmentIntensity = 0.62;
+    // Keep sun/exposure fixed; indirect sky and snow bounce keep occluded
+    // snow blue-white instead of charcoal without flattening cast shadows.
+    this.scene.fog = new THREE.Fog(HORIZON_COLOR.getHex(), 650, 7200);
+    // r41: ambient pulled down (env 0.62->0.52, hemi 1.55->1.2) so occluded
+    // faces model against the lit slope; SnowMaterial lifts the albedo to
+    // keep sunlit snow high-key.
+    this.scene.environmentIntensity = 0.52;
 
-    // High-key reference, low-poly pivot: the sky bounce is pushed LAVENDER
-    // (periwinkle) so shadowed snow reads as the target's cool violet-blue,
-    // while the warm sun keeps sunlit snow near-white.
-    const hemi = new THREE.HemisphereLight(0xb7c2f4, 0x97a2c6, 0.85);
+    // Snow reflects a bright, cool sky even in full sun occlusion; lift the
+    // indirect floor, not exposure (sunlit highlights keep their headroom).
+    const hemi = new THREE.HemisphereLight(0xd6e7ff, 0xb9cee8, 1.2);
     this.scene.add(hemi);
 
     this.sun = new THREE.DirectionalLight(0xfff0d8, 2.75);
     this.sun.castShadow = true;
-    this.sun.shadow.intensity = 0.88;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.camera.near = 1;
-    this.sun.shadow.camera.far = 320;
-    this.sun.shadow.camera.left = -85;
-    this.sun.shadow.camera.right = 85;
-    this.sun.shadow.camera.top = 85;
-    this.sun.shadow.camera.bottom = -85;
-    this.sun.shadow.bias = -0.0004;
+    // r40: full shadow strength — occluded faces must model against the lit
+    // slope like the reference (0.88 washed the relief out).
+    this.sun.shadow.intensity = 1.0;
+    this.sun.shadow.mapSize.set(4096, 4096);
+    // r36: the shadow volume follows the player but must cover the WHOLE
+    // visible slope (~340 m each way) — the target look is long shadows
+    // modeling the entire face, not a crisp 170 m patch on paper snow.
+    // 4096² over 680 m ≈ 6 texels/m: soft alpine shadows at PCFSoft quality.
+    this.sun.shadow.camera.near = 20;
+    this.sun.shadow.camera.far = 1200;
+    this.sun.shadow.camera.left = -340;
+    this.sun.shadow.camera.right = 340;
+    this.sun.shadow.camera.top = 340;
+    this.sun.shadow.camera.bottom = -340;
+    this.sun.shadow.bias = -0.00015;
+    // ~2 shadow texels in world units: suppress grazing-angle acne without
+    // a large depth bias that detaches tower/board contact shadows.
+    this.sun.shadow.normalBias = 0.25;
+    this.sun.shadow.camera.updateProjectionMatrix();
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
 
     // Sol no céu NORTE (hemisfério sul — El Colorado/Chile): sombras caem
     // para o sul, legíveis na descida da câmera chase.
-    this.sunOffset.copy(SUN_DIR).multiplyScalar(70);
+    this.sunOffset.copy(SUN_DIR).multiplyScalar(160);
 
     this.sky = addSky(this.scene, this.gl);
     this.scene.add(this.spray.points);
@@ -150,6 +165,7 @@ export class Renderer {
     alpha: number,
     frameDeltaSec: number,
     visuals?: FrameVisuals,
+    input?: { brake: number; skate: number },
   ): void {
     lerpVec3(previous.player.position, current.player.position, alpha, this.interpolated);
 
@@ -162,7 +178,14 @@ export class Renderer {
       // P8: a fallen rider loses banking — the board flattens onto the snow
       // (controlAuthority is 0 while FALLEN, ramps back in RECOVERING).
       bankingFromEdge(player.board.edgeAngleDeg * player.controlAuthority, player.grounded),
+      player.board.edgePressure,
+      Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z),
+      player.grounded,
+      player.controlAuthority,
+      input,
     );
+    this.avatar.setSkinnedMotion(Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z));
+    this.avatar.updateSkinned(frameDeltaSec);
     this.updateSun(this.interpolated);
     this.camera.update(
       frameDeltaSec,
@@ -204,14 +227,27 @@ export class Renderer {
       this.overviewEnabled && this.overviewCamera ? this.overviewCamera : this.camera.camera;
     const elapsed = performance.now() / 1000;
     this.sky?.follow(camera, elapsed);
-    this.cloudSea?.update(camera, elapsed);
     updateHorizonMaterials(this.horizonMaterials, camera);
     this.gl.render(this.scene, camera);
   }
 
   /** Swaps the primitive rider for the loaded GLB character (low-poly pass). */
-  setCharacterModel(model: THREE.Object3D | null): void {
-    if (model) this.avatar.attachModel(model);
+  setCharacterModel(model: THREE.Object3D, opts?: { preStanced?: boolean; skinned?: boolean }): void {
+    if (opts?.skinned) {
+      this.avatar.attachSkinnedModel(model);
+    } else {
+      this.avatar.attachModel(model, opts);
+    }
+  }
+
+  /** Advances the skinned rider's animation mixer (no-op for the rigid rider). */
+  updateSkinned(frameDeltaSec: number): void {
+    this.avatar.updateSkinned(frameDeltaSec);
+  }
+
+  /** Adds a prebuilt, already-seated group (e.g. the DREAM asset dressing). */
+  addObject(object: THREE.Object3D): void {
+    this.scene.add(object);
   }
 
   /** Terrain + lift + signs + debug view for the continuous mountain (P7). */
@@ -226,21 +262,7 @@ export class Renderer {
       definition.pistes.map((piste) => piste.difficulty),
     );
     this.scene.add(this.terrainMesh);
-
-    for (const lift of definition.lifts) {
-      const visuals = new LiftVisuals(lift, chairCountOf(lift.id), groundY);
-      this.liftVisuals.set(lift.id, visuals);
-      this.scene.add(visuals.group);
-    }
-
-    this.signsGroup = buildSigns(definition.signs, groundY);
-    this.scene.add(this.signsGroup);
-
-    this.pisteMarkers = buildPisteMarkers(definition, groundY);
-    this.scene.add(this.pisteMarkers);
-
-    this.debugView = new MountainDebugView(definition);
-    this.scene.add(this.debugView.group);
+    this.attachLiftAndSignage(definition, groundY, chairCountOf);
   }
 
   /**
@@ -257,18 +279,7 @@ export class Renderer {
     this.scene.add(terrain.mesh);
     this.scene.add(terrain.horizon);
     this.scene.add(terrain.props);
-
-    for (const lift of definition.lifts) {
-      const visuals = new LiftVisuals(lift, chairCountOf(lift.id), terrain.groundYAt);
-      this.liftVisuals.set(lift.id, visuals);
-      this.scene.add(visuals.group);
-    }
-
-    this.signsGroup = buildSigns(definition.signs, terrain.groundYAt);
-    this.scene.add(this.signsGroup);
-
-    this.pisteMarkers = buildPisteMarkers(definition, terrain.groundYAt);
-    this.scene.add(this.pisteMarkers);
+    this.attachLiftAndSignage(definition, terrain.groundYAt, chairCountOf);
 
     // Discrete cumulus puffs above the peaks (low-poly pivot — the old sea-of-
     // clouds plane read as a fog band; the target wants individual clouds).
@@ -279,10 +290,29 @@ export class Renderer {
       (terrain.bounds.minZ + terrain.bounds.maxZ) / 2,
     );
 
+    this.overviewCamera = this.buildOverviewCamera(terrain.bounds);
+  }
+
+  /** Shared world tail: lift visuals, signs, piste markers, debug view. */
+  private attachLiftAndSignage(
+    definition: MountainDefinition,
+    groundY: (x: number, z: number) => number,
+    chairCountOf: (liftId: string) => number,
+  ): void {
+    for (const lift of definition.lifts) {
+      const visuals = new LiftVisuals(lift, chairCountOf(lift.id), groundY);
+      this.liftVisuals.set(lift.id, visuals);
+      this.scene.add(visuals.group);
+    }
+
+    this.signsGroup = buildSigns(definition.signs, groundY);
+    this.scene.add(this.signsGroup);
+
+    this.pisteMarkers = buildPisteMarkers(definition, groundY);
+    this.scene.add(this.pisteMarkers);
+
     this.debugView = new MountainDebugView(definition);
     this.scene.add(this.debugView.group);
-
-    this.overviewCamera = this.buildOverviewCamera(terrain.bounds);
   }
 
   /** F5 dev overview: high oblique framing of the whole mountain. */
@@ -305,6 +335,17 @@ export class Renderer {
     camera.position.set(centerX + span * 0.32, bounds.maxY + span * 0.3, centerZ + span * 0.52);
     camera.lookAt(centerX, bounds.minY + (bounds.maxY - bounds.minY) * 0.32, centerZ);
     return camera;
+  }
+
+  /** Overrides the mist band for maps that want a tighter horizon (dream).
+   *  Seeds fogNear/fogFar so the overview toggle still restores this range. */
+  setFogRange(near: number, far: number): void {
+    const fog = this.scene.fog;
+    if (!(fog instanceof THREE.Fog)) return;
+    this.fogNear = near;
+    this.fogFar = far;
+    fog.near = near;
+    fog.far = far;
   }
 
   /** Toggles the dev overview camera (does not touch the chase camera).
@@ -332,9 +373,21 @@ export class Renderer {
   private fogNear = 0;
   private fogFar = 0;
 
-  /** Per-frame chair sync (simulation poses, same order/count). */
+  /** Per-frame chair sync (simulation poses, same order/count). Distance-gated
+   *  against the last interpolated player position (one frame stale — fine at
+   *  the 600 m gate scale): far lifts freeze with zero instances drawn. */
   updateLiftChairs(liftId: string, poses: readonly ChairPose[]): void {
-    this.liftVisuals.get(liftId)?.updateChairs(poses);
+    const visuals = this.liftVisuals.get(liftId);
+    if (!visuals) return;
+    const c = visuals.chairCentroid;
+    const dx = c.x - this.interpolated.x;
+    const dy = c.y - this.interpolated.y;
+    const dz = c.z - this.interpolated.z;
+    if (dx * dx + dy * dy + dz * dz > CHAIR_UPDATE_MAX_DIST_M * CHAIR_UPDATE_MAX_DIST_M) {
+      visuals.hideChairs();
+      return;
+    }
+    visuals.updateChairs(poses);
   }
 
   /** F2: in-world mountain debug overlay (centerlines, regions, lift path)
@@ -350,9 +403,14 @@ export class Renderer {
     this.debugGizmos.setToggles(toggles);
   }
 
-  /** Data-driven impact: shake + landing dip scaled by impact speed. */
+  /** Data-driven impact: shake scaled by impact speed (no dip — see below). */
   addImpact(impactSpeedMs: number): void {
     this.camera.addImpact(impactSpeedMs);
+  }
+
+  /** Landing dip impulse — dispatched separately so each effect fires once. */
+  addLandingDip(impactSpeedMs: number): void {
+    this.camera.addLandingDip(impactSpeedMs);
   }
 
   /** Injects the terrain probe used for camera collision avoidance. */
@@ -398,14 +456,7 @@ export class Renderer {
       this.cloudSea = null;
     }
     if (this.pisteMarkers) {
-      this.pisteMarkers.traverse((object) => {
-        if (object instanceof THREE.InstancedMesh) {
-          object.geometry.dispose();
-          (object.material as THREE.Material).dispose();
-          object.dispose();
-        }
-      });
-      this.pisteMarkers.removeFromParent();
+      disposeObject3D(this.pisteMarkers);
       this.pisteMarkers = null;
     }
     if (this.terrainMesh) {
@@ -415,26 +466,15 @@ export class Renderer {
       this.terrainMesh = null;
     }
     if (this.meshTerrain) {
-      this.scene.remove(this.meshTerrain.mesh);
-      this.scene.remove(this.meshTerrain.horizon);
-      this.scene.remove(this.meshTerrain.props);
       this.meshTerrain.dispose();
       this.meshTerrain = null;
     }
     for (const visuals of this.liftVisuals.values()) visuals.dispose();
     this.liftVisuals.clear();
-    this.signsGroup?.traverse((object) => {
-      if (object instanceof THREE.Mesh) {
-        object.geometry.dispose();
-        const material = object.material;
-        for (const m of Array.isArray(material) ? material : [material]) {
-          m.dispose();
-          if (m instanceof THREE.MeshBasicMaterial) m.map?.dispose();
-        }
-      }
-    });
-    this.signsGroup?.removeFromParent();
-    this.signsGroup = null;
+    if (this.signsGroup) {
+      disposeObject3D(this.signsGroup);
+      this.signsGroup = null;
+    }
     this.debugView?.dispose();
     this.debugView = null;
   }

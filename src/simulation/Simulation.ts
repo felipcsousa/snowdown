@@ -11,13 +11,19 @@ import { GroundProbeSystem } from './systems/GroundProbeSystem';
 import { SurfaceFollowSystem } from './systems/SurfaceFollowSystem';
 import { RiderConditionSystem } from './systems/RiderConditionSystem';
 import { DEFAULT_TUNING, type SnowboardTuning } from './tuning/SnowboardTuning';
-import { ASSIST_BY_MODE, type AssistSettings, type ControlMode } from './controls/ControlTypes';
+import {
+  ASSIST_BY_MODE,
+  ASSIST_LIMITS,
+  type AssistSettings,
+  type ControlMode,
+} from './controls/ControlTypes';
 import { ControlIntentResolver } from './controls/ControlIntentResolver';
 import type { MountainDefinition } from './mountain/MountainDefinition';
 import { PisteTrackingSystem } from './mountain/PisteTrackingSystem';
 import { RunSystem } from './runs/RunSystem';
 import { LiftSystem, type LiftInput } from './mountain/LiftSystem';
 import { copySimulationState, createSimulationState } from './state/SimulationState';
+import { isFiniteVec3, sanitizeVec3 } from './state/Vec3';
 
 export type WorldSetup = (physics: PhysicsWorld) => ArenaHandles;
 
@@ -69,6 +75,7 @@ export class Simulation {
   private readonly surfaceFollow: SurfaceFollowSystem;
   private readonly riderCondition: RiderConditionSystem;
   private readonly resolver = new ControlIntentResolver();
+  private readonly tuning: SnowboardTuning;
   readonly controlMode: ControlMode;
   readonly assist: AssistSettings;
   private readonly rng: Rng;
@@ -77,6 +84,11 @@ export class Simulation {
   /** Snapshot of the previous tick, kept for render interpolation. */
   private readonly prev: SimulationState;
   private currentInput: InputSnapshot = createInputSnapshot(-1);
+
+  /** Last applied input snapshot (read-only view for visual drivers). */
+  get input(): Readonly<InputSnapshot> {
+    return this.currentInput;
+  }
   private readonly intent: SnowboardControlIntent = {
     steering: 0,
     heelEdge: 0,
@@ -88,6 +100,12 @@ export class Simulation {
     pop: false,
     skate: false,
   };
+  /** Sim-time deadline each buffered press stays armed (pop / skate). */
+  private popArmedUntilSec = -1;
+  private skateArmedUntilSec = -1;
+  /** Seq of the snapshot that armed each buffer — one shot per press. */
+  private popPressSeq = -1;
+  private skatePressSeq = -1;
   /** Mountain systems; null when no mountain definition was provided. */
   readonly mountainSystems: MountainSystems | null = null;
 
@@ -95,7 +113,8 @@ export class Simulation {
     this.fixedDt = options.fixedDt ?? FIXED_DT;
     this.physics = options.physics;
     this.rng = new Rng(options.seed ?? DEFAULT_SEED);
-    const tuning = options.tuning ?? DEFAULT_TUNING;
+    this.tuning = options.tuning ?? DEFAULT_TUNING;
+    const tuning = this.tuning;
     this.controlMode = options.controlMode ?? 'simple';
     this.assist = options.assist ?? ASSIST_BY_MODE[this.controlMode];
 
@@ -142,18 +161,57 @@ export class Simulation {
     this.currentInput = input;
   }
 
-  /** Maps the raw snapshot into the preallocated mode-independent intent. */
+  /** Last intent mapped from the input (debug/tests view; do not mutate). */
+  get lastIntent(): Readonly<SnowboardControlIntent> {
+    return this.intent;
+  }
+
+  /** Sim time at the start of the current step (tick 0 == t=0). */
+  private get simTimeSec(): number {
+    return this.curr.tick * this.fixedDt;
+  }
+
+  /**
+   * Maps the raw snapshot into the preallocated mode-independent intent.
+   * Pop/skate presses go through a SIM-TIME buffer (tuning popBufferMs /
+   * skateBufferMs): a press just before landing stays armed and fires on the
+   * first tick the physics can apply it — exactly once per press.
+   */
   private intentFromInput(): SnowboardControlIntent {
     const i = this.currentInput;
     const intent = this.intent;
+    const nowSec = this.simTimeSec;
+    if (i.jumpPressed && i.seq !== this.popPressSeq) {
+      this.popPressSeq = i.seq;
+      this.popArmedUntilSec = nowSec + this.tuning.popBufferMs / 1000;
+    }
+    if (i.skatePressed && i.seq !== this.skatePressSeq) {
+      this.skatePressSeq = i.seq;
+      this.skateArmedUntilSec = nowSec + this.tuning.skateBufferMs / 1000;
+    }
+
     intent.steering = i.moveRight;
     intent.heelEdge = i.heelPressure;
     intent.toeEdge = i.toePressure;
     intent.frontBackWeight = i.moveForward;
+    // Equal both-edge press = committed weight without edge bias (in Pro,
+    // heel == toe used to cancel out into zero grip).
+    intent.pressure = Math.min(i.heelPressure, i.toePressure);
     intent.tuck = i.tuck;
     intent.brake = i.brake;
-    intent.pop = i.jumpPressed;
-    intent.skate = i.skatePressed;
+    intent.pop = this.popArmedUntilSec > nowSec;
+    intent.skate = this.skateArmedUntilSec > nowSec;
+
+    // The physics applies pop on the first grounded full-authority tick (and
+    // skate on the first RIDING grounded tick): disarm there so each press
+    // fires exactly once even when one snapshot feeds several fixed steps.
+    const player = this.curr.player;
+    if (intent.pop && player.grounded && player.controlAuthority > 0.99) {
+      this.popArmedUntilSec = -1;
+    }
+    if (intent.skate && player.grounded && player.condition === 'RIDING') {
+      this.skateArmedUntilSec = -1;
+    }
     return intent;
   }
 
@@ -178,8 +236,16 @@ export class Simulation {
     }
     this.physics.step(this.fixedDt);
 
-    const pos = this.physics.getTranslation(this.playerHandle);
-    const vel = this.physics.getLinvel(this.playerHandle);
+    // NaN guard (contagion containment): a single non-finite readback would
+    // poison every later tick, so a bad pose keeps the previous tick's
+    // position and the body velocity is force-zeroed.
+    const pos = sanitizeVec3(
+      this.physics.getTranslation(this.playerHandle),
+      curr.player.position,
+    );
+    const rawVel = this.physics.getLinvel(this.playerHandle);
+    const vel = sanitizeVec3(rawVel, { x: 0, y: 0, z: 0 });
+    if (!isFiniteVec3(rawVel)) this.physics.setLinvel(this.playerHandle, vel);
     curr.player.position.x = pos.x;
     curr.player.position.y = pos.y;
     curr.player.position.z = pos.z;
@@ -206,18 +272,40 @@ export class Simulation {
         curr.player.position.z,
         curr.piste,
       );
-      runSystem.update(curr.run, prev.player, curr.player, tracking, curr.tick, this.fixedDt);
-      liftSystem.update(curr.tick, this.fixedDt, curr.player, this.liftCommand(), curr.run);
+      runSystem.update(
+        curr.run,
+        prev.player,
+        curr.player,
+        tracking,
+        curr.tick,
+        this.fixedDt,
+        riding,
+      );
+      liftSystem.update(curr.tick, this.fixedDt, curr.player, this.liftCommand());
       curr.transport.status = liftSystem.transport.status;
       curr.transport.liftId = liftSystem.transport.liftId;
       curr.transport.speedScale = liftSystem.transport.speedScale;
+      curr.transport.speedScaleTarget = liftSystem.transport.speedScaleTarget;
 
       const ridingNow = curr.transport.status === 'RIDING';
       if (ridingNow !== riding) {
-        // Assist pressure state doesn't survive a lift round trip; neither
-        // does a fall — the transport owns the body while suspended.
-        this.resolver.reset();
-        this.riderCondition.reset(curr.player);
+        if (ridingNow) {
+          // DISEMBARK: assist pressure state doesn't survive a lift round
+          // trip; lift EXIT in Simple warm-starts the assist at its base
+          // pressure so the first carve after dismounting has grip. The fall
+          // FSM clears here too — the transport kept the body safe while
+          // suspended.
+          if (this.controlMode === 'simple') {
+            this.resolver.seedAssistPressure(ASSIST_LIMITS.autoPressureBase);
+          } else {
+            this.resolver.reset();
+          }
+          this.riderCondition.reset(curr.player);
+        }
+        // BOARDING: nothing is reset. A fall penalty SURVIVES boarding (the
+        // transport kinematics keep the body safe), so the rider dismounts
+        // still owing the recovery — and mid-run stats stay owned by
+        // RunSystem's riding flag instead of a forced status change.
       }
       if (!ridingNow) {
         // Suspended above the ground: not real airtime.

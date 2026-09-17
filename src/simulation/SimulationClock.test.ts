@@ -55,6 +55,24 @@ describe('SimulationClock', () => {
     expect(clock.alpha).toBeCloseTo(0, 5);
   });
 
+  it('stall (aba em segundo plano) acumula no máximo maxSubSteps*fixedDt; reset() descarta', () => {
+    const clock = new SimulationClock();
+    clock.accumulate(10); // 10 s congelado: acumulador satura, não explode
+    expect(clock.accumulatorSec).toBeCloseTo(clock.maxSubSteps * clock.fixedDt, 6);
+    let steps = 0;
+    while (clock.hasPendingSteps()) {
+      clock.consumeStep();
+      steps += 1;
+    }
+    expect(steps).toBe(clock.maxSubSteps); // ≤300 ticks/s agregados em sobrecarga
+
+    clock.accumulate(1 / 60);
+    clock.reset(); // foco perdido/perda de visibilidade: descarta o passado
+    expect(clock.hasPendingSteps()).toBe(false);
+    expect(clock.accumulatorSec).toBe(0);
+    expect(clock.alpha).toBe(0);
+  });
+
   it('mantém alpha em [0, 1) para deltas parciais', () => {
     const clock = new SimulationClock();
     clock.accumulate(0.01);

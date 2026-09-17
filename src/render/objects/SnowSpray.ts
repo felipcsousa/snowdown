@@ -22,22 +22,28 @@ const VERTEX = /* glsl */ `
   attribute float aAlpha;
   attribute float aSize;
   varying float vAlpha;
+  varying float vFade;
   void main() {
     vAlpha = aAlpha;
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = aSize * (240.0 / max(1.0, -mvPosition.z));
+    float depth = max(1.0, -mvPosition.z);
+    // Near-lens fade: sizeAttenuation blows close particles into screen-covering
+    // blobs that whiteout the frame when the chase camera sits in the spray.
+    vFade = smoothstep(1.2, 4.2, depth);
+    gl_PointSize = aSize * (240.0 / depth);
     gl_Position = projectionMatrix * mvPosition;
   }
 `;
 
 const FRAGMENT = /* glsl */ `
   varying float vAlpha;
+  varying float vFade;
   uniform vec3 uColor;
   void main() {
     float d = length(gl_PointCoord - 0.5);
     float falloff = smoothstep(0.5, 0.12, d);
-    if (falloff * vAlpha < 0.01) discard;
-    gl_FragColor = vec4(uColor, falloff * vAlpha);
+    if (falloff * vAlpha * vFade < 0.01) discard;
+    gl_FragColor = vec4(uColor, falloff * vAlpha * vFade);
   }
 `;
 
@@ -60,6 +66,8 @@ export class SnowSpray {
   private readonly sizes: Float32Array;
   private readonly particles: Particle[] = [];
   private readonly rng = Math.random;
+  /** Live particles — drives the idle early-out (no loop, no GPU upload). */
+  private alive = 0;
 
   constructor() {
     this.positions = new Float32Array(MAX_PARTICLES * 3);
@@ -90,17 +98,24 @@ export class SnowSpray {
     this.points.renderOrder = 4;
   }
 
-  /** Advances particle life; emits a burst when emit is provided. */
+  /**
+   * Advances particle life; emits a burst when emit is provided (the Renderer
+   * already gates on strength and passes null for the idle case). When the
+   * pool is fully dead and nothing emits, this skips the whole loop — the
+   * death frame already pushed the cleared attributes to the GPU once.
+   */
   update(dt: number, emit: SprayEmit | null): void {
-    if (emit && emit.strength > 0.02) {
-      const count = Math.min(10, Math.ceil(emit.strength * 11));
+    if (emit) {
+      const count = Math.min(6, Math.ceil(emit.strength * 6));
       for (let n = 0; n < count; n++) this.spawn(emit);
     }
+    if (this.alive === 0 && !emit) return;
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const p = this.particles[i]!;
       if (p.life <= 0) continue;
       p.life -= dt;
       if (p.life <= 0) {
+        this.alive -= 1;
         this.alphas[i] = 0;
         this.positions[i * 3 + 1] = -1e6;
         continue;
@@ -114,7 +129,7 @@ export class SnowSpray {
       this.positions[i * 3 + 1] = this.positions[i * 3 + 1]! + p.vy * dt;
       this.positions[i * 3 + 2] = this.positions[i * 3 + 2]! + p.vz * dt;
       const t = p.life / p.maxLife;
-      this.alphas[i] = Math.min(1, t * 1.6) * 0.75;
+      this.alphas[i] = Math.min(1, t * 1.6) * 0.4;
       this.sizes[i] = p.size * (1.6 - t * 0.8);
     }
     (this.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
@@ -128,7 +143,7 @@ export class SnowSpray {
       const p = this.particles[i]!;
       if (p.life > 0) continue;
       const r = this.rng;
-      p.maxLife = 0.45 + r() * 0.4;
+      p.maxLife = 0.24 + r() * 0.22;
       p.life = p.maxLife;
       const spread = 0.3;
       this.positions[i * 3] = emit.origin.x + (r() - 0.5) * spread;
@@ -136,11 +151,12 @@ export class SnowSpray {
       this.positions[i * 3 + 2] = emit.origin.z + (r() - 0.5) * spread;
       const inherit = 0.22 + r() * 0.2;
       p.vx = -emit.velocity.x * inherit + (r() - 0.5) * 2.2;
-      p.vy = 1.2 + r() * 2.6;
+      p.vy = 0.65 + r() * 1.45;
       p.vz = -emit.velocity.z * inherit + (r() - 0.5) * 2.2;
-      p.size = 0.6 + r() * 1.1 + emit.strength * 0.55;
+      p.size = 0.22 + r() * 0.3 + emit.strength * 0.12;
       this.sizes[i] = p.size;
-      this.alphas[i] = 0.75;
+      this.alphas[i] = 0.4;
+      this.alive += 1;
       return;
     }
   }

@@ -84,3 +84,29 @@ describe('SnowboardTuning — curvas', () => {
     expect(classifyEdgeState(true, 10, 40, 35, 0.9).tone).toBe('bad');
   });
 });
+
+describe('SnowboardTuning — constantes relocadas dos sistemas (ADR-012)', () => {
+  it('autoridade de yaw: base de base plana + alcance da edge = 1', () => {
+    expect(DEFAULT_TUNING.flatBaseYawAuthority).toBeCloseTo(0.35, 6);
+    expect(DEFAULT_TUNING.edgeAuthorityRange).toBeCloseTo(0.65, 6);
+    expect(DEFAULT_TUNING.flatBaseYawAuthority + DEFAULT_TUNING.edgeAuthorityRange).toBeCloseTo(
+      1,
+      6,
+    );
+    expect(DEFAULT_TUNING.tuckStabilizationTradeoff).toBeCloseTo(0.4, 6);
+    expect(DEFAULT_TUNING.slipStabilityDampDeg).toBeCloseTo(30, 6);
+    expect(DEFAULT_TUNING.tailAuthorityBonus).toBeCloseTo(0.15, 6);
+  });
+
+  it('modificadores de grip e scrub preservam os valores históricos', () => {
+    expect(DEFAULT_TUNING.nosePressureBonus).toBeCloseTo(0.08, 6);
+    expect(DEFAULT_TUNING.brakeGripRelease).toBeCloseTo(0.45, 6);
+    expect(DEFAULT_TUNING.tailScrubBonus).toBeCloseTo(0.25, 6);
+    expect(DEFAULT_TUNING.slipScrubSaturationFactor).toBeCloseTo(2, 6);
+  });
+
+  it('janelas de buffer de pop/skate (tempo de simulação)', () => {
+    expect(DEFAULT_TUNING.popBufferMs).toBe(180);
+    expect(DEFAULT_TUNING.skateBufferMs).toBe(200);
+  });
+});

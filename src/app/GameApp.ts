@@ -1,7 +1,6 @@
 import { GamepadInput } from '../input/GamepadInput';
 import { InputManager } from '../input/InputManager';
 import { KeyboardInput } from '../input/KeyboardInput';
-import type { Group as ThreeGroup } from 'three';
 import { RapierPhysicsAdapter } from '../physics/RapierPhysicsAdapter';
 import { Renderer } from '../render/Renderer';
 import { WindAudio } from '../render/feedback/WindAudio';
@@ -12,6 +11,7 @@ import { DebugOverlay, type DebugRow } from '../diagnostics/DebugOverlay';
 import { DebugControls } from '../diagnostics/DebugControls';
 import { downloadTelemetryJson } from '../diagnostics/telemetryDownload';
 import { Hud } from '../ui/Hud';
+import { Minimap, type MinimapPath } from '../ui/Minimap';
 import { ModeMenu } from '../ui/ModeMenu';
 import { ResultOverlay } from '../ui/ResultOverlay';
 import { formatRunTime } from '../ui/format';
@@ -30,6 +30,17 @@ import { TelemetryRecorder } from '../simulation/telemetry/TelemetryRecorder';
 import { desiredDirection, type InputSnapshot } from '../simulation/state/InputSnapshot';
 import { buildGrayboxMountain } from '../simulation/mountain/graybox/grayboxMountain';
 import {
+  buildDreamPeaks,
+  buildDreamTerrain,
+  dreamHeight,
+  type DreamMountainSource,
+} from '../simulation/mountain/dream/dreamMountain';
+import { buildDreamDressing } from '../render/mountain/dream/dreamLibrary';
+import { bakeObstacleCollider, mergeObstacleColliders } from '../render/mountain/terrainProps';
+import type { TrimeshDesc } from '../physics/PhysicsWorld';
+import * as THREE from 'three';
+import type { Group as ThreeGroup } from 'three';
+import {
   regionById,
   regionContains,
   spawnById,
@@ -38,23 +49,50 @@ import {
 } from '../simulation/mountain/MountainDefinition';
 import { createGrayboxMountainWorld } from '../simulation/mountain/graybox/grayboxWorld';
 import { terrainHeightAt } from '../simulation/mountain/TerrainGrid';
-import { buildMountainDefinition } from '../simulation/mountain/loader/MountainLoader';
 import { createMeshMountainWorld } from '../simulation/mountain/loader/MeshMountainWorld';
-import type {
-  GameplaySourceFile,
-  LiftsSourceFile,
-  PistesSourceFile,
-} from '../simulation/mountain/loader/MountainSourceData';
 import { MountainSession } from '../simulation/session/MountainSession';
 import { classifyEdgeState, type EdgeStateLabel } from '../simulation/tuning/SnowboardTuning';
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
-import { AssetManager, type JsonAsset } from '../assets/AssetManager';
-import { characterManifest, elColoradoManifest } from '../assets/AssetManifest';
+import { AssetManager } from '../assets/AssetManager';
+import { characterManifest, dreamLibraryManifest } from '../assets/AssetManifest';
 import { extractMeshTerrain, type MeshTerrain } from '../render/mountain/MeshTerrain';
 
+/**
+ * One ground-seated cylinder per interior lift tower (P11: towers are solid).
+ * Cable path points carry +12 m clearance, so towers re-seat on the terrain
+ * via the procedural height function (dream-only content).
+ */
+function bakeTowerColliders(definition: MountainDefinition): TrimeshDesc | null {
+  const template = new THREE.CylinderGeometry(0.5, 0.7, 16, 8).toNonIndexed();
+  const srcPos = template.attributes.position!;
+  const vertsPerTower = srcPos.count;
+  const towers: Array<{ x: number; z: number }> = [];
+  for (const lift of definition.lifts) {
+    for (let i = 1; i < lift.path.length - 1; i++) {
+      const pt = lift.path[i]!;
+      towers.push({ x: pt.x, z: pt.z });
+    }
+  }
+  if (towers.length === 0) return null;
+  const positions = new Float32Array(vertsPerTower * 3 * towers.length);
+  const indices = new Uint32Array(vertsPerTower * towers.length);
+  let v = 0;
+  for (const tower of towers) {
+    const baseY = dreamHeight(tower.x, tower.z);
+    for (let i = 0; i < vertsPerTower; i++) {
+      positions[v * 3] = srcPos.getX(i) + tower.x;
+      positions[v * 3 + 1] = srcPos.getY(i) + baseY + 8;
+      positions[v * 3 + 2] = srcPos.getZ(i) + tower.z;
+      indices[v] = v;
+      v++;
+    }
+  }
+  template.dispose();
+  return { positions, indices };
+}
+
 /** Boarding zones of ALL lifts (HUD prompt); empty when absent. */
-function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[] {
-  return definition.lifts
+function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[] {  return definition.lifts
     .map((lift) => regionById(definition, lift.boardingRegionId))
     .filter((region): region is RegionDefinition => region !== null);
 }
@@ -113,6 +151,11 @@ export class GameApp {
   private speedLines: SpeedLines | null = null;
   private input: InputManager | null = null;
   private lastInput: InputSnapshot | null = null;
+  private minimap: Minimap | null = null;
+  private minimapPistes: MinimapPath[] = [];
+  private minimapLifts: MinimapPath[] = [];
+  /** Decaying pulse (0..1) that drives the rider's skate-push pose morph. */
+  private skatePulse = 0;
 
   private rafHandle = 0;
   private lastFrameMs = 0;
@@ -120,13 +163,25 @@ export class GameApp {
 
   private modeMenu: ModeMenu | null = null;
   private runStarted = false;
+  /** Terrain bundle + Blender library, built while the mode menu is up so
+   *  clicking Play drops straight into the world (P11 dynamic loading). */
+  private dreamPreload: Promise<DreamMountainSource> | null = null;
+  private dreamLibraryPreload: Promise<ThreeGroup | null> | null = null;
   private readonly onRestartKey = (e: KeyboardEvent): void => {
     if (e.code === 'KeyR' && this.runStarted) {
       // Escape explícito de dev para trocar de modo; o loop da montanha
-      // NUNCA passa por aqui (P7 §14/§31).
-      location.hash = '';
+      // NUNCA passa por aqui (P7 §14/§31). O reload preserva o hash do mapa.
       location.reload();
     }
+  };
+
+  private readonly onVisibilityChange = (): void => {
+    // A hidden tab stops rAF; on thaw the clock would still hold up to
+    // maxFrameDelta of stale wall time. reset() discards it so the sim does
+    // not burst-step through the past. maxSubSteps=5 already caps overload
+    // throughput at 5×60 Hz = 300 ticks/s (sim slows instead of catching up),
+    // but a focus gap should not spend that budget replaying hidden time.
+    if (document.hidden) this.clock.reset();
   };
 
   constructor(private readonly container: HTMLElement) {
@@ -134,11 +189,18 @@ export class GameApp {
     this.debugOverlay = new DebugOverlay(container);
     this.debugControls.onExportTelemetry = () => downloadTelemetryJson(this.recorder);
     window.addEventListener('keydown', this.onRestartKey);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
   }
 
   /** Pre-run mode selection. The lock is structural: the run's Simulation is
    *  built with the chosen mode and nothing can change it mid-run. */
   showModeMenu(): void {
+    // Preload the default map while the user reads the menu (P11). The
+    // graybox fixture path skips it — its content differs entirely.
+    if (!window.location.hash.includes('graybox')) {
+      this.dreamPreload = Promise.resolve().then(() => buildDreamTerrain());
+      this.dreamLibraryPreload = this.loadDreamLibrary();
+    }
     this.modeMenu = new ModeMenu(this.container, (mode) => void this.beginRun(mode));
   }
 
@@ -147,13 +209,20 @@ export class GameApp {
     this.runStarted = true;
     this.modeMenu?.dispose();
     this.modeMenu = null;
-    await this.start(mode);
+    try {
+      await this.start(mode);
+    } catch (error) {
+      document.title = 'STG-ERR: ' + String(error && (error as Error).message || error).slice(0, 120);
+      throw error;
+    }
   }
 
   private async start(mode: ControlMode): Promise<void> {
+    document.title = 'STG:enter';
     // ONE mountain, ONE world space, ONE terrain (P7 §1). Built once; every
-    // system consumes it as data. Default content is the Blender-authored El
-    // Colorado blockout (P9); `#graybox` keeps the old fixture for regression.
+    // system consumes it as data. The DREAM showcase is THE game (P11) and
+    // carries El Colorado's real piste traces; `#graybox` keeps the old
+    // fixture for regression.
     const useGraybox = window.location.hash.includes('graybox');
 
     this.physics = new RapierPhysicsAdapter(GRAVITY);
@@ -161,26 +230,68 @@ export class GameApp {
     this.resultOverlay = new ResultOverlay(this.container);
 
     // Character GLB loads in parallel with the mountain bundle; on failure the
-    // primitive fallback rider stays (avatar contract is unaffected).
+    // primitive fallback rider stays (avatar contract is unaffected). The DREAM
+    // library (Blender-authored templates) loads the same way.
     const characterLoad = this.loadCharacter();
+    const dreamLibraryLoad = useGraybox ? null : this.loadDreamLibrary();
 
     let worldSetup: WorldSetup;
     let definition: MountainDefinition;
+    let graybox: ReturnType<typeof buildGrayboxMountain> | null = null;
     if (useGraybox) {
-      const mountain = buildGrayboxMountain({ cellSize: 5 });
-      definition = mountain.definition;
-      worldSetup = createGrayboxMountainWorld(mountain);
+      graybox = buildGrayboxMountain({ cellSize: 5 });
+      definition = graybox.definition;
+      worldSetup = createGrayboxMountainWorld(graybox);
     } else {
-      const bundle = await this.loadElColorado();
+      document.title = 'STG:dream-await-bundle';
+      const bundle = this.dreamPreload ? await this.dreamPreload : buildDreamTerrain();
+      document.title = 'STG:dream-extract';
       definition = bundle.definition;
+      this.meshTerrain = extractMeshTerrain(
+        bundle.scene, definition, { smoothGroom: false });
+      document.title = 'STG:dream-await-library';
+      const library = await (dreamLibraryLoad ?? Promise.resolve(null));
+      document.title = 'STG:dream-dressing';
+      let dressingCollider: TrimeshDesc | null = null;
+      if (library) {
+        const dressing = buildDreamDressing(library);
+        dressing.updateMatrixWorld(true);
+        dressingCollider = bakeObstacleCollider(dressing);
+        this.renderer.addObject(dressing);
+      }
+      this.renderer.addObject(buildDreamPeaks());
+      // Intermediate mist band (P11): closes the view in so the run reads as
+      // high alpine; the overview key still pushes the fog out to 16 km.
+      this.renderer.setFogRange(480, 5400);
+      // Static obstacle colliders (P11, user call): props (pines, rocks,
+      // fences) + village + one cylinder per interior lift tower.
       worldSetup = createMeshMountainWorld(
-        bundle.terrain.collider,
+        this.meshTerrain.collider,
         spawnById(definition, 'spawn-summit-plaza')!.position,
+        mergeObstacleColliders([
+          this.meshTerrain.propsCollider,
+          dressingCollider,
+          bakeTowerColliders(definition),
+        ]),
       );
     }
+    // The El Colorado playable map was discarded (P11, user decision): the
+    // dream showcase IS the game now and receives El Colorado's real piste
+    // traces (PISTE_82/83/80 live on as Zorros/Pinguino/Mirador). The GLB,
+    // manifests and elColorado test suites stay as the trace/reference source.
     this.boardingZones = resolveBoardingZones(definition);
+    this.minimapPistes = definition.pistes.map((piste) => ({
+      id: piste.id,
+      points: piste.centerline.map((pt) => ({ x: pt.x, z: pt.z })),
+    }));
+    this.minimapLifts = definition.lifts.map((lift) => ({
+      id: lift.id,
+      points: lift.path.map((pt) => ({ x: pt.x, z: pt.z })),
+    }));
+    document.title = 'STG:world-setup';
 
     await this.physics.init();
+    document.title = 'STG:physics-init';
     this.simulation = new Simulation({
       physics: this.physics,
       seed: DEFAULT_SEED,
@@ -190,14 +301,18 @@ export class GameApp {
       assist: ASSIST_BY_MODE[mode],
     });
     this.controlMode = mode;
+    document.title = 'STG:sim-built';
 
     const liftSystem = this.simulation.mountainSystems!.liftSystem;
     if (this.meshTerrain) {
+      document.title = 'STG:mmw-enter';
       this.renderer.addMeshMountainWorld(this.meshTerrain, definition, (liftId) =>
         liftSystem.chairCount(liftId),
       );
+      document.title = 'STG:mmw-done';
     } else {
-      const mountain = buildGrayboxMountain({ cellSize: 5 });
+      // Graybox fixture world — same mountain the simulation was built from.
+      const mountain = graybox!;
       this.renderer.addMountainWorld(
         mountain.terrain,
         definition,
@@ -210,11 +325,15 @@ export class GameApp {
       const hit = this.physics?.raycast(origin, dir, maxDist, this.simulation?.playerBody);
       return hit ? hit.distance : null;
     });
+    document.title = 'STG:renderer-world';
     await characterLoad;
+    document.title = 'STG:character';
     this.speedLines = new SpeedLines(this.container);
     this.wind.ensureStarted();
-
+    document.title = 'STG:audio';
     this.input = new InputManager([new KeyboardInput(window), new GamepadInput(navigator)]);
+    this.minimap = new Minimap(this.container);
+    document.title = 'STG:input';
 
     // Hook de debug/validação (nunca usado pelo gameplay): inspeção do estado,
     // bombeamento de input sintético e teleportes de inspeção nos testes.
@@ -223,51 +342,50 @@ export class GameApp {
       input: this.input,
       physics: this.physics,
       renderer: this.renderer,
+      minimap: this.minimap,
+      minimapPaths: { pistes: this.minimapPistes, lifts: this.minimapLifts },
     };
 
     this.lastFrameMs = performance.now();
     this.rafHandle = requestAnimationFrame(this.frame);
   }
 
-  /** Loads the user-provided rigid rider GLB via the manifest (low-poly pass). */
+  /** Loads the user-provided rigid rider GLB via the manifest (low-poly pass).
+   *  Prefers the pose-enriched variant (base + carve/brake/skate morphs). */
   private async loadCharacter(): Promise<void> {
+    // Capture the renderer this load belongs to; dispose() during the await
+    // must not race the attach (nowhere to attach → nothing to do).
+    const renderer = this.renderer;
+    if (!renderer) return;
     try {
       const assets = new AssetManager(characterManifest);
       await assets.loadAll();
-      this.renderer?.setCharacterModel(assets.get('character-snowboarder') as ThreeGroup);
+      const explorer = assets.get('character-explorer');
+      if (explorer) {
+        renderer.setCharacterModel(explorer as ThreeGroup, { skinned: true });
+        return;
+      }
+      const poses = assets.get('character-poses');
+      const model = (poses ?? assets.get('character-snowboarder')) as ThreeGroup;
+      renderer.setCharacterModel(model, poses ? { preStanced: true } : undefined);
     } catch (error) {
       console.warn('GameApp: rider GLB failed to load; keeping primitive avatar', error);
     }
   }
 
-  /** Loads the Blender-exported El Colorado bundle via the manifest. */
-  private async loadElColorado(): Promise<{
-    definition: MountainDefinition;
-    terrain: MeshTerrain;
-  }> {
-    const assets = new AssetManager(elColoradoManifest);
+  /** Loads the Blender-authored dream template library (r9 hybrid pipeline). */
+  private async loadDreamLibrary(): Promise<ThreeGroup> {
+    const assets = new AssetManager(dreamLibraryManifest);
     await assets.loadAll();
-
-    const definition = buildMountainDefinition({
-      mountainId: 'el-colorado',
-      pistes: assets.get('mountain-el-colorado-pistes') as JsonAsset as unknown as PistesSourceFile,
-      lifts: assets.get('mountain-el-colorado-lifts') as JsonAsset as unknown as LiftsSourceFile,
-      gameplay: assets.get(
-        'mountain-el-colorado-gameplay',
-      ) as JsonAsset as unknown as GameplaySourceFile,
-    });
-    const terrain = extractMeshTerrain(
-      assets.get('mountain-el-colorado-terrain') as ThreeGroup,
-      definition,
-    );
-    this.meshTerrain = terrain;
-    return { definition, terrain };
+    return assets.get('dream-library') as ThreeGroup;
   }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     cancelAnimationFrame(this.rafHandle);
     window.removeEventListener('keydown', this.onRestartKey);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.modeMenu?.dispose();
     this.resultOverlay?.dispose();
     this.debugControls.dispose();
@@ -290,7 +408,7 @@ export class GameApp {
 
     // --- Simulation (fixed timestep) ---
     const simStart = performance.now();
-    const inputSnapshot = this.input.sample();
+    const inputSnapshot = this.input.sample(frameDeltaSec);
     this.lastInput = inputSnapshot;
     this.simulation.applyInput(inputSnapshot);
 
@@ -330,12 +448,26 @@ export class GameApp {
       this.debugControls.gizmosEnabled,
       this.debugControls.gizmoToggles,
     );
+    const input = this.simulation.input;
+    this.skatePulse = Math.max(0, this.skatePulse - frameDeltaSec * 1.8);
+    if (input.skatePressed) this.skatePulse = 1;
     this.renderer.render(
       this.simulation.previousState,
       this.simulation.state,
       this.clock.alpha,
       frameDeltaSec,
       { debug: this.debugControls.gizmosEnabled ? this.gizmoData() : undefined },
+      { brake: input.brake, skate: this.skatePulse },
+    );
+    const playerNow = this.simulation.state.player;
+    this.minimap?.update(
+      {
+        x: playerNow.position.x,
+        z: playerNow.position.z,
+        heading: Math.atan2(playerNow.velocity.x, -playerNow.velocity.z),
+      },
+      this.minimapPistes,
+      this.minimapLifts,
     );
     this.perf.reportRender(performance.now() - renderStart);
     this.perf.endFrame(frameDeltaSec * 1000);
@@ -345,16 +477,18 @@ export class GameApp {
     const speedKmh = Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z) * 3.6;
     const impact = detectImpact(this.simulation.previousState.player, player);
     if (impact) {
+      // ONE dispatch per effect: addImpact drives the shake, addLandingDip the
+      // dip — the old double addImpact double-counted both channels.
       if (this.debugControls.feedback.shake) {
         this.renderer.addImpact(impact.verticalSpeedMs);
       }
       if (this.debugControls.feedback.landingImpulse) {
-        this.renderer.addImpact(impact.verticalSpeedMs * 0.5);
+        this.renderer.addLandingDip(impact.verticalSpeedMs);
       }
       this.wind.thump(this.debugControls.feedback.wind, impact.verticalSpeedMs);
     }
     this.wind.update(this.debugControls.feedback.wind, speedKmh);
-    this.speedLines?.update(this.debugControls.feedback.speedLines, speedKmh);
+    this.speedLines?.update(this.debugControls.feedback.speedLines, speedKmh, frameDeltaSec);
 
     // --- UI ---
     this.edgeLabel = edgeLabelOf(this.simulation!.state.player);
@@ -403,6 +537,7 @@ export class GameApp {
       : state.piste.nearestPisteId
         ? `OFF-PISTE · near ${state.piste.nearestPisteId.toUpperCase()} · ${state.piste.distanceFromCenterline.toFixed(0)} m`
         : 'OFF-PISTE';
+    const speedKmh = Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z) * 3.6;
     const runLine =
       run.status === 'IDLE'
         ? '—'
@@ -415,7 +550,7 @@ export class GameApp {
       accumulatorMs: this.clock.accumulatorSec * 1000,
       alpha: this.clock.alpha,
       position: p.position,
-      velocity: p.velocity,
+      speedKmh,
       grounded: p.grounded,
       edgeState: this.edgeLabel.label,
       edgeStateTone: this.edgeLabel.tone,

@@ -11,7 +11,9 @@ export interface HudData {
   accumulatorMs: number;
   alpha: number;
   position: { x: number; y: number; z: number };
-  velocity: { x: number; y: number; z: number };
+  /** Rider speed in km/h — the primary periphery readout (m/s lives in the
+   *  debug overlay only). */
+  speedKmh: number;
   grounded: boolean;
   /** e.g. CLEAN CARVE / PARTIAL SKID / FULL SKID. */
   edgeState: string;
@@ -35,7 +37,7 @@ export class Hud {
   private readonly tickEl: HTMLSpanElement;
   private readonly clockEl: HTMLSpanElement;
   private readonly posEl: HTMLSpanElement;
-  private readonly velEl: HTMLSpanElement;
+  private readonly speedEl: HTMLSpanElement;
   private readonly groundedEl: HTMLSpanElement;
   private readonly edgeEl: HTMLSpanElement;
   private readonly conditionEl: HTMLSpanElement;
@@ -59,7 +61,10 @@ export class Hud {
     this.tickEl = row(topRight, 'TICK');
     this.clockEl = row(topRight, 'CLOCK');
     this.posEl = row(bottomLeft, 'POS');
-    this.velEl = row(bottomLeft, 'VEL');
+    // km/h is the primary readout — big and periphery-legible; the raw m/s
+    // vector stays in the debug overlay (F3).
+    this.speedEl = row(bottomLeft, 'SPD');
+    this.speedEl.className = 'hud-value hud-speed';
     this.groundedEl = row(bottomLeft, 'GND');
     this.edgeEl = row(bottomLeft, 'EDGE');
     this.conditionEl = row(bottomLeft, 'RIDER');
@@ -78,14 +83,11 @@ export class Hud {
       `${data.elapsedSec.toFixed(2)}s · dt ${data.fixedDtMs.toFixed(2)}ms · ` +
       `acc ${data.accumulatorMs.toFixed(2)}ms · α ${data.alpha.toFixed(2)}`;
     this.posEl.textContent = `${data.position.x.toFixed(2)}, ${data.position.y.toFixed(2)}, ${data.position.z.toFixed(2)}`;
-    const speed = Math.hypot(data.velocity.x, data.velocity.y, data.velocity.z);
-    this.velEl.textContent =
-      `${data.velocity.x.toFixed(2)}, ${data.velocity.y.toFixed(2)}, ` +
-      `${data.velocity.z.toFixed(2)} (${speed.toFixed(2)} m/s)`;
+    this.speedEl.textContent = `${Math.round(data.speedKmh)} km/h`;
     this.groundedEl.textContent = data.grounded ? 'sim' : 'não';
     this.groundedEl.style.color = data.grounded ? '#9fe6a0' : '#f2c98a';
     this.edgeEl.textContent = data.edgeState;
-    this.edgeEl.className = `hud-value tone-${data.edgeStateTone}`;
+    this.edgeEl.className = `hud-value hud-edge tone-${data.edgeStateTone}`;
     this.conditionEl.textContent = data.condition;
     this.conditionEl.className = `hud-value tone-${data.conditionTone}`;
     this.modeEl.textContent = data.mode.toUpperCase();

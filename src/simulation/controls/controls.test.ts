@@ -136,4 +136,32 @@ describe('ControlIntentResolver — autoPressure com teto e lag (não-ótimo, AD
     const resolved = resolver.resolve(intent({ steering: 1 }), 'simple', SIMPLE_ASSIST, DT);
     expect(resolved.pressure01).toBeLessThan(0.1);
   });
+
+  it('seedAssistPressure aquece o início (saída de lift): seeded ≠ 0 no primeiro tick', () => {
+    const resolver = new ControlIntentResolver();
+    // Sem seed, um tick neutro no plano não tem pressão nenhuma…
+    expect(resolver.resolve(intent(), 'simple', SIMPLE_ASSIST, DT).pressure01).toBe(0);
+
+    // …com o warm-start do lift exit, o primeiro carve já carrega a base.
+    resolver.seedAssistPressure(ASSIST_LIMITS.autoPressureBase);
+    const warmed = resolver.resolve(intent({ steering: 0.5 }), 'simple', SIMPLE_ASSIST, DT);
+    expect(warmed.pressure01).toBeGreaterThan(ASSIST_LIMITS.autoPressureBase * 0.9);
+
+    // O seed decai como pressão de assist normal (não é um piso eterno).
+    let resolved = warmed;
+    for (let tick = 0; tick < 120; tick++) {
+      resolved = resolver.resolve(intent(), 'simple', SIMPLE_ASSIST, DT);
+    }
+    expect(resolved.pressure01).toBeLessThan(0.05);
+  });
+
+  it('seed é preso a [0,1] e o reset continua zerando por cima do seed', () => {
+    const resolver = new ControlIntentResolver();
+    resolver.seedAssistPressure(5);
+    expect(resolver.resolve(intent(), 'simple', SIMPLE_ASSIST, DT).pressure01).toBeLessThanOrEqual(
+      1,
+    );
+    resolver.reset();
+    expect(resolver.resolve(intent(), 'simple', SIMPLE_ASSIST, DT).pressure01).toBe(0);
+  });
 });

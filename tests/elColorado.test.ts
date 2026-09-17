@@ -186,7 +186,7 @@ describe('P9 §45 — El Colorado (conteúdo real exportado do Blender)', () => 
       tick += 1;
       const tracking = tracker.update(player.position.x, player.position.z);
       runSystem.update(run, prev, player, tracking, tick, FIXED_DT);
-      liftSystem.update(tick, FIXED_DT, player, input, run);
+      liftSystem.update(tick, FIXED_DT, player, input);
     };
 
     // 1. cruzar a start do summit oeste → run RUNNING

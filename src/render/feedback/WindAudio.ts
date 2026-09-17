@@ -9,6 +9,9 @@ export class WindAudio {
   private ctx: AudioContext | null = null;
   private gain: GainNode | null = null;
   private filter: BiquadFilterNode | null = null;
+  /** Landing thump branch — parallel to the wind gain so thump ramps never
+   *  cancel the wind's scheduled ramps (they used to fight every landing). */
+  private thumpGain: GainNode | null = null;
 
   /** Must be called from a user-gesture path (mode selection). */
   ensureStarted(): void {
@@ -34,7 +37,14 @@ export class WindAudio {
       this.gain = this.ctx.createGain();
       this.gain.gain.value = 0;
 
-      source.connect(this.filter).connect(this.gain).connect(this.ctx.destination);
+      this.thumpGain = this.ctx.createGain();
+      this.thumpGain.gain.value = 0;
+
+      // wind branch:   filter → gain       → destination (speed ramp)
+      // thump branch:  filter → thumpGain  → destination (impact envelope)
+      this.filter.connect(this.gain).connect(this.ctx.destination);
+      this.filter.connect(this.thumpGain).connect(this.ctx.destination);
+      source.connect(this.filter);
       source.start();
     } catch {
       this.ctx = null; // audio unavailable: feature degrades to off
@@ -50,15 +60,16 @@ export class WindAudio {
     this.filter.frequency.setTargetAtTime(250 + speedKmh * 8, now, 0.2);
   }
 
-  /** Landing thump: short low-frequency gain bump scaled by the impact. */
+  /** Landing thump: short low-frequency bump on its own gain node, scaled by
+   *  the impact. The wind gain's ramps are left untouched. */
   thump(enabled: boolean, impactSpeedMs: number): void {
-    if (!enabled || !this.ctx || !this.gain) return;
+    if (!enabled || !this.ctx || !this.thumpGain) return;
     const now = this.ctx.currentTime;
-    const strength = Math.min(0.5, impactSpeedMs * 0.04);
-    this.gain.gain.cancelScheduledValues(now);
-    this.gain.gain.setValueAtTime(this.gain.gain.value, now);
-    this.gain.gain.linearRampToValueAtTime(strength, now + 0.03);
-    this.gain.gain.setTargetAtTime(0, now + 0.05, 0.12);
+    const strength = Math.min(0.4, impactSpeedMs * 0.04);
+    this.thumpGain.gain.cancelScheduledValues(now);
+    this.thumpGain.gain.setValueAtTime(this.thumpGain.gain.value, now);
+    this.thumpGain.gain.linearRampToValueAtTime(strength, now + 0.03);
+    this.thumpGain.gain.setTargetAtTime(0, now + 0.05, 0.12);
   }
 
   dispose(): void {
@@ -66,5 +77,6 @@ export class WindAudio {
     this.ctx = null;
     this.gain = null;
     this.filter = null;
+    this.thumpGain = null;
   }
 }

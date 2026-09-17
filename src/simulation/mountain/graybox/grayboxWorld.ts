@@ -27,6 +27,8 @@ export function createGrayboxMountainWorld(runtime: GrayboxMountainRuntime): Wor
       // ADR-010: atrito zero — grip é do modelo de snowboard.
       friction: 0,
       restitution: 0,
+      // CCD: queda rápida não pode atravessar o terreno num único tick.
+      ccd: true,
     });
     return { ground, player, spawn: { ...spawn } };
   };

@@ -47,6 +47,9 @@ export function createBootstrapArena(
     linearDamping: 0,
     friction: 0,
     restitution: 0,
+    // CCD: a fall at terminal speed moves >0.6 m per tick — enough to tunnel
+    // through a thin collider between integration steps.
+    ccd: true,
   });
 
   return { ground, player, spawn: options.playerSpawn ?? PLAYER_CAPSULE.spawn };

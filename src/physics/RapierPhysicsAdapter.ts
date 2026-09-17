@@ -64,7 +64,8 @@ export class RapierPhysicsAdapter implements PhysicsWorld {
       desc.bodyType === 'dynamic' ? RAPIER.RigidBodyDesc.dynamic() : RAPIER.RigidBodyDesc.fixed();
     bodyDesc
       .setTranslation(desc.position.x, desc.position.y, desc.position.z)
-      .setLinearDamping(desc.linearDamping ?? 0);
+      .setLinearDamping(desc.linearDamping ?? 0)
+      .setCcdEnabled(desc.ccd ?? false);
     if (desc.lockRotations) bodyDesc.lockRotations();
     if (desc.rotation) {
       const q = desc.rotation;

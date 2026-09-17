@@ -68,6 +68,14 @@ export interface RegionDefinition {
   kind: RegionKind;
   position: Vec3;
   radius: number;
+  /**
+   * Optional vertical band (runtime guard, NOT authored in the current JSON
+   * pipeline): when present, triggers/boarding may additionally require the
+   * player to be inside [minY, maxY] so flying over the volume cannot fire
+   * it. Absent = the region constrains XZ only (legacy behavior).
+   */
+  minY?: number;
+  maxY?: number;
 }
 
 export interface SpawnPointDefinition {
@@ -90,6 +98,19 @@ export function regionContains(region: RegionDefinition, x: number, z: number): 
   const dx = x - region.position.x;
   const dz = z - region.position.z;
   return dx * dx + dz * dz < region.radius * region.radius;
+}
+
+/**
+ * True when `y` lies inside the region's optional vertical band. A region
+ * WITHOUT a band admits no altitude through this helper — callers pair it
+ * with regionContains (XZ stays authoritative) and decide what "no band"
+ * means for their trigger (e.g. RunSystem requires grounded contact instead).
+ */
+export function regionContainsY(region: RegionDefinition, y: number): boolean {
+  if (region.minY === undefined && region.maxY === undefined) return false;
+  if (region.minY !== undefined && y < region.minY) return false;
+  if (region.maxY !== undefined && y > region.maxY) return false;
+  return true;
 }
 
 export function pisteById(

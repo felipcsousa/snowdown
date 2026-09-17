@@ -2,14 +2,15 @@ import type { BodyHandle, PhysicsWorld } from '../../physics/PhysicsWorld';
 import {
   regionById,
   regionContains,
+  regionContainsY,
   spawnById,
   type MountainDefinition,
   type RegionDefinition,
 } from './MountainDefinition';
 import { LiftPath } from './LiftPath';
 import { createTransportState, type TransportState } from '../state/TransportState';
+import { DOWN } from '../config';
 import type { PlayerState } from '../state/PlayerState';
-import type { RunState } from '../state/RunState';
 import type { Vec3 } from '../state/Vec3';
 
 /** Dev controls captured in the input stream (replayable, tick-based). */
@@ -32,10 +33,34 @@ export interface ChairPose {
 }
 
 const CHAIR_SPACING_M = 90;
+/** Visual/boarding-wait floor: even a short lift shows a few chairs. */
+const MIN_CHAIRS = 4;
 const BOARDING_TICKS = 72; // ~1.2 s parando na estação
 const BOARD_MAX_SPEED_MS = 4;
 const TOP_TRIGGER_M = 2;
 const EXIT_SPEED_MS = 2;
+/** Exits flatter than this don't push the rider (slope = acos of ground normal.y). */
+const EXIT_FLAT_SLOPE_RAD = (1 * Math.PI) / 180;
+/** Authoring tolerance: |ground − exit.y| beyond this snaps the rider. */
+const EXIT_Y_TOLERANCE_M = 1.5;
+/** Capsule clearance over the probed ground after a snap. */
+const EXIT_SNAP_CLEARANCE_M = 1;
+/** Ray origins above the authored exit (m): retries catch floating exits. */
+const EXIT_PROBE_HEIGHTS_M = [3, 8, 15];
+/** Cable speed multiplier ramp rate (scale units/s) after the dev toggle. */
+const LIFT_SPEED_SCALE_RATE = 1.5;
+
+/**
+ * Moves `current` toward `target` by at most `rate * dt` (pure; unit-tested).
+ * Smooths the dev 1x↔4x cable toggle: the target flips instantly, the applied
+ * scale ramps so the chair visibly accelerates/decelerates.
+ */
+export function rampToward(current: number, target: number, rate: number, dt: number): number {
+  const delta = target - current;
+  const maxStep = rate * dt;
+  if (Math.abs(delta) <= maxStep) return target;
+  return current + Math.sign(delta) * maxStep;
+}
 
 /** Immutable per-lift data resolved from the MountainDefinition. */
 interface LiftSpec {
@@ -88,7 +113,8 @@ export class LiftSystem {
         throw new Error(`LiftSystem: lift ${def.id} sem região de embarque/spawn de saída`);
       }
       const path = new LiftPath(def.path);
-      const chairCount = Math.max(1, Math.floor(path.totalLength / CHAIR_SPACING_M));
+      // Floor keeps a minimum chair presence (visual density / boarding wait).
+      const chairCount = Math.max(MIN_CHAIRS, Math.floor(path.totalLength / CHAIR_SPACING_M));
       this.lifts.set(def.id, {
         spec: {
           id: def.id,
@@ -114,19 +140,26 @@ export class LiftSystem {
   }
 
   /**
-   * Steps the transport FSM one tick. `run` may be cancelled if the player
-   * boards mid-run (a lift ride is not a descent).
+   * Steps the transport FSM one tick. Deliberately does NOT touch the run
+   * state: boarding no longer cancels a run — RunSystem pauses stats while
+   * the transport owns the body and re-evaluates triggers on real contact.
    */
-  update(tick: number, dt: number, player: PlayerState, input: LiftInput, run: RunState): void {
+  update(tick: number, dt: number, player: PlayerState, input: LiftInput): void {
     if (input.liftSpeedToggle) {
-      this.transport.speedScale = this.transport.speedScale === 1 ? 4 : 1;
+      this.transport.speedScaleTarget = this.transport.speedScaleTarget === 1 ? 4 : 1;
     }
+    this.transport.speedScale = rampToward(
+      this.transport.speedScale,
+      this.transport.speedScaleTarget,
+      LIFT_SPEED_SCALE_RATE,
+      dt,
+    );
 
     switch (this.transport.status) {
       case 'RIDING': {
         if (input.interactPressed) {
           const lift = this.findBoardableLift(player);
-          if (lift) this.beginBoarding(lift, tick, run);
+          if (lift) this.beginBoarding(lift, tick);
         }
         break;
       }
@@ -188,7 +221,17 @@ export class LiftSystem {
     if (!player.grounded || speed >= BOARD_MAX_SPEED_MS) return null;
     for (const lift of this.lifts.values()) {
       const b = lift.spec.boarding;
-      if (regionContains(b, player.position.x, player.position.z)) return lift;
+      if (!regionContains(b, player.position.x, player.position.z)) continue;
+      // Optional Y band (runtime guard): a boarding zone that authors one only
+      // admits riders inside it. Without a band regionContainsY is false for
+      // every y — skip the check and keep the legacy XZ-only semantics.
+      if (
+        (b.minY !== undefined || b.maxY !== undefined) &&
+        !regionContainsY(b, player.position.y)
+      ) {
+        continue;
+      }
+      return lift;
     }
     return null;
   }
@@ -198,14 +241,16 @@ export class LiftSystem {
     return this.transport.liftId ? this.lifts.get(this.transport.liftId) : undefined;
   }
 
-  private beginBoarding(lift: LiftRuntime, tick: number, run: RunState): void {
+  private beginBoarding(lift: LiftRuntime, tick: number): void {
     this.transport.status = 'LIFT_BOARDING';
     this.transport.liftId = lift.spec.id;
     lift.boardingTicksLeft = BOARDING_TICKS;
     lift.rideStartTick = tick;
     lift.playerChair = -1;
-    // Embarcar no meio de uma run abandona a run (lift não é descida).
-    if (run.status === 'RUNNING') run.status = 'IDLE';
+    // A run em curso NÃO é cancelada aqui: RunSystem pausa o stats/route
+    // enquanto o transport detém o corpo (riding=false) e reavalia os
+    // gatilhos por contato real — finalizar após o desembarque continua
+    // válido se a geografia permitir.
   }
 
   private attachToChair(lift: LiftRuntime): void {
@@ -250,6 +295,10 @@ export class LiftSystem {
   private skipToTop(lift: LiftRuntime): void {
     // Para 1 m antes do gatilho de desembarque: o tick seguinte cruza o topo
     // e desembarca pelo caminho normal (mesma transição do embarque real).
+    // The jump cannot overshoot into a broken disembark: remaining ≥ 0 keeps
+    // the player's chair arc at exactly totalLength − 1 (< totalLength, still
+    // ≥ totalLength − TOP_TRIGGER_M), and LiftPath clamps any query past the
+    // end regardless — cableDistance beyond the path is harmless by design.
     const remaining = lift.path.totalLength - this.playerPathS(lift);
     lift.cableDistance += Math.max(0, remaining - 1);
   }
@@ -261,9 +310,25 @@ export class LiftSystem {
     player.position.y = exit.position.y;
     player.position.z = exit.position.z;
     player.yaw = yaw;
-    player.velocity.x = Math.sin(yaw) * EXIT_SPEED_MS;
+
+    // Exit validation (authoring tolerance): exit spawns are hand-placed and
+    // can bury or float the rider. Probe the real ground below the authored
+    // pose; a mismatch beyond EXIT_Y_TOLERANCE_M snaps the capsule to
+    // ground + clearance (probes are height-bounded — a gross authoring error
+    // stays visible instead of becoming a giant teleport).
+    const ground = this.exitGround(exit.position);
+    if (ground && Math.abs(ground.y - player.position.y) > EXIT_Y_TOLERANCE_M) {
+      player.position.y = ground.y + EXIT_SNAP_CLEARANCE_M;
+    }
+
+    // Flat exits must not push: the exit nudge assumes a slope to slide down,
+    // so on <1° ground (slope = acos of the hit normal) the horizontal push
+    // is zeroed. No valid probe → keep the authored push verbatim.
+    const slopeRad = ground !== null ? Math.acos(Math.min(1, ground.normalY)) : Math.PI / 2;
+    const exitSpeed = slopeRad < EXIT_FLAT_SLOPE_RAD ? 0 : EXIT_SPEED_MS;
+    player.velocity.x = Math.sin(yaw) * exitSpeed;
     player.velocity.y = 0;
-    player.velocity.z = -Math.cos(yaw) * EXIT_SPEED_MS;
+    player.velocity.z = -Math.cos(yaw) * exitSpeed;
     this.physics.setTranslation(this.playerHandle, player.position);
     this.physics.setLinvel(this.playerHandle, player.velocity);
     this.transport.status = 'DISEMBARKING';
@@ -271,6 +336,27 @@ export class LiftSystem {
       liftId: lift.spec.id,
       rideTicks: Math.max(0, tick - lift.rideStartTick),
     });
+  }
+
+  /**
+   * Ground below the exit spawn: downward raycast from +3 m, retrying from
+   * +8/+15 for exits floating above their station. Hits need an
+   * upward-facing normal (normal.y > 0.7 rejects walls). Null when nothing
+   * solid is found — the authored pose is kept as-is then.
+   */
+  private exitGround(position: Vec3): { y: number; normalY: number } | null {
+    for (const above of EXIT_PROBE_HEIGHTS_M) {
+      const hit = this.physics.raycast(
+        { x: position.x, y: position.y + above, z: position.z },
+        DOWN,
+        above + 50,
+        this.playerHandle,
+      );
+      if (hit && hit.normal.y > 0.7) {
+        return { y: position.y + above - hit.distance, normalY: hit.normal.y };
+      }
+    }
+    return null;
   }
 
   /** Arc position of chair k: equally spaced phases over the cable loop. */

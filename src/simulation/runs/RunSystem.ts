@@ -1,5 +1,5 @@
 import type { MountainDefinition, RegionDefinition } from '../mountain/MountainDefinition';
-import { pisteById, regionContains } from '../mountain/MountainDefinition';
+import { pisteById, regionContains, regionContainsY } from '../mountain/MountainDefinition';
 import type { PisteTracking } from '../mountain/PisteTrackingSystem';
 import type { PlayerState } from '../state/PlayerState';
 import type { RunState } from '../state/RunState';
@@ -44,6 +44,10 @@ export class RunSystem {
   /**
    * @param run mutable RunState living in SimulationState (prev/curr share it
    *        logically; scalars are copied by copyState)
+   * @param riding false while the transport owns the body (boarding hold, ON
+   *        LIFT, disembark tick): stats/route pause — a chairlift is not a
+   *        descent — but the run itself stays RUNNING so finishing after the
+   *        dismount still works when geographically valid.
    */
   update(
     run: RunState,
@@ -52,8 +56,9 @@ export class RunSystem {
     tracking: Readonly<PisteTracking>,
     tick: number,
     dt: number,
+    riding = true,
   ): void {
-    if (run.status === 'RUNNING') {
+    if (riding && run.status === 'RUNNING') {
       this.accumulate(run, prev, curr, dt);
       this.route.push(tracking);
     }
@@ -138,7 +143,12 @@ export class RunSystem {
   }
 
   private insideAny(regions: RegionDefinition[], curr: Readonly<PlayerState>): boolean {
-    const { x, z } = curr.position;
-    return regions.some((region) => regionContains(region, x, z));
+    const { x, y, z } = curr.position;
+    // A trigger only fires on real contact: the rider must be grounded, or
+    // (for regions that author an optional Y band) inside that band. Without
+    // it, flying OVER the volume would start/finish a run from the air.
+    return regions.some(
+      (region) => regionContains(region, x, z) && (curr.grounded || regionContainsY(region, y)),
+    );
   }
 }

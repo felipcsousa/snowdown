@@ -48,8 +48,13 @@ export class ChaseCamera {
   private fov = fovCurveKmh(0) * FOV_FRAMING_SCALE;
   private rollDeg = 0;
   private shakeAmp = 0;
+  /** Clock for the deterministic shake oscillation (advances while shaking). */
+  private shakeTime = 0;
   private dip = 0;
   private dipVel = 0;
+  /** Parity flag: the terrain probe runs every 2nd frame, reusing the hit. */
+  private probeFrame = 0;
+  private lastProbeHit: number | null = null;
 
   constructor(aspect: number) {
     // Far 9000: the El Colorado world spans ~4 km (P9); the summit must stay
@@ -58,13 +63,17 @@ export class ChaseCamera {
     this.camera.position.copy(this.pos);
   }
 
-  /** Data-driven impact: shake + landing dip, scaled by vertical impact speed. */
+  /** Impact shake, scaled by vertical impact speed (no dip — see addLandingDip). */
   addImpact(impactSpeedMs: number): void {
     this.shakeAmp = Math.min(
       0.35,
       this.shakeAmp + impactSpeedMs * CAMERA_TUNING.shakeAmpPerImpactMs,
     );
-    this.dipVel += impactSpeedMs * CAMERA_TUNING.dipPerImpactMs * 6;
+  }
+
+  /** Landing dip impulse (downward camera spring), separate from the shake. */
+  addLandingDip(impactSpeedMs: number): void {
+    this.dipVel += impactSpeedMs * CAMERA_TUNING.dipPerLandingMs;
   }
 
   update(dtSecRaw: number, input: CameraFrameInput, probe?: CollisionProbe): void {
@@ -74,13 +83,22 @@ export class ChaseCamera {
     const horizSpeed = Math.hypot(input.velocity.x, input.velocity.z);
 
     // --- follow direction: board yaw blended toward velocity heading ---
+    // Below 0.5 m/s the velocity heading is noise — fall back to board yaw so
+    // the camera stays put at standstill (ski-lift queues, pre-start idles).
     const velHeading =
-      horizSpeed > 0.3 ? Math.atan2(input.velocity.x, -input.velocity.z) : input.yaw;
+      horizSpeed > 0.5 ? Math.atan2(input.velocity.x, -input.velocity.z) : input.yaw;
     const blendW =
       smoothstep(speed, t.velocityBlendStart, t.velocityBlendFull) * t.velocityBlendAmount;
     const heading = lerpAngle(input.yaw, velHeading, blendW);
-    const behindX = -Math.sin(heading) * t.behindDist;
-    const behindZ = Math.cos(heading) * t.behindDist;
+    // Cancel the spring's steady-state follow lag (~2v/ω for critical
+    // damping): without this the lens trails the desired offset by several
+    // metres at cruise speed and the rider shrinks in frame.
+    const followDist = Math.max(
+      t.minFollowDist,
+      t.behindDist - horizSpeed * (2 / Math.sqrt(t.stiffnessH)) * t.speedFollowCompensation,
+    );
+    const behindX = -Math.sin(heading) * followDist;
+    const behindZ = Math.cos(heading) * followDist;
 
     const desired = this.tmpA.set(
       input.position.x + behindX,
@@ -92,6 +110,9 @@ export class ChaseCamera {
     this.integrateAxis(this.pos, this.posVel, desired, t.stiffnessH, t.stiffnessV, dt);
 
     // --- collision avoidance along player→camera ---
+    // Probe cost parity: the raycast runs every 2nd frame; the alternate frame
+    // reuses the last hit distance (camera moves <1 m/frame, so the stale
+    // clamp is visually identical).
     if (probe) {
       const origin: Vec3 = { x: input.position.x, y: input.position.y + 0.5, z: input.position.z };
       const dx = this.pos.x - origin.x;
@@ -100,9 +121,12 @@ export class ChaseCamera {
       const len = Math.hypot(dx, dy, dz);
       if (len > 0.5) {
         const dir: Vec3 = { x: dx / len, y: dy / len, z: dz / len };
-        const hit = probe(origin, dir, len);
-        if (hit !== null) {
-          const keep = Math.max(0.5, hit * t.collisionKeepFraction);
+        this.probeFrame += 1;
+        if (this.probeFrame % 2 === 1) {
+          this.lastProbeHit = probe(origin, dir, len);
+        }
+        if (this.lastProbeHit !== null) {
+          const keep = Math.max(0.5, this.lastProbeHit * t.collisionKeepFraction);
           this.pos.set(origin.x + dir.x * keep, origin.y + dir.y * keep, origin.z + dir.z * keep);
         }
       }
@@ -111,10 +135,24 @@ export class ChaseCamera {
     const minY = input.groundPoint.y + t.groundClearance;
     if (this.pos.y < minY) this.pos.y = minY;
 
+    // Terrain clearance AT the camera's own footprint: on concave slopes the
+    // up-slope terrain behind the rider rises above the spring position and
+    // the camera ends up inside the hill (whiteout of backfaces). A downward
+    // probe at the camera's XZ clamps it above the local ground.
+    if (probe && this.probeFrame % 2 === 0) {
+      const down: Vec3 = { x: 0, y: -1, z: 0 };
+      const above = 60;
+      const camGround = probe({ x: this.pos.x, y: this.pos.y + above, z: this.pos.z }, down, above + 40);
+      if (camGround !== null) {
+        const camGroundY = this.pos.y + above - camGround + t.groundClearance;
+        if (this.pos.y < camGroundY) this.pos.y = camGroundY;
+      }
+    }
+
     // --- look target: position + look-ahead, pulled toward landing when airborne ---
     const la = Math.min(t.lookaheadMaxM, horizSpeed * t.lookaheadSec);
-    const laX = horizSpeed > 0.3 ? (input.velocity.x / horizSpeed) * la : 0;
-    const laZ = horizSpeed > 0.3 ? (input.velocity.z / horizSpeed) * la : 0;
+    const laX = horizSpeed > 0.5 ? (input.velocity.x / horizSpeed) * la : 0;
+    const laZ = horizSpeed > 0.5 ? (input.velocity.z / horizSpeed) * la : 0;
     this.tmpB.set(input.position.x + laX, input.position.y + 1.1, input.position.z + laZ);
     // On steep terrain the flat look-ahead sits ABOVE the line of travel and
     // the player sinks to the bottom of the frame — at speed, aim along the
@@ -144,16 +182,23 @@ export class ChaseCamera {
     // view lag the player's descent and settle on the horizon (see ADR-014).
     this.springUniform(this.look, this.lookVel, this.tmpB, t.lookRate * t.lookRate, dt);
 
-    // --- impact shake (decaying jitter) and landing dip (spring) ---
+    // --- impact shake (deterministic decaying oscillation) and landing dip ---
     this.shakeAmp *= Math.exp(-t.shakeDecay * dt);
+    if (this.shakeAmp < 1e-3) this.shakeAmp = 0; // explicit zero: no idle cost
+    this.shakeTime += this.shakeAmp > 0 ? dt : 0;
     const dipResult = springStep(this.dip, this.dipVel, 0, t.dipStiffness, t.dipDampingRatio, dt);
     this.dip = dipResult.value;
     this.dipVel = dipResult.velocity;
 
+    // Two out-of-phase sines on fixed diagonal axes: fully deterministic (no
+    // per-frame RNG resample) and 0.5-scaled so the peak matches the old
+    // ±amp/2 uniform jitter the tuning was calibrated against.
+    const shakeX = Math.sin(this.shakeTime * 220) * this.shakeAmp * 0.5;
+    const shakeZ = Math.sin(this.shakeTime * 187 + 1.3) * this.shakeAmp * 0.5;
     this.camera.position.set(
-      this.pos.x + (Math.random() - 0.5) * this.shakeAmp,
-      this.pos.y + (Math.random() - 0.5) * this.shakeAmp - Math.max(-0.5, this.dip),
-      this.pos.z + (Math.random() - 0.5) * this.shakeAmp,
+      this.pos.x + shakeX,
+      this.pos.y - Math.max(-0.5, this.dip),
+      this.pos.z + shakeZ,
     );
     this.camera.lookAt(this.look);
 
