@@ -56,8 +56,12 @@ describe('P12.2 — bootstrap port (dream_layout.py × dreamHeight TS)', () => {
     expect(authored(900, -800)).toBeGreaterThan(dreamHeight(900, -800) + 50);
     // South basin closure (moraine) rises well above the pad.
     expect(authored(0, -4870)).toBeGreaterThan(200);
-    // Exterior walls fall off (mesh edge is below the crest line it closes).
-    expect(authored(-1000, -4450)).toBeLessThan(60);
-    expect(authored(1100, -800)).toBeLessThan(authored(900, -800));
+    // P12.2 r4 planform: outside the lobed boundary lies the VALLEY FLOOR
+    // and its foothill fade (never a wall comparable to the massif — the
+    // crest at the same z is ~1180 m).
+    const low = (v: number): boolean => v > 40 && v < 350;
+    expect(low(authored(-1000, -4450))).toBe(true);
+    expect(low(authored(1100, -800))).toBe(true);
+    expect(authored(1100, -800)).toBeLessThan(authored(900, -800) - 500);
   });
 });
