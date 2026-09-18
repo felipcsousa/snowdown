@@ -395,6 +395,17 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
 - [x] Handoff P12.3 no relatório: facetas de meio-alcance (normais suaves = wash uniforme do sol rasante — provado por isolamento de pixel), tint azul da sombra, env ~0, filtro de sombra.
 - Relatório: `docs/P12_4_LIGHTING_ATMOSPHERE_REPORT.md`. Sem merge/push.
 
+### P12.5 — Auditoria de velocidade e percepção de movimento ✅ (main local, sem merge)
+
+- [x] Auditoria completa do pipeline de movimento (unidades SI, interpolação, relógio, escala GLB↔colisor: Δ 6×10⁻⁵ m). Movimento REAL comprovado correto: deslocamento = ∫|v|dt dentro de 2% (headless determinístico) e derivada da posição = física no navegador (17,40 vs 17,39 m/s).
+- [x] `simulationTimeRatio` medido por série de FPS (cruise 60): 1,000 a 30/20/15 FPS e **0,833 a 10 FPS** (cap de 5 substeps = slow-motion documentado; usuário roda a 60 — sem alteração de limites).
+- [x] Causa raiz (Caso C): a compensação de lag da câmera r36 era anulada pelo piso `minFollowDist` acima de ~5,5 m/s → lente a **2,3 + 0,27·v m** do rider (10 m a 90 km/h), encolhendo o rider com a velocidade. Corrigida com **feed-forward** (`pos += posVel·2/ω·0,8`, XZ, pós-mola/pré-sondas): 4,57/5,20/5,87 m @ 30/60/90 km/h.
+- [x] Aproximação de objeto estático medida: taxa = velocidade plena do jogador (ref a 60 m, on-axis e lateral 24,5 m, com projeção em tela). Escala rider visual 2,23 m vs cápsula 1,6 m (nota menor).
+- [x] Hipótese visual (ripple transversal no SnowMaterial) implementada e **revertida por falta de evidência**: A/B pareado por uniform deu +1,7% de fluxo inter-frame (ruído). Sem mudança de arte sem medição.
+- [x] Instrumentação `src/diagnostics/MotionAuditor.ts` gated por `#motionAudit` (amostrador, cruise control diagnóstico, série FPS, objeto de referência, painel + vídeo composto); testes novos `tests/motionAudit.test.ts`; suíte 53/312 ✅ typecheck/lint/build ✅.
+- [x] Judge visual independente do A/B (strips + stills pareados): **SHIP** (9/9/9/10/9) — rider ~1,45× maior, paralaxe clara, zero regressão de material, sem jitter.
+- Relatório: `docs/P12_5_SPEED_MOTION_AUDIT.md`; evidências `.dream-loop/p125-audit/`. Sem merge/push.
+
 ### P12.3 — Snow & Surface Materials ✅ (branch p12.3-snow-materials, sem merge)
 
 - [x] Look dev Blender first sobre o GLB real do DREAM (`tools/blender/dream_materials_lookdev.py` → `assets/mountains/dream/source/dream_materials.blend`): 5 materiais (groomed/natural/compact/rocha/transição), UV `piste_dir` + `matmask`, renders `.dream-loop/materials-r0..r2/`.

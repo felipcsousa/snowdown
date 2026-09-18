@@ -9,6 +9,7 @@ import { detectImpact } from '../render/feedback/feedbackSettings';
 import { PerformanceMonitor } from '../diagnostics/PerformanceMonitor';
 import { DebugOverlay } from '../diagnostics/DebugOverlay';
 import { DebugControls } from '../diagnostics/DebugControls';
+import { MotionAuditor } from '../diagnostics/MotionAuditor';
 import { downloadTelemetryJson } from '../diagnostics/telemetryDownload';
 import { Hud } from '../ui/Hud';
 import { Minimap, type MinimapPath } from '../ui/Minimap';
@@ -73,6 +74,9 @@ export class GameApp {
   private readonly debugOverlay: DebugOverlay;
   private readonly debugControls = new DebugControls();
   private readonly perf = new PerformanceMonitor();
+  /** P12.5 motion audit — constructed ONLY with `#motionAudit` in the hash;
+   *  null in every other session (zero production cost). */
+  private readonly motionAudit: MotionAuditor | null;
   private readonly recorder = new TelemetryRecorder({
     scenario: 'live',
     seed: DEFAULT_SEED,
@@ -138,6 +142,9 @@ export class GameApp {
   constructor(private readonly container: HTMLElement) {
     this.hud = new Hud(container);
     this.debugOverlay = new DebugOverlay(container);
+    this.motionAudit = window.location.hash.includes('motionAudit')
+      ? new MotionAuditor(container)
+      : null;
     this.debugControls.onExportTelemetry = () => downloadTelemetryJson(this.recorder);
     window.addEventListener('keydown', this.onRestartKey);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
@@ -261,6 +268,12 @@ export class GameApp {
       minimap: this.minimap,
       minimapPaths: { pistes: this.minimapPistes, lifts: this.minimapLifts },
     };
+    this.motionAudit?.attach({
+      simulation: this.simulation,
+      physics: this.physics,
+      renderer: this.renderer,
+      clock: this.clock,
+    });
 
     this.lastFrameMs = performance.now();
     this.rafHandle = requestAnimationFrame(this.frame);
@@ -403,6 +416,7 @@ export class GameApp {
     if (this.debugOverlay.isVisible) {
       this.debugOverlay.update(buildDebugRows(hudCtx));
     }
+    this.motionAudit?.frame(nowMs, this.simulation, this.clock, this.renderer, steps, frameDeltaSec);
   };
 
   /** Boarding zones of all lifts, resolved once at start (HUD prompt). */

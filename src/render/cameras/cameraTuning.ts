@@ -104,15 +104,14 @@ export const CAMERA_TUNING = {
   rollRate: 6,
 
   // r36 target-parity framing: rider large in frame like the reference.
-  // The spring's steady-state lag (~2v/ω) stretches the follow at speed, so
-  // speedFollowCompensation cancels it in the desired offset (soft spring
-  // kept) — cruise holds ~behindDist, high speed lets it stretch again.
+  // P12.5: the lag is cancelled by feed-forward in ChaseCamera (the spring
+  // state advances by posVel × 2/ω × this fraction) — the r36 trick of
+  // shortening the desired offset was inert above ~5.5 m/s once minFollowDist
+  // floored it, and the lens trailed by the full ~2v/ω.
   behindDist: 3.5,
   upDist: 1.95,
-  /** Fraction of the follow lag cancelled in the desired offset (0..1). */
+  /** Fraction of the spring follow lag cancelled by feed-forward (0..1). */
   speedFollowCompensation: 0.8,
-  /** Floor for the lag-compensated follow distance (m) — never this close. */
-  minFollowDist: 2.3,
   /** Yaw/velocity blend: above this speed the camera trusts the velocity. */
   velocityBlendStart: 3, // m/s
   velocityBlendFull: 12, // m/s

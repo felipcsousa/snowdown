@@ -90,13 +90,17 @@ export class ChaseCamera {
     const blendW =
       smoothstep(speed, t.velocityBlendStart, t.velocityBlendFull) * t.velocityBlendAmount;
     const heading = lerpAngle(input.yaw, velHeading, blendW);
-    // Cancel the spring's steady-state follow lag (~2v/ω for critical
-    // damping): without this the lens trails the desired offset by several
-    // metres at cruise speed and the rider shrinks in frame.
-    const followDist = Math.max(
-      t.minFollowDist,
-      t.behindDist - horizSpeed * (2 / Math.sqrt(t.stiffnessH)) * t.speedFollowCompensation,
-    );
+    // Cancel the spring's steady-state follow lag where it lives. The r36
+    // approach shortened the desired offset, but minFollowDist floors that
+    // shortening above ~5.5 m/s, so the lens actually trailed the rider by
+    // the FULL lag (~2v/ω) and the framing shrank with speed (P12.5 audit:
+    // camera held 2.3 + 0.27·v m — 10 m at 90 km/h). The lag is cancelled by
+    // FEED-FORWARD instead: after the spring integrates, the position is
+    // advanced by the spring's own tracked velocity × lag fraction, landing
+    // the lens at ~behindDist at every speed. No floor involved; standstill
+    // is untouched (posVel ≈ 0).
+    const followDist = t.behindDist;
+    const lagSec = (2 / Math.sqrt(t.stiffnessH)) * t.speedFollowCompensation;
     const behindX = -Math.sin(heading) * followDist;
     const behindZ = Math.cos(heading) * followDist;
 
@@ -108,6 +112,8 @@ export class ChaseCamera {
 
     // --- critically damped spring; Y uses a softer stiffness (vertical smoothing) ---
     this.integrateAxis(this.pos, this.posVel, desired, t.stiffnessH, t.stiffnessV, dt);
+    this.pos.x += this.posVel.x * lagSec;
+    this.pos.z += this.posVel.z * lagSec;
 
     // --- collision avoidance along player→camera ---
     // Probe cost parity: the raycast runs every 2nd frame; the alternate frame

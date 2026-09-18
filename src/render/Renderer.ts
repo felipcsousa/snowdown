@@ -200,6 +200,17 @@ export class Renderer {
     this.gl.render(this.scene, camera);
   }
 
+  /** Camera currently rendering the frame (chase or F5 overview) — diagnostics
+   *  only (P12.5 motion audit; the HUD camera row reads cameraInfo). */
+  get activeCamera(): THREE.PerspectiveCamera {
+    return this.overviewEnabled && this.overviewCamera ? this.overviewCamera : this.camera.camera;
+  }
+
+  /** Backing canvas — diagnostics capture (P12.5 motion audit video). */
+  get canvas(): HTMLCanvasElement {
+    return this.gl.domElement;
+  }
+
   /** Swaps the primitive rider for the loaded GLB character (low-poly pass). */
   setCharacterModel(model: THREE.Object3D, opts?: { preStanced?: boolean; skinned?: boolean }): void {
     if (opts?.skinned) {
