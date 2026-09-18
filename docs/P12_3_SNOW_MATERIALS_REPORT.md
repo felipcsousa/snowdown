@@ -36,7 +36,7 @@ Parâmetros aprovados (`.dream-loop/materials-r3/params.json`):
 | ROCK | cinza frio 0,352/0,364/0,407, ruído 0,12, roughness 0,88, limiar nz 0,62 banda 0,08 |
 | TRANSITION | mistura neve↔rocha pelo matmask.b + ruído 0,25 |
 
-Renders por cena: `.dream-loop/materials-r0..r2/` (r2 = aprovado).
+Renders aprovados por cena: `.dream-loop/materials-r3/` (as iterações r0–r2 e os rounds intermediários p123-r1–r3 foram removidos no pruning pós-milestone; o antes/depois `p123-base/` ↔ `p123-r4/` e os veredictos `judge-p123-r*.md` preservam o histórico).
 
 ## 3. Implementação Three.js
 
@@ -118,4 +118,4 @@ Sem Tripo AI · sem novos modelos 3D · topologia da montanha intocada · pistas
 - `src/render/mountain/terrainProps.ts` — material/tint das rochas instanciadas
 - `tools/blender/dream_materials_lookdev.py` + `assets/mountains/dream/source/dream_materials.blend`
 - `tests/meshTerrainPisteDir.test.ts`
-- `.dream-loop/capture-p123.py`, `p123-base/`, `p123-r1..r4/`, `materials-r0..r2/`, `judge` no histórico da sessão
+- `.dream-loop/capture-p123.py`, `p123-base/` ↔ `p123-r4/` (antes/depois), `materials-r3/` (look dev aprovado + params.json), `judge-p123-r{1,3,4}.md`
