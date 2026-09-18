@@ -103,15 +103,19 @@ export const CAMERA_TUNING = {
   fovRate: 2.5,
   rollRate: 6,
 
-  // r36 target-parity framing: rider large in frame like the reference.
-  // P12.5: the lag is cancelled by feed-forward in ChaseCamera (the spring
-  // state advances by posVel × 2/ω × this fraction) — the r36 trick of
-  // shortening the desired offset was inert above ~5.5 m/s once minFollowDist
-  // floored it, and the lens trailed by the full ~2v/ω.
-  behindDist: 3.5,
-  upDist: 1.95,
+  // r36 target-parity framing, retuned P12.5 against the reference shot:
+  // rider reads ~42% of frame height at cruise (lente ~3,3 m atrás com 90% do
+  // lag cancelado por feed-forward), horizonte alto com a pista preenchendo a
+  // base do quadro. P12.5: the lag is cancelled by feed-forward in
+  // ChaseCamera (the spring state advances by a low-passed posVel × 2/ω ×
+  // this fraction) — the r36 trick of shortening the desired offset was
+  // inert above ~5.5 m/s once minFollowDist floored it.
+  behindDist: 3.6,
+  upDist: 2.0,
   /** Fraction of the spring follow lag cancelled by feed-forward (0..1). */
-  speedFollowCompensation: 0.8,
+  speedFollowCompensation: 1.0,
+  /** 1/s — low-pass rate of the feed-forward velocity (lens-shake guard). */
+  ffSmoothingRate: 12,
   /** Yaw/velocity blend: above this speed the camera trusts the velocity. */
   velocityBlendStart: 3, // m/s
   velocityBlendFull: 12, // m/s

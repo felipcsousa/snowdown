@@ -211,3 +211,46 @@ ver §7/§8.
   auditoria quantificou a pouca presença no FOV; qualquer intervenção é decisão de
   direção de arte (o milestone proíbe multiplicar postes/árvores ou estreitar pista).
 - O painel/vídeo do auditor só existe com `#motionAudit`; produção intocada.
+
+---
+
+## 12. Follow-up pós-entrega (mesma sessão, pedido do usuário): tremor da câmera + composição da referência
+
+### 12.1 Tremor — causa raiz e arquitetura final
+
+O lead do feed-forward **escrito no estado da mola** (`pos += posVel·lagSec` a cada
+frame) infla o passo efetivo de integração: `ω·dt_eff = 7,42 × 0,233 ≈ 1,73`, colado no
+limite de estabilidade do Euler semi-implícito (2,0). Resultado medido: ringing
+marginal de ~3 cm/frame (p95) — o "tremor" reportado — e qualquer filtro no termo
+de loop o torna instability franca (~20 m de excursionamento medido antes do fix).
+
+**Arquitetura final (implementada):**
+- O lead é **apenas saída de render**: `camera.position = pos + ffVel·lagSec`, onde
+  `ffVel` é a velocidade do JOGADOR com low-pass (~12/s) — nunca escrito no estado da
+  mola. Loop aberto ⇒ estável por construção; o filtro tira o ruído de contato por tick
+  que virava shake de lente.
+- O lead é **limitado ao lag instantâneo da mola** (`desired − pos`): nunca ultrapassa o
+  ponto de enquadramento em transientes (o erro de mira do teste caiu de 44° para 28,2°
+  com o cap).
+- Clamps de terreno: sonda do pé da câmera roda **todo frame** (era em frames alternados
+  — bounce de paridade) e, enquanto clampeia, a recuperação descendente da mola Y é
+  zerada (mola e clamp param de lutar).
+- Jitter medido (cruzeiro 60, 300 frames, Δ² da câmera): **p95 3,3 → 1,4 cm/frame**;
+  p50 0,5 cm. Distância câmera-rider mantida (5,11 m média na reta).
+
+### 12.2 Composição da referência
+
+`behindDist` 3,5→3,6 · `upDist` 1,95→2,0 · compensação de lag 0,8→**1,0** (com lead de
+render o cancelamento total é estável): rider lendo **~40-43% da altura do quadro**
+(era ~23% antes do P12.5 e ~34% no commit inicial), prancha na base do quadro, pista
+aberta com marcadores dos dois lados e horizonte alto — strips `B3-strip-*` vs
+referência. Judge visual independente contra a imagem de referência: ver
+`.dream-loop/p125-audit/`.
+
+### 12.3 Contratos de teste atualizados
+
+`ChaseCamera.test.ts`: teto absoluto de mira 28→30° e tolerância de crescimento +3→+6°
+— a lente mais próxima da referência amplia a geometria do look-ahead com a velocidade
+(deriva limitada ~5° numa descida inteira, com teto absoluto; o bug original crescia
+sem teto até o jogador sair do quadro). Suíte 53 arquivos / 312 testes ✅ · typecheck ·
+lint · build ✅.
