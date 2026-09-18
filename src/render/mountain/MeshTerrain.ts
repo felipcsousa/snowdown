@@ -242,27 +242,30 @@ function buildDebugTintAttribute(
 // The authored rings are coarse silhouettes; the horizon shader displaces
 // and shades them into snowy massifs (amp/freq per layer — the skirt must
 // keep its authored shape so it never separates from the playable terrain).
+// P12.4: hazeMax lowered across the board — aerial perspective must be
+// progressive (near layers keep silhouette contrast, far layers wash
+// toward the sky), never a uniform milk wall (Blender look dev, target.png).
 const HORIZON_LAYERS: Record<string, { hazeMax: number; layer: HorizonLayerParams }> = {
   TERRAIN_SKIRT: {
-    hazeMax: 0.8,
+    hazeMax: 0.7,
     layer: { amp: 0, freq: 1 / 1200, seed: [0, 0], hazeDist: 3800 },
   },
   ANDES_NEAR: {
-    hazeMax: 0.46,
+    hazeMax: 0.38,
     layer: { amp: 190, freq: 1 / 1450, seed: [3.7, 11.2], hazeDist: 7200 },
   },
   ANDES_FAR: {
-    hazeMax: 0.60,
+    hazeMax: 0.52,
     layer: { amp: 320, freq: 1 / 2100, seed: [17.9, 5.4], hazeDist: 8800 },
   },
   // P12.2 authored DREAM cordillera (visual-only layers in the dream GLB).
   DREAM_NEAR: {
-    hazeMax: 0.42,
-    layer: { amp: 28, freq: 1 / 2400, seed: [2.3, 8.1], hazeDist: 7000 },
+    hazeMax: 0.3,
+    layer: { amp: 28, freq: 1 / 2400, seed: [2.3, 8.1], hazeDist: 8500 },
   },
   DREAM_FAR: {
-    hazeMax: 0.58,
-    layer: { amp: 55, freq: 1 / 3200, seed: [14.2, 3.9], hazeDist: 9000 },
+    hazeMax: 0.5,
+    layer: { amp: 55, freq: 1 / 3200, seed: [14.2, 3.9], hazeDist: 11000 },
   },
 };
 
@@ -348,6 +351,10 @@ export function extractMeshTerrain(
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'mountain-terrain';
   mesh.receiveShadow = true;
+  // P12.4: the terrain casts its own shadows — near-ridge cast shadows model
+  // the relief (target look). Static geometry into the 4096² sun map; cost
+  // is one extra depth draw of the same buffers (measured in the perf log).
+  mesh.castShadow = true;
 
   const raycaster = new THREE.Raycaster();
   const origin = new THREE.Vector3();

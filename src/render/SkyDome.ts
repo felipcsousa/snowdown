@@ -8,16 +8,20 @@ import * as THREE from 'three';
  * the Renderer (HORIZON_COLOR).
  */
 
-export const ZENITH_COLOR = new THREE.Color(0x2e6fd0);
-export const MID_COLOR = new THREE.Color(0x5f9ceb);
-export const HORIZON_COLOR = new THREE.Color(0xdcebf7);
-// Sun behind the chase camera (downhill view looks toward −Z, the sun toward
-// +Z with a west tilt like the reference shot): the rider's back reads sunlit
-// orange, near slopes stay lit, and shadows drape down-slope toward the
-// camera. Elevation ≈ 33° keeps the raking light that models corduroy.
-// r38: sun lowered (y 0.55 -> 0.34) — shadows stretch ~1.8x farther across
-// the slope, matching the reference's long morning light.
-export const SUN_DIR = new THREE.Vector3(-0.4, 0.34, 0.72).normalize();
+// r8 judge: zenith lifted from deep indigo to the target's luminous azure.
+export const ZENITH_COLOR = new THREE.Color(0x3b84e3);
+export const MID_COLOR = new THREE.Color(0x6aa9f0);
+// P12.4: horizon clearly BLUE (was near-white 0xdcebf7) — the reference keeps
+// sky saturation down to the mountain silhouette; near-white horizon merged
+// with hazed snow into one white mass (village/overview wash-out).
+export const HORIZON_COLOR = new THREE.Color(0x9fc6ec);
+// P12.4: ONE sun, placed where the approved reference puts it — upper-left
+// of the downhill view (south-west sky, elevation ≈ 29°). The old split
+// (physical sun north for shadows + decorative disc south-west) made scenes
+// B/C contradict themselves: disc on one side, cast shadows on the other.
+// With the sun south-west the disc reads in the hero/summit frames, the
+// village cirque gets warm light, and every shadow agrees with the disc.
+export const SUN_DIR = new THREE.Vector3(-0.58, 0.27, -0.62).normalize();
 
 const VERTEX = /* glsl */ `
   varying vec3 vDir;
@@ -49,19 +53,13 @@ const FRAGMENT = /* glsl */ `
     // Keep the gradient clean; the separate low-poly cloud field supplies
     // discrete white shapes without azimuth-aligned procedural streaks.
 
-    // Sun: hot disc + tight bloom + wide warm haze toward the sun side.
+    // Sun: hot disc + tight bloom + wide warm haze. P12.4: the physical
+    // SUN_DIR is now IN the reference composition (south-west sky), so the
+    // old decorative duplicate glow was removed — one sun owns the sky.
     float sun = max(dot(normalize(vDir), sunDir), 0.0);
-    color += vec3(1.0, 0.97, 0.9) * pow(sun, 1400.0) * 5.0;
-    color += vec3(1.0, 0.9, 0.72) * pow(sun, 70.0) * 0.7;
-    color += vec3(1.0, 0.85, 0.62) * pow(sun, 5.0) * 0.13;
-
-    // Decorative morning glow, fixed top-left of the downhill view (target
-    // composition). Pure sky art — the physical sun/lighting stays on sunDir.
-    vec3 decoDir = normalize(vec3(-0.42, 0.3, -0.82));
-    float deco = max(dot(normalize(vDir), decoDir), 0.0);
-    color += vec3(1.0, 0.98, 0.92) * pow(deco, 1100.0) * 3.4;
-    color += vec3(1.0, 0.96, 0.88) * pow(deco, 90.0) * 0.4;
-    color += vec3(1.0, 0.94, 0.85) * pow(deco, 8.0) * 0.1;
+    color += vec3(1.0, 0.98, 0.94) * pow(sun, 1400.0) * 5.0;
+    color += vec3(1.0, 0.93, 0.8) * pow(sun, 70.0) * 0.5;
+    color += vec3(1.0, 0.89, 0.75) * pow(sun, 5.0) * 0.08;
     gl_FragColor = vec4(color, 1.0);
   }
 `;

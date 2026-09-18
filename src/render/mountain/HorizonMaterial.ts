@@ -83,10 +83,14 @@ const FRAGMENT = /* glsl */ `
     float heightT = clamp((vWorldPos.y - 150.0) / 900.0, 0.0, 1.0);
     vec3 air = mix(hazeColor, mix(hazeColor, zenithColor, 0.5), heightT * 0.45);
     float t = clamp(1.0 - exp(-dist / uHazeDist), 0.0, hazeMax);
-    float elevation = (vWorldPos.y - cameraPos.y) / max(dist, 1.0);
-    float valley = 1.0 - smoothstep(-0.12, 0.10, elevation);
+    // P12.4: the valley-air fade is WORLD-HEIGHT based (rings' feet melt
+    // into the valley, summits stay crisp) AND camera-altitude attenuated —
+    // from the F5 overview (high camera) the boost dissolved the massif
+    // into milk, so it fades out as the camera climbs.
+    float valley = (1.0 - smoothstep(150.0, 1000.0, vWorldPos.y))
+      * (1.0 - smoothstep(1200.0, 3200.0, cameraPos.y));
     if (uAmp > 0.5) {
-      t = mix(t, max(t, 0.86), valley * 0.65);
+      t = mix(t, max(t, 0.68), valley * 0.55);
       air = mix(air, hazeColor, valley);
     }
 
@@ -104,20 +108,26 @@ const FRAGMENT = /* glsl */ `
     }
 
     // --- sunlit snow vs blue shadow, rock in the steep couloirs ---
+    // P12.4: sharper sun/shade split so distant massifs read as blue-shadowed
+    // ridges against snow-lit faces (the reference's layered cordillera).
     float lambert = clamp(dot(n, sunDir), 0.0, 1.0);
-    float light = smoothstep(0.12, 0.82, lambert);
-    vec3 snow = mix(vec3(0.30, 0.41, 0.60), vec3(1.0, 0.99, 0.965), light);
+    float light = smoothstep(0.18, 0.9, lambert);
+    vec3 snow = mix(vec3(0.27, 0.38, 0.57), vec3(1.0, 0.99, 0.965), light);
     float slope = 1.0 - n.y;
     float rockMask = smoothstep(0.16, 0.4, slope) * (0.45 + 0.55 * rockNoise);
     vec3 body = mix(snow, vec3(0.3, 0.262, 0.228), rockMask * 0.75);
 
     // --- aerial perspective (per-layer density) ---
     // Fade the foot of each ring into valley air, not its entire silhouette.
-    // The undisplaced skirt uses the same depth ramp/color as terrain fog.
+    // The undisplaced skirt uses the same depth ramp/color as terrain fog
+    // (P12.4: chase fog 800/9500 — LightingSetup CHASE_FOG_*).
     if (uAmp <= 0.5) {
-      t = smoothstep(650.0, 7200.0, -(viewMatrix * vec4(vWorldPos, 1.0)).z);
+      t = smoothstep(750.0, 5200.0, -(viewMatrix * vec4(vWorldPos, 1.0)).z);
       air = hazeColor;
     }
+    // Dither kills the concentric banding of the haze ramps on smooth
+    // gradients (visible as contour rings in the overview's fog sea).
+    t = clamp(t + (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.05, 0.0, 1.0);
     body = mix(body, air, t);
 
     // warm atmospheric glow on the sun-facing side

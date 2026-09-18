@@ -13,7 +13,8 @@ import type { MeshTerrain } from './mountain/MeshTerrain';
 import { SnowboarderAvatar } from './objects/SnowboarderAvatar';
 import { ChaseCamera, type CollisionProbe } from './cameras/ChaseCamera';
 import { DebugGizmos, type DebugGizmoData, type DebugGizmoToggles } from './debug/DebugGizmos';
-import { addSky, HORIZON_COLOR, SUN_DIR, type Sky } from './SkyDome';
+import { addSky, type Sky } from './SkyDome';
+import { setupLighting, sunOffset } from './LightingSetup';
 import { FogRestore } from './fogRestore';
 import { updateHorizonMaterials } from './mountain/HorizonMaterial';
 import { buildPisteMarkers } from './mountain/PisteMarkers';
@@ -90,7 +91,6 @@ export class Renderer {
 
     this.gl.shadowMap.enabled = true;
     this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.gl.toneMapping = THREE.ACESFilmicToneMapping;
 
     this.gl.domElement.style.display = 'block';
     this.gl.domElement.style.width = '100%';
@@ -98,53 +98,18 @@ export class Renderer {
     container.appendChild(this.gl.domElement);
 
     // Cena: céu alpino (domo + env map gerado do gradiente), névoa casada com
-    // o horizonte (P10), mundo de 4 km do El Colorado (P9), luzes, avatar.
-    // Keep sun/exposure fixed; indirect sky and snow bounce keep occluded
-    // snow blue-white instead of charcoal without flattening cast shadows.
-    this.scene.fog = new THREE.Fog(HORIZON_COLOR.getHex(), 650, 7200);
-    this.fogRestore = new FogRestore(this.scene.fog as THREE.Fog);
-    // r41: ambient pulled down (env 0.62->0.52, hemi 1.55->1.2) so occluded
-    // faces model against the lit slope; SnowMaterial lifts the albedo to
-    // keep sunlit snow high-key.
-    this.scene.environmentIntensity = 0.52;
-
-    // Snow reflects a bright, cool sky even in full sun occlusion; lift the
-    // indirect floor, not exposure (sunlit highlights keep their headroom).
-    const hemi = new THREE.HemisphereLight(0xd6e7ff, 0xb9cee8, 1.2);
-    this.scene.add(hemi);
-
-    this.sun = new THREE.DirectionalLight(0xfff0d8, 2.75);
-    this.sun.castShadow = true;
-    // r40: full shadow strength — occluded faces must model against the lit
-    // slope like the reference (0.88 washed the relief out).
-    this.sun.shadow.intensity = 1.0;
-    this.sun.shadow.mapSize.set(4096, 4096);
-    // r36: the shadow volume follows the player but must cover the WHOLE
-    // visible slope (~340 m each way) — the target look is long shadows
-    // modeling the entire face, not a crisp 170 m patch on paper snow.
-    // 4096² over 680 m ≈ 6 texels/m: soft alpine shadows at PCFSoft quality.
-    this.sun.shadow.camera.near = 20;
-    this.sun.shadow.camera.far = 1200;
-    this.sun.shadow.camera.left = -340;
-    this.sun.shadow.camera.right = 340;
-    this.sun.shadow.camera.top = 340;
-    this.sun.shadow.camera.bottom = -340;
-    this.sun.shadow.bias = -0.00015;
-    // ~2 shadow texels in world units: suppress grazing-angle acne without
-    // a large depth bias that detaches tower/board contact shadows.
-    this.sun.shadow.normalBias = 0.25;
-    this.sun.shadow.camera.updateProjectionMatrix();
-    this.scene.add(this.sun);
-    this.scene.add(this.sun.target);
+    // o horizonte, luzes e exposição vivem em LightingSetup (P12.4) — o
+    // renderer só guarda o sol para o follow por quadro.
+    const rig = setupLighting(this.scene, this.gl);
+    this.sun = rig.sun;
+    this.fogRestore = new FogRestore(rig.fog);
 
     // Sol no céu NORTE (hemisfério sul — El Colorado/Chile): sombras caem
     // para o sul, legíveis na descida da câmera chase.
-    this.sunOffset.copy(SUN_DIR).multiplyScalar(160);
+    this.sunOffset.copy(sunOffset());
 
     this.sky = addSky(this.scene, this.gl);
     this.scene.add(this.spray.points);
-
-    this.gl.toneMappingExposure = 1.03;
 
     this.avatar = new SnowboarderAvatar();
     this.scene.add(this.avatar.object);

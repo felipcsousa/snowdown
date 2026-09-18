@@ -45,8 +45,9 @@ export function buildPisteMarkers(
 
   const poles = new THREE.InstancedMesh(poleGeo, poleMat, MAX_INSTANCES);
   const discs = new THREE.InstancedMesh(discGeo, discMat, MAX_INSTANCES);
-  // No pole shadows: 1600 thin casters in the 2048 sun map cost far more than
-  // they add (the discs — the visible part — are kept shadow-free anyway).
+  // P12.4: pole shadows are back — one instanced draw into the 4096² sun
+  // map; the reference lines its runs with visible marker shadows.
+  poles.castShadow = true;
   poles.frustumCulled = false;
   discs.frustumCulled = false;
 

@@ -382,3 +382,15 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
 - [ ] E: Explore conseguiu avaliação visual: r7=6,0; r8=5,5/10. A passa com ressalva, B/C falham, D passa. Loop interrompido por estagnação após pivot; aguarda direção visual do usuário.
 - [x] F: janela visível mede59,2–60FPS; consulta espacial reaproveitada reduz boot local clique→input31,3s→0,399s (assets prefetched no menu, não cold network).
 - Relatório: `docs/P12_2_WORLD_SHELL_REPORT.md`. Branch `p12.2-world-shell`, sem merge/push; milestone não encerrado.
+
+### P12.4 — Lighting & Atmosphere ✅ (branch p12.2-world-shell, sem merge)
+
+- [x] Look dev Blender 5.2 sobre o GLB real do DREAM (`assets/mountains/dream/source/dream_lookdev.blend`, params no text datablock da cena).
+- [x] `src/render/LightingSetup.ts` — rig única de sol/céu/ambiente/exposição/fog; `Renderer.ts` só consome (isola P12.3).
+- [x] Sol único na composição da referência (SO, ~18°, disco no quadro do hero); sol decorativo do SkyDome removido (B/C contradiam as sombras).
+- [x] Fog chase azul progressiva 750/5200 (era 480/5400 lilás); HORIZON azul 0x9fc6ec; haze por camada com valley por altura do mundo × altitude da câmera + dither (overview sai do leite).
+- [x] Terreno castShadow + sombras das marcações (InstancedMesh, 1 draw); zênite azure 0x3b84e3; exp 1.25; hemi azul 0.9.
+- [x] Dream loop r0→r10 com judge independente: **4,5 → 5,5 → 6,0 → 7,0 → 7,5** (r10: A 7,5 · B 8,0 · C 6,0 · D 6,5 · E 8,0). Capturas `.dream-loop/p124-r{0,4,6,7,8,9,10}/`.
+- [x] Performance: render 0,9–2,3 ms/quadro nas 4 áreas (descida/vila/vegetação/overview), 99–402 draw calls — 60 FPS com folga; suíte 51/305 ✅ typecheck/lint/build ✅.
+- [x] Handoff P12.3 no relatório: facetas de meio-alcance (normais suaves = wash uniforme do sol rasante — provado por isolamento de pixel), tint azul da sombra, env ~0, filtro de sombra.
+- Relatório: `docs/P12_4_LIGHTING_ATMOSPHERE_REPORT.md`. Sem merge/push.

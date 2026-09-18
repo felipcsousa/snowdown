@@ -138,9 +138,10 @@ export async function buildDreamBundle(options: DreamBundleOptions): Promise<Mou
     attach(renderer, chairCountOf) {
       renderer.addMeshMountainWorld(meshTerrain, definition, chairCountOf);
       if (dressing) renderer.addObject(dressing);
-      // Intermediate mist band (P11): closes the view in so the run reads as
-      // high alpine; the overview key still pushes the fog out to 16 km.
-      renderer.setFogRange(480, 5400);
+      // P12.4: clean alpine air (look dev aprovado) — a perspectiva aérea
+      // progressiva é trabalho dos layers do horizonte; a névoa do gameplay
+      // só fecha o fundo. O F5 continua empurrando para 16 km (FogRestore).
+      renderer.setFogRange(1400, 12000);
     },
   };
 }
