@@ -23,6 +23,12 @@ import type {
 
 const ID_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/;
 
+/** Display names per exported mountain id (the JSONs carry only the id). */
+const MOUNTAIN_NAMES: Record<string, string> = {
+  'el-colorado': 'El Colorado (blockout)',
+  dream: 'DREAM Alpine Resort',
+};
+
 /** "LIFT_la_liebre" -> "lift-la-liebre" (deterministic, order-independent). */
 export function normalizeObjectId(blenderName: string): string {
   if (!ID_PATTERN.test(blenderName)) {
@@ -179,7 +185,7 @@ export function buildMountainDefinition(
 
   return {
     id: source.mountainId,
-    name: 'El Colorado (blockout)',
+    name: MOUNTAIN_NAMES[source.mountainId] ?? source.mountainId,
     spawnPoints,
     pistes: pisteDefinitions,
     lifts: liftDefinitions,

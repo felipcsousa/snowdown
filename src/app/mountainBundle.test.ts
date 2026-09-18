@@ -100,5 +100,5 @@ describe('MountainBundle — dream (a montanha do jogo)', () => {
       'STG:dream-await-library',
       'STG:dream-dressing',
     ]);
-  });
+  }, 60_000);
 });

@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import type { Group as ThreeGroup } from 'three';
-import { BASE_PAD, dreamCenterX, dreamGroomWeight, dreamHash, dreamHeight } from '../../../simulation/mountain/dream/dreamMountain';
+import { BASE_PAD, dreamCenterX, dreamGroomWeight, dreamHash } from '../../../simulation/mountain/dream/dreamMountain';
 
 /**
  * Instantiates the Blender-authored dream asset library (r9 hybrid pipeline)
- * at the procedural layout positions. Layout lives 100% in code — the library
- * only supplies the mesh shapes, so seating via dreamHeight stays exact.
+ * at the layout positions. P12.2: the terrain is the authored GLB, so Y
+ * seating is injected by the bundle as a surface query (load-time raycast on
+ * TERRAIN_GAME); the XZ layout and the groom filter keep using the frozen
+ * lane geometry (identical centerlines).
  *
  * P11 (user call): the whole village sits on the FLAT BASE PAD — houses on
  * descent shoulders sank into the snow and rode uneven. The descent keeps
@@ -15,10 +17,12 @@ import { BASE_PAD, dreamCenterX, dreamGroomWeight, dreamHash, dreamHeight } from
 const VARIANTS = ['VILLAGE_A', 'VILLAGE_B', 'VILLAGE_C', 'VILLAGE_D', 'VILLAGE_E', 'VILLAGE_F'] as const;
 const PINES = ['PINE_A', 'PINE_B', 'PINE_C'] as const;
 
+export type DreamSurfaceY = (x: number, z: number) => number;
+
 interface PinePlacement { x: number; y: number; z: number; yaw: number; scale: number }
 
 /** Conifer shoulder clusters (deterministic, groom-filtered). */
-function pinePlacements(): PinePlacement[] {
+function pinePlacements(surfaceY: DreamSurfaceY): PinePlacement[] {
   const placements: PinePlacement[] = [];
   // r40: doubled cluster counts (28-30 -> 56-60) — the reference slopes are
   // densely forested right up to the groom edge.
@@ -38,7 +42,7 @@ function pinePlacements(): PinePlacement[] {
       if (dreamGroomWeight(x, z) > 0.05) continue;
       placements.push({
         x, z,
-        y: dreamHeight(x, z),
+        y: surfaceY(x, z),
         yaw: dreamHash(key, key * 2.2) * Math.PI * 2,
         scale: 0.75 + dreamHash(key * 9.4, 3.1) * 0.9,
       });
@@ -47,7 +51,7 @@ function pinePlacements(): PinePlacement[] {
   return placements;
 }
 
-export function buildDreamDressing(library: ThreeGroup): ThreeGroup {
+export function buildDreamDressing(library: ThreeGroup, surfaceY: DreamSurfaceY): ThreeGroup {
   const group = new THREE.Group();
   group.name = 'DREAM_DRESSING';
   const template = (name: string): THREE.Object3D => {
@@ -57,7 +61,7 @@ export function buildDreamDressing(library: ThreeGroup): ThreeGroup {
   };
   /** Seat a template base 25 cm into the (flat) pad snow. */
   const seat = (part: THREE.Object3D, x: number, z: number): void => {
-    part.position.set(x, dreamHeight(x, z) - 0.25, z);
+    part.position.set(x, surfaceY(x, z) - 0.25, z);
   };
 
   // --- base village: 48 houses in two rows flanking the finish run ----------
@@ -122,7 +126,7 @@ export function buildDreamDressing(library: ThreeGroup): ThreeGroup {
 
   // --- summit landmark ------------------------------------------------------
   const summit = template('SUMMIT_STATION').clone();
-  summit.position.set(0, dreamHeight(0, 25) + 0.5, 25);
+  summit.position.set(0, surfaceY(0, 25) + 0.5, 25);
   group.add(summit);
 
   // Anchor lodge: the quarter's biggest building, west row mid-point facing
@@ -132,12 +136,12 @@ export function buildDreamDressing(library: ThreeGroup): ThreeGroup {
   const ax = BASE_PAD.xCenter - 130;
   anchor.scale.setScalar(1.5);
   anchor.rotation.y = Math.PI / 2;
-  anchor.position.set(ax, dreamHeight(ax, az) - 0.4, az);
+  anchor.position.set(ax, surfaceY(ax, az) - 0.4, az);
   group.add(anchor);
   const anchorRoof = template('VILLAGE_A_roof').clone();
   anchorRoof.scale.setScalar(1.5);
   anchorRoof.rotation.y = Math.PI / 4 + Math.PI / 2;
-  anchorRoof.position.set(ax, dreamHeight(ax, az) - 0.4, az);
+  anchorRoof.position.set(ax, surfaceY(ax, az) - 0.4, az);
   group.add(anchorRoof);
   const caps = template('SUMMIT_CAPS').clone();
   caps.position.copy(summit.position);
@@ -149,14 +153,14 @@ export function buildDreamDressing(library: ThreeGroup): ThreeGroup {
   const tz = -4475;
   for (const name of ['SUMMIT_STATION', 'SUMMIT_CAPS']) {
     const part = template(name).clone();
-    part.position.set(tx, dreamHeight(tx, tz) + 0.2, tz);
+    part.position.set(tx, surfaceY(tx, tz) + 0.2, tz);
     part.scale.setScalar(1.15);
     part.rotation.y = Math.PI / 2;
     group.add(part);
   }
 
   // --- conifer clusters (library pines via InstancedMesh) -------------------
-  const placements = pinePlacements();
+  const placements = pinePlacements(surfaceY);
   const perVariant = PINES.map(() => [] as PinePlacement[]);
   placements.forEach((pl, i) => perVariant[i % PINES.length]!.push(pl));
   PINES.forEach((name, v) => {

@@ -255,6 +255,15 @@ const HORIZON_LAYERS: Record<string, { hazeMax: number; layer: HorizonLayerParam
     hazeMax: 0.60,
     layer: { amp: 320, freq: 1 / 2100, seed: [17.9, 5.4], hazeDist: 8800 },
   },
+  // P12.2 authored DREAM cordillera (visual-only layers in the dream GLB).
+  DREAM_NEAR: {
+    hazeMax: 0.42,
+    layer: { amp: 70, freq: 1 / 1500, seed: [2.3, 8.1], hazeDist: 7000 },
+  },
+  DREAM_FAR: {
+    hazeMax: 0.58,
+    layer: { amp: 130, freq: 1 / 2200, seed: [14.2, 3.9], hazeDist: 9000 },
+  },
 };
 
 function buildHorizon(gltfScene: THREE.Group): {

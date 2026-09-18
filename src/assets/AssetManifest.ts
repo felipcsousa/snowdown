@@ -63,6 +63,36 @@ export const elColoradoManifest: readonly AssetEntry[] = [
   },
 ];
 
+/**
+ * DREAM authored mountain (P12.2): the Blender-exported definitive terrain
+ * (TERRAIN_GAME + skirt + DREAM_NEAR/FAR horizon layers) and its three
+ * metadata files — the same contract as El Colorado's bundle.
+ */
+export const DREAM_MOUNTAIN_DIR = 'assets/mountains/dream';
+
+export const dreamMountainManifest: readonly AssetEntry[] = [
+  {
+    id: 'mountain-dream-terrain',
+    type: 'glb',
+    url: `${DREAM_MOUNTAIN_DIR}/terrain.glb`,
+  },
+  {
+    id: 'mountain-dream-pistes',
+    type: 'json',
+    url: `${DREAM_MOUNTAIN_DIR}/pistes.json`,
+  },
+  {
+    id: 'mountain-dream-lifts',
+    type: 'json',
+    url: `${DREAM_MOUNTAIN_DIR}/lifts.json`,
+  },
+  {
+    id: 'mountain-dream-gameplay',
+    type: 'json',
+    url: `${DREAM_MOUNTAIN_DIR}/gameplay.json`,
+  },
+];
+
 /** Path (relative to base) of the Blender-authored DREAM asset library. */
 export const DREAM_ASSET_DIR = 'assets/dream';
 

@@ -2,12 +2,14 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { LiftDefinition } from '../../simulation/mountain/MountainDefinition';
 import type { ChairPose } from '../../simulation/mountain/LiftSystem';
+import { towerIndicesAlong } from '../../simulation/mountain/LiftPath';
 
 /**
  * Chairlift visuals (P7 §17, dream-loop fidelity pass): cable polyline,
- * dark-steel pylons with orange base pads at interior path waypoints, station
- * boxes and one InstancedMesh of chairs synced to the simulation's chair
- * poses. The PATH is the data; this is just a view.
+ * dark-steel pylons with orange base pads at TOWER waypoints (~110 m spacing
+ * along the resampled path, P12.2), station boxes and one InstancedMesh of
+ * chairs synced to the simulation's chair poses. The PATH is the data; this
+ * is just a view.
  *
  * Perf: all towers of a lift are merged into ~5 meshes keyed by material
  * (vs 9 meshes per tower before) — shadow casting survives only on the merged
@@ -59,15 +61,18 @@ export class LiftVisuals {
     }
     this.chairCentroid.set(cx / lift.path.length, cy / lift.path.length, cz / lift.path.length);
 
-    // --- cabo (polilinha densificada, com catenária entre torres) ---
+    // --- cabo (polilinha densificada, com catenária entre TORRES) ---
+    // The exported path is dense (14 m); the catenary sag spans tower gaps
+    // (~110 m), with the cable anchored at every tower top.
+    const towerIdx = towerIndicesAlong(lift.path.length);
     const cablePoints: THREE.Vector3[] = [];
-    for (let i = 0; i < lift.path.length - 1; i++) {
-      const a = lift.path[i]!;
-      const b = lift.path[i + 1]!;
-      const len = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
-      const steps = Math.max(1, Math.round(len / 8));
+    const addCableSpan = (from: number, to: number): void => {
+      const a = lift.path[from]!;
+      const b = lift.path[to]!;
+      const span = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+      const steps = Math.max(1, Math.round(span / 8));
       // real haul ropes sag between towers; cap so short hops stay taut
-      const sag = Math.min(5.0, len * 0.02);
+      const sag = Math.min(5.0, span * 0.02);
       for (let s = 0; s < steps; s++) {
         const t = s / steps;
         const bow = 4.0 * t * (1.0 - t); // parabola, 0 at towers
@@ -79,7 +84,11 @@ export class LiftVisuals {
           ),
         );
       }
+    };
+    for (let k = 0; k < towerIdx.length; k++) {
+      addCableSpan(k === 0 ? 0 : towerIdx[k - 1]!, towerIdx[k]!);
     }
+    addCableSpan(towerIdx[towerIdx.length - 1] ?? 0, lift.path.length - 1);
     const last = lift.path[lift.path.length - 1]!;
     cablePoints.push(new THREE.Vector3(last.x, last.y, last.z));
     const cableGeo = new THREE.BufferGeometry().setFromPoints(cablePoints);
@@ -150,13 +159,13 @@ export class LiftVisuals {
       partMatrix.compose(partPos, partQuat, partScale);
       towerParts[slot].push(geo.clone().applyMatrix4(partMatrix));
     };
-    for (let i = 1; i < lift.path.length - 1; i++) {
-      const p = lift.path[i]!;
+    for (const idx of towerIdx) {
+      const p = lift.path[idx]!;
       const ground = this.groundY(p.x, p.z);
       const height = p.y - ground;
       if (height <= 0.5) continue;
-      const prev = lift.path[i - 1]!;
-      const next = lift.path[i + 1]!;
+      const prev = lift.path[Math.max(0, idx - 2)]!;
+      const next = lift.path[Math.min(lift.path.length - 1, idx + 2)]!;
       const yaw = Math.atan2(next.x - prev.x, next.z - prev.z);
       const barYaw = yaw + Math.PI / 2;
       // foot + orange protective pad around the column base (operational areas)

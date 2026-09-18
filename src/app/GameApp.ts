@@ -26,10 +26,7 @@ import { Simulation } from '../simulation/Simulation';
 import { SimulationClock } from '../simulation/SimulationClock';
 import { TelemetryRecorder } from '../simulation/telemetry/TelemetryRecorder';
 import { desiredDirection, type InputSnapshot } from '../simulation/state/InputSnapshot';
-import {
-  buildDreamTerrain,
-  type DreamMountainSource,
-} from '../simulation/mountain/dream/dreamMountain';
+import type { DreamMountainSource } from '../simulation/mountain/dream/dreamMountain';
 import type { Group as ThreeGroup } from 'three';
 import {
   regionById,
@@ -42,7 +39,7 @@ import {
   type HudViewContext,
 } from '../ui/hudViewModel';
 import { buildGrayboxBundle } from './grayboxBundle';
-import { buildDreamBundle } from './dreamBundle';
+import { buildDreamBundle, loadDreamMountainSource } from './dreamBundle';
 import { MountainSession } from '../simulation/session/MountainSession';
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
 import { AssetManager } from '../assets/AssetManager';
@@ -111,11 +108,12 @@ export class GameApp {
   private modeMenu: ModeMenu | null = null;
   private runStarted = false;
   /** DREAM preload, single-flight (P12.1 D): the menu warm-up and the game
-   *  start share ONE operation per resource — concurrent double loads of the
-   *  same GLB are impossible, and a rejected attempt clears the cache so a
-   *  later call retries instead of replaying the failure forever. */
+   *  start share ONE operation per resource — concurrent double loads of
+   *  the same GLB are impossible, and a rejected attempt clears the cache so
+   *  a later call retries instead of replaying the failure forever. P12.2:
+   *  the source is the Blender-authored GLB bundle (loadDreamMountainSource). */
   private readonly dreamTerrainOnce = createSingleFlightLoader(
-    async (): Promise<DreamMountainSource> => buildDreamTerrain(),
+    async (): Promise<DreamMountainSource> => loadDreamMountainSource(),
   );
   private readonly dreamLibraryOnce = createSingleFlightLoader(
     (): Promise<ThreeGroup> => this.loadDreamLibrary(),

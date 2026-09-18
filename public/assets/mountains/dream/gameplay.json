@@ -1,0 +1,223 @@
+{
+  "coordinate_system": "blender-z-up",
+  "mountain": "dream",
+  "regions": [
+    {
+      "id": "LIFT_BOARD_main",
+      "kind": "lift-boarding",
+      "position": [
+        -195.0,
+        4460.0,
+        151.2
+      ],
+      "radius": 24.0
+    },
+    {
+      "id": "LIFT_BOARD_pinguino",
+      "kind": "lift-boarding",
+      "position": [
+        -420.0,
+        4380.0,
+        151.2
+      ],
+      "radius": 24.0
+    },
+    {
+      "id": "LIFT_BOARD_village",
+      "kind": "lift-boarding",
+      "position": [
+        430.0,
+        2620.0,
+        753.427
+      ],
+      "radius": 24.0
+    },
+    {
+      "id": "RUN_FINISH_main",
+      "kind": "run-finish",
+      "position": [
+        0.0,
+        4400.0,
+        151.2
+      ],
+      "radius": 38.0
+    },
+    {
+      "id": "RUN_FINISH_mirador",
+      "kind": "run-finish",
+      "position": [
+        660.0,
+        4020.0,
+        228.302
+      ],
+      "radius": 42.0
+    },
+    {
+      "id": "RUN_FINISH_pinguino",
+      "kind": "run-finish",
+      "position": [
+        -284.0,
+        4130.0,
+        184.817
+      ],
+      "radius": 42.0
+    },
+    {
+      "id": "RUN_FINISH_zorros",
+      "kind": "run-finish",
+      "position": [
+        -490.0,
+        4330.0,
+        151.2
+      ],
+      "radius": 42.0
+    },
+    {
+      "finish_region_ids": [
+        "RUN_FINISH_main"
+      ],
+      "id": "RUN_START_main",
+      "kind": "run-start",
+      "position": [
+        2.017,
+        65.0,
+        1407.083
+      ],
+      "radius": 29.0
+    },
+    {
+      "finish_region_ids": [
+        "RUN_FINISH_mirador"
+      ],
+      "id": "RUN_START_mirador",
+      "kind": "run-start",
+      "position": [
+        584.0,
+        540.0,
+        1262.481
+      ],
+      "radius": 30.0
+    },
+    {
+      "finish_region_ids": [
+        "RUN_FINISH_pinguino"
+      ],
+      "id": "RUN_START_pinguino",
+      "kind": "run-start",
+      "position": [
+        -346.0,
+        440.0,
+        1290.161
+      ],
+      "radius": 30.0
+    },
+    {
+      "finish_region_ids": [
+        "RUN_FINISH_zorros"
+      ],
+      "id": "RUN_START_zorros",
+      "kind": "run-start",
+      "position": [
+        -556.0,
+        540.0,
+        1261.7
+      ],
+      "radius": 30.0
+    }
+  ],
+  "signs": [
+    {
+      "difficulty": "blue",
+      "id": "SIGN_dream_s",
+      "label": "DREAM S",
+      "position": [
+        -34.0,
+        35.0,
+        1417.106
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "difficulty": "green",
+      "id": "SIGN_mirador",
+      "label": "MIRADOR",
+      "position": [
+        545.0,
+        520.0,
+        1267.591
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "difficulty": "green",
+      "id": "SIGN_pinguino",
+      "label": "PINGUINO-ZORROS",
+      "position": [
+        -380.0,
+        425.0,
+        1294.481
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "difficulty": "blue",
+      "id": "SIGN_village",
+      "label": "VILLAGE",
+      "position": [
+        20.0,
+        4180.0,
+        160.716
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "difficulty": "green",
+      "id": "SIGN_zorros",
+      "label": "ZORROS",
+      "position": [
+        -590.0,
+        520.0,
+        1267.809
+      ],
+      "yaw_deg": 0.0
+    }
+  ],
+  "spawns": [
+    {
+      "id": "LIFT_EXIT_main",
+      "position": [
+        -295.0,
+        -15.0,
+        1475.387
+      ],
+      "yaw_deg": -90.0
+    },
+    {
+      "id": "LIFT_EXIT_pinguino",
+      "position": [
+        -430.0,
+        410.0,
+        1290.512
+      ],
+      "yaw_deg": 0.0
+    },
+    {
+      "id": "LIFT_EXIT_village",
+      "position": [
+        400.0,
+        220.0,
+        1362.762
+      ],
+      "yaw_deg": 90.0
+    },
+    {
+      "id": "SPAWN_summit_plaza",
+      "position": [
+        0.0,
+        20.0,
+        1422.122
+      ],
+      "yaw_deg": 0.0
+    }
+  ]
+}

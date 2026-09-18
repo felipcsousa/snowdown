@@ -19,11 +19,11 @@ import {
  */
 
 const ALL_PISTES = [
-  'dream-main',
-  'dream-village',
-  'dream-pinguino',
-  'dream-zorros',
-  'dream-mirador',
+  'piste-dream-main',
+  'piste-dream-village',
+  'piste-dream-pinguino',
+  'piste-dream-zorros',
+  'piste-dream-mirador',
 ] as const;
 
 let content: DreamContent;
@@ -97,7 +97,7 @@ describe('P12.2 Fase B — grafo de conectividade do resort', () => {
   });
 
   it('P12.2 B: embarque do Pinguino Express fica no piso drenado da bacia (≈150 m)', () => {
-    const boarding = content.definition.regions.find((r) => r.id === 'dream-boarding-3')!;
+    const boarding = content.definition.regions.find((r) => r.id === 'lift-board-pinguino')!;
     const ground = content.terrain.groundYAt(boarding.position.x, boarding.position.z);
     // Pad level — the old site sat ~70 m up the runout ramp (impossible climb
     // from every finish drain).

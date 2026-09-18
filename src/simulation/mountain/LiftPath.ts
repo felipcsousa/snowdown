@@ -1,6 +1,21 @@
 import type { Vec3 } from '../state/Vec3';
 
 /**
+ * Interior path indices where lift TOWERS live. The exporter resamples lift
+ * paths at ~14 m for cable fidelity, but real chairlifts space towers
+ * ~110 m — every consumer (visuals, obstacle colliders) picks towers through
+ * this helper so both agree (P12.2).
+ */
+export function towerIndicesAlong(pathLength: number, spacingM = 110): number[] {
+  const samplesPerTower = Math.max(1, Math.round(spacingM / 14));
+  const indices: number[] = [];
+  for (let i = 1; i < pathLength - 1; i += samplesPerTower) {
+    indices.push(i);
+  }
+  return indices;
+}
+
+/**
  * Arc-length parametrized polyline (P7 §16). The lift `path` from the
  * MountainDefinition is geometry-independent data; from the Blender pipeline
  * it will come from a `LIFT_<id>` curve resampled to points.

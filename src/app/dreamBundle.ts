@@ -1,32 +1,57 @@
 import * as THREE from 'three';
 import type { Group as ThreeGroup } from 'three';
-import {
-  buildDreamPeaks,
-  dreamHeight,
-  type DreamMountainSource,
-} from '../simulation/mountain/dream/dreamMountain';
+import type { DreamMountainSource } from '../simulation/mountain/dream/dreamMountain';
 import { spawnById } from '../simulation/mountain/MountainDefinition';
+import { towerIndicesAlong } from '../simulation/mountain/LiftPath';
+import { buildMountainDefinition } from '../simulation/mountain/loader/MountainLoader';
+import type { MountainSourceBundle } from '../simulation/mountain/loader/MountainSourceData';
 import { createMeshMountainWorld } from '../simulation/mountain/loader/MeshMountainWorld';
 import { buildDreamDressing } from '../render/mountain/dream/dreamLibrary';
 import { bakeObstacleCollider, mergeObstacleColliders } from '../render/mountain/terrainProps';
-import { extractMeshTerrain } from '../render/mountain/MeshTerrain';
+import { extractMeshTerrain, type MeshTerrain } from '../render/mountain/MeshTerrain';
+import { TerrainHeightQuery } from '../render/mountain/HeightQuery';
+import { AssetManager } from '../assets/AssetManager';
+import { dreamMountainManifest } from '../assets/AssetManifest';
 import type { TrimeshDesc } from '../physics/PhysicsWorld';
 import type { MountainDefinition } from '../simulation/mountain/MountainDefinition';
 import type { MountainBundle } from './mountainBundle';
 
 /**
- * One ground-seated cylinder per interior lift tower (P11: towers are solid).
- * Cable path points carry +12 m clearance, so towers re-seat on the terrain
- * via the procedural height function (dream-only content).
+ * Loads the Blender-authored DREAM bundle (P12.2): terrain GLB + the three
+ * metadata files, parsed into the runtime definition by the MountainLoader —
+ * the exact path El Colorado uses (ADR-019/020). The frozen procedural
+ * bootstrap only lives on as test fixture and extraction contract.
  */
-function bakeTowerColliders(definition: MountainDefinition): TrimeshDesc | null {
+export async function loadDreamMountainSource(): Promise<DreamMountainSource> {
+  const assets = new AssetManager(dreamMountainManifest);
+  await assets.loadAll();
+  const scene = assets.get('mountain-dream-terrain') as ThreeGroup;
+  const bundle: MountainSourceBundle = {
+    mountainId: 'dream',
+    pistes: assets.get('mountain-dream-pistes') as unknown as MountainSourceBundle['pistes'],
+    lifts: assets.get('mountain-dream-lifts') as unknown as MountainSourceBundle['lifts'],
+    gameplay: assets.get('mountain-dream-gameplay') as unknown as MountainSourceBundle['gameplay'],
+  };
+  return { scene, definition: buildMountainDefinition(bundle) };
+}
+
+/**
+ * One ground-seated cylinder per interior lift tower (P11: towers are solid).
+ * Towers are spaced ~110 m along the haul line (the exported path is
+ * resampled at 14 m for cable fidelity — one collider per sample would be a
+ * picket fence, not a chairlift).
+ */
+function bakeTowerColliders(
+  definition: MountainDefinition,
+  query: TerrainHeightQuery,
+): TrimeshDesc | null {
   const template = new THREE.CylinderGeometry(0.5, 0.7, 16, 8).toNonIndexed();
   const srcPos = template.attributes.position!;
   const vertsPerTower = srcPos.count;
   const towers: Array<{ x: number; z: number }> = [];
   for (const lift of definition.lifts) {
-    for (let i = 1; i < lift.path.length - 1; i++) {
-      const pt = lift.path[i]!;
+    for (const index of towerIndicesAlong(lift.path.length)) {
+      const pt = lift.path[index]!;
       towers.push({ x: pt.x, z: pt.z });
     }
   }
@@ -35,7 +60,7 @@ function bakeTowerColliders(definition: MountainDefinition): TrimeshDesc | null 
   const indices = new Uint32Array(vertsPerTower * towers.length);
   let v = 0;
   for (const tower of towers) {
-    const baseY = dreamHeight(tower.x, tower.z);
+    const baseY = query.heightAt(tower.x, tower.z);
     for (let i = 0; i < vertsPerTower; i++) {
       positions[v * 3] = srcPos.getX(i) + tower.x;
       positions[v * 3 + 1] = srcPos.getY(i) + baseY + 8;
@@ -59,10 +84,12 @@ export interface DreamBundleOptions {
 }
 
 /**
- * THE game mountain (P11) as a bundle: terrain mesh + El Colorado's real
- * piste traces, village dressing, solid props (pines/rocks/fences + village
- * + lift towers) and the intermediate mist band — all assembly details live
- * here, behind the MountainBundle interface.
+ * THE game mountain (P12.2) as a bundle: Blender-authored terrain GLB
+ * (visual + collider from the same buffers, ADR-019), El Colorado's real
+ * piste traces groomed into the surface, village dressing seated on the
+ * loaded mesh, solid props (pines/rocks/fences + village + lift towers) and
+ * the intermediate mist band — all assembly details live here, behind the
+ * MountainBundle interface.
  */
 export async function buildDreamBundle(options: DreamBundleOptions): Promise<MountainBundle> {
   const stage = options.onStage ?? (() => {});
@@ -70,8 +97,16 @@ export async function buildDreamBundle(options: DreamBundleOptions): Promise<Mou
   stage('STG:dream-await-bundle');
   const source = await options.terrain;
   stage('STG:dream-extract');
+  // The authored mesh is groom-quality by construction (analytic bootstrap +
+  // Blender passes); skipping the runtime Laplacian groom keeps boot fast.
   const meshTerrain = extractMeshTerrain(source.scene, source.definition, { smoothGroom: false });
   const definition = source.definition;
+  // Fast load-time surface queries (dressing/tower seating) — bucketed
+  // triangle hash over the same collider buffers, no full-mesh raycasts.
+  const heightQuery = new TerrainHeightQuery(
+    meshTerrain.collider.positions,
+    meshTerrain.collider.indices,
+  );
 
   stage('STG:dream-await-library');
   const library = await options.library;
@@ -79,20 +114,20 @@ export async function buildDreamBundle(options: DreamBundleOptions): Promise<Mou
   let dressing: ThreeGroup | null = null;
   let dressingCollider: TrimeshDesc | null = null;
   if (library) {
-    dressing = buildDreamDressing(library);
+    dressing = buildDreamDressing(library, (x, z) => heightQuery.heightAt(x, z));
     dressing.updateMatrixWorld(true);
     dressingCollider = bakeObstacleCollider(dressing);
   }
 
   // Static obstacle colliders (P11, user call): props + village + one
-  // cylinder per interior lift tower.
+  // cylinder per interior lift tower (~110 m spacing).
   const worldSetup = createMeshMountainWorld(
     meshTerrain.collider,
     spawnById(definition, 'spawn-summit-plaza')!.position,
     mergeObstacleColliders([
       meshTerrain.propsCollider,
       dressingCollider,
-      bakeTowerColliders(definition),
+      bakeTowerColliders(definition, heightQuery),
     ]),
   );
 
@@ -102,7 +137,6 @@ export async function buildDreamBundle(options: DreamBundleOptions): Promise<Mou
     attach(renderer, chairCountOf) {
       renderer.addMeshMountainWorld(meshTerrain, definition, chairCountOf);
       if (dressing) renderer.addObject(dressing);
-      renderer.addObject(buildDreamPeaks());
       // Intermediate mist band (P11): closes the view in so the run reads as
       // high alpine; the overview key still pushes the fog out to 16 km.
       renderer.setFogRange(480, 5400);
