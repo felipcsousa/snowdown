@@ -511,9 +511,11 @@ function scatterRocks(
   source: TerrainScatterSource & { bounds: TerrainBounds },
 ): THREE.InstancedMesh | null {
   const rockGeometry = new THREE.IcosahedronGeometry(1, 0);
+  // P12.3: cool neutral gray (target look) instead of warm brown — reads as
+  // cold alpine rock next to the blue-shadowed snow, not as dirt specks.
   const rockMaterial = new THREE.MeshStandardMaterial({
-    color: 0x554437,
-    roughness: 0.95,
+    color: 0x676c76,
+    roughness: 0.92,
     flatShading: true,
   });
   const rocks = new THREE.InstancedMesh(rockGeometry, rockMaterial, ROCK_BUDGET);
@@ -547,7 +549,19 @@ function scatterRocks(
     },
   });
 
-  if (placed > 0) return rocks;
+  // P12.3: discrete per-instance tint variation so the field doesn't read as
+  // one flat gray; a few instances catch a snow-dust lightening.
+  if (placed > 0) {
+    const tint = new THREE.Color();
+    for (let i = 0; i < placed; i++) {
+      const h = Math.sin(i * 12.9898) * 43758.5453;
+      const rnd = h - Math.floor(h);
+      tint.setRGB(0.82 + rnd * 0.3, 0.84 + rnd * 0.28, 0.88 + rnd * 0.24);
+      rocks.setColorAt(i, tint);
+    }
+    if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
+    return rocks;
+  }
   rockGeometry.dispose();
   rockMaterial.dispose();
   return null;
