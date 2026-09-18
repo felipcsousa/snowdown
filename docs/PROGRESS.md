@@ -394,3 +394,13 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
 - [x] Performance: render 0,9–2,3 ms/quadro nas 4 áreas (descida/vila/vegetação/overview), 99–402 draw calls — 60 FPS com folga; suíte 51/305 ✅ typecheck/lint/build ✅.
 - [x] Handoff P12.3 no relatório: facetas de meio-alcance (normais suaves = wash uniforme do sol rasante — provado por isolamento de pixel), tint azul da sombra, env ~0, filtro de sombra.
 - Relatório: `docs/P12_4_LIGHTING_ATMOSPHERE_REPORT.md`. Sem merge/push.
+
+### P12.3 — Snow & Surface Materials ✅ (branch p12.3-snow-materials, sem merge)
+
+- [x] Look dev Blender first sobre o GLB real do DREAM (`tools/blender/dream_materials_lookdev.py` → `assets/mountains/dream/source/dream_materials.blend`): 5 materiais (groomed/natural/compact/rocha/transição), UV `piste_dir` + `matmask`, renders `.dream-loop/materials-r0..r2/`.
+- [x] Corduroy alinhado ao traçado: bake por vértice `pisteDir` (tangente com janela ±2 + média IDW das 4 amostras — mata chevrons/sunburst), fase `dot(P.xz, perp(dir))` contínua, AA em dois níveis (albedo sobrevive a rasante, normal-tilt morre cedo), sulco com normal-tilt perto da câmera, fade 60–220 m. Zero geometria nova.
+- [x] Off-piste distinto: sastrugi de vento anisotrópico (albedo ±5%, roughness ±15%, relevo de normal por diferença central); rochas frias cinza-neutro (shader + props instanciados com instanceColor); facetas estáveis de meio-alcance por tamanho de pixel (handoff P12.4 §1); tint azul da sombra reforçado (§2).
+- [x] Dream loop com 6 cenas (A–F) + strip de descida B1–B8 e judge independente: **7,5 → 8,75 → 9,5/10 — SHIP, sem regressão**. Capturas `.dream-loop/p123-{base,r1,r3,r4}/`, veredictos `judge-p123-r{1,3,4}.md`.
+- [x] Performance (método comparável P12.4): pior caso 2,11 ms/render descida (base 1,48; budget 16,7 — folga >7×); boot +0,3 s pelo bake (2,60→2,92 s wall A/B contra main). FPS visível não medido (rAF suspenso em background — limitação documentada).
+- [x] Testes de regressão `tests/meshTerrainPisteDir.test.ts` (4); suíte final 52 arquivos/309 testes ✅ typecheck/lint/build ✅.
+- Relatório: `docs/P12_3_SNOW_MATERIALS_REPORT.md`. Branch `p12.3-snow-materials`, sem merge/push.
