@@ -107,6 +107,7 @@ export async function buildDreamBundle(options: DreamBundleOptions): Promise<Mou
     meshTerrain.collider.positions,
     meshTerrain.collider.indices,
   );
+  meshTerrain.groundYAt = (x, z) => heightQuery.heightAt(x, z);
 
   stage('STG:dream-await-library');
   const library = await options.library;

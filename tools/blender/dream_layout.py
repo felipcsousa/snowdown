@@ -541,27 +541,97 @@ def summit_cone(x: float, z: float) -> float:
     return SUMMIT_PEAK["amp"] * math.exp(-((radius / scale) ** 2))
 
 
-def skirt_column(x: float, z: float, top: float, floor: float,
-                 levels: int = 40) -> list[tuple[float, float, float]]:
-    """Visual-only talus, in runtime XYZ; exact top seam, no vertical slab.
+def _skirt_apron(x: float, z: float) -> tuple[float, float, float]:
+    """Outward normal of an inset box and a persistent drainage-spur field.
 
-    Whole-height radial fluting also reaches the former rectangular pedestal.
-    Successive rings recede outward about 0.7 m per metre of drop. Lanes and
-    the collider are untouched. The center is the terrain footprint center.
+    Projection onto the convex inset keeps the normal rays disjoint, including
+    the corner fans. North spurs have independent widths and follow the crown
+    shoulders; their phase stays fixed from the seam through the toe.
     """
-    dx, dz = x, z + 2350.0
+    dx = x - max(-340.0, min(340.0, x))
+    dz = z - max(-4144.0, min(-560.0, z))
     radius = math.hypot(dx, dz)
-    angle = math.atan2(dz, dx)
-    drop = max(0.0, top - floor)
-    out = []
-    for i in range(levels + 1):
-        t = i / levels
-        spread = 0.7 * drop * t
-        # Taper to zero at both seams; radial amplitude never exceeds ±7%.
-        r = radius + spread
-        r += spread * (summit_radial_scale(angle + t * 1.8, 1.0 - t) - 1.0)
-        out.append((dx * r / radius, top + (floor - top) * t,
-                    -2350.0 + dz * r / radius))
+    if radius == 0.0:
+        raise ValueError("skirt columns must lie outside the inset footprint")
+    north_spurs = (0.90 * math.exp(-((x + 590.0) / 210.0) ** 2)
+                   + 1.10 * math.exp(-((x - 180.0) / 220.0) ** 2)
+                   + 0.72 * math.exp(-((x - 740.0) / 150.0) ** 2))
+    north = 1.0 - math.exp(-1.5 * north_spurs)
+    side = (0.5 + 0.3 * math.sin(z / 410.0 + x / 1700.0)
+            + 0.2 * math.sin(z / 183.0 - x / 2300.0))
+    blend = smooth(-560.0, 120.0, z)
+    lobe = side + (north - side) * blend
+    return dx / radius, dz / radius, lobe
+
+
+def _skirt_profile(t: float, lobe: float) -> float:
+    """Cubic remaining height, strictly descending with a horizontal toe."""
+    return (1.0 - t) ** 2 * (1.0 + (0.15 + 0.85 * lobe) * t)
+
+
+def _skirt_error_bound(drop: float, lobe: float, a: float, b: float) -> float:
+    """Metre bound on chord error: max |height''| * (b-a)^2 / 8.
+
+    XZ is affine in t. Height is cubic, so its second derivative is affine
+    and its absolute maximum on an interval occurs at an endpoint. This
+    bounds the entire continuous column, not just midpoint samples.
+    """
+    shape = 0.15 + 0.85 * lobe
+    curvature = max(abs(2.0 - 4.0 * shape + 6.0 * shape * t) for t in (a, b))
+    return drop * curvature * (b - a) ** 2 / 8.0
+
+
+def skirt_level_fractions(boundary: list[tuple[float, float, float]], floor: float,
+                          max_levels: int = 16, tolerance: float = 6.0) -> tuple[float, ...]:
+    """Shared adaptive rings, splitting the worst certified column interval.
+
+    One schedule for the whole boundary prevents T-junctions. The level cap
+    is hard; callers needing a tolerance guarantee must check the resulting
+    bounds if they supply a different terrain or a smaller budget.
+    """
+    if not 1 <= max_levels <= 16 or tolerance <= 0.0:
+        raise ValueError("skirt requires 1..16 levels and positive tolerance")
+    profiles = [(max(0.0, top - floor), _skirt_apron(x, z)[2]) for x, z, top in boundary]
+    if not profiles:
+        raise ValueError("skirt boundary cannot be empty")
+
+    def bound(a, b):
+        return max(_skirt_error_bound(drop, lobe, a, b) for drop, lobe in profiles)
+
+    intervals = [(0.0, 1.0, bound(0.0, 1.0))]
+    while len(intervals) < max_levels:
+        i = max(range(len(intervals)), key=lambda j: intervals[j][2])
+        a, b, error = intervals[i]
+        if error <= tolerance:
+            break
+        mid = (a + b) * 0.5
+        intervals[i:i + 1] = [(a, mid, bound(a, mid)), (mid, b, bound(mid, b))]
+    return (0.0,) + tuple(b for _, b, _ in intervals)
+
+
+def skirt_column(x: float, z: float, top: float, floor: float,
+                 levels: int = 16, *, fractions: tuple[float, ...] | None = None
+                 ) -> list[tuple[float, float, float]]:
+    """Visual-only sculpted apron in runtime XYZ, with an exact top seam.
+
+    Broad spurs modulate runout by up to 105% of the drop, survive at the toe,
+    and also retain more height down their flanks. Cubic descent eases onto
+    the floor instead of ending a linear wall in a uniform base collar.
+    """
+    if floor > top:
+        raise ValueError("skirt floor must not exceed its seam")
+    if fractions is None:
+        fractions = skirt_level_fractions([(x, z, top)], floor, levels)
+    if (not 2 <= len(fractions) <= 17 or fractions[0] != 0.0 or fractions[-1] != 1.0
+            or any(a >= b for a, b in zip(fractions, fractions[1:]))):
+        raise ValueError("skirt fractions must increase from 0 to 1 in at most 16 levels")
+    nx, nz, lobe = _skirt_apron(x, z)
+    drop = top - floor
+    runout = 120.0 + drop * (0.65 + 1.05 * lobe)
+    out = [(x, top, z)]
+    for t in fractions[1:]:
+        out.append((x + nx * runout * t, floor + drop * _skirt_profile(t, lobe),
+                    z + nz * runout * t))
     return out
 
 

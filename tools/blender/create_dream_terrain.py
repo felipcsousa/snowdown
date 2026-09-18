@@ -149,30 +149,38 @@ def boundary_loop() -> list[tuple[float, float]]:
 
 def build_skirt() -> None:
     parent = collection_path(["DREAM", "HORIZON"])
-    loop = boundary_loop()
+    # Match the rounded terrain grid's actual south row (4904, not 4900).
+    south_y = Y_MIN + round((Y_MAX - Y_MIN) / CELL) * CELL
+    loop = [(x, south_y if y == Y_MAX else y) for x, y in boundary_loop()]
     verts = []
-    # The heightfield cone is in L.summit_cone; the straight pedestal was
-    # this visual skirt. Share pure, tested talus math with the layout module.
-    levels = 40
-    for x, y in loop:
-        column = L.skirt_column(x, -y, surface_bl(x, y), FLOOR_Z, levels)
+    # Use one adaptive ring schedule so adjacent columns remain watertight.
+    boundary = [(x, -y, surface_bl(x, y)) for x, y in loop]
+    fractions = L.skirt_level_fractions(boundary, FLOOR_Z, max_levels=16, tolerance=6.0)
+    for x, z, top in boundary:
+        column = L.skirt_column(x, z, top, FLOOR_Z, fractions=fractions)
         verts.extend((rx, -rz, height) for rx, height, rz in column)
     faces = []
-    stride = levels + 1
+    stride = len(fractions)
     for i in range(len(loop)):
         j = (i + 1) % len(loop)
-        for level in range(levels):
+        for level in range(stride - 1):
             a, b = i * stride + level, j * stride + level
-            faces.append((a, b, b + 1, a + 1))
+            faces.append((a, a + 1, b + 1, b))
     mesh = bpy.data.meshes.new("TERRAIN_SKIRT")
     mesh.from_pydata(verts, [], faces)
     mesh.validate()
     mesh.update()
+    # HorizonMaterial derives its own normals; smooth export avoids split verts.
+    for polygon in mesh.polygons:
+        polygon.use_smooth = True
     obj = bpy.data.objects.new("TERRAIN_SKIRT", mesh)
     obj.visible_shadow = False
     obj.data.materials.append(make_material("MAT_DREAM_SKIRT", (0.75, 0.83, 0.95)))
     parent.objects.link(obj)
-    log(f"TERRAIN_SKIRT: {len(loop)} boundary cols")
+    error = max(L._skirt_error_bound(top - FLOOR_Z, L._skirt_apron(x, z)[2], a, b)
+                for x, z, top in boundary for a, b in zip(fractions, fractions[1:]))
+    log(f"TERRAIN_SKIRT: {len(loop)} cols, {stride - 1} levels, {len(verts)} verts, "
+        f"column chord error <= {error:.2f} m")
 
 
 def ridge_ring(name: str, center_y: float, segments: float, radius: float,

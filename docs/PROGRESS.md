@@ -373,11 +373,12 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
   testado) e `DebugControls` com segundo adapter + guarda e.repeat.
   `CONTEXT.md` criado como glossário de domínio.
 
-### P12.2 — World shell 🚧 (r7, aceitação pendente)
+### P12.2 — World shell 🚧 (r8, aceitação visual pendente)
 
 - [x] A–D: bootstrap congelado, grafo das cinco pistas e pipeline Blender→GLB vivo no DREAM.
 - [x] R7: meandros authored, cone/saia articulados, cristas leste reduzidas, rim/terraço e drenagem Mirador corrigida; anchors preservados.
-- [x] Validação final: 50 arquivos/304 testes TS, 10 testes Python, typecheck, lint, build e create/seat/validate/export passam.
-- [ ] E: PNGs A–D capturados, mas avaliação independente BLOQUEADA porque a ferramenta não entregou conteúdo visual. Sem nota r7; não herdar aprovação r6.
-- [ ] F: FPS real e boot pendentes; rAF suspenso no browser de automação. GLB cresceu para ~18,67 MB e requer revisão de custo.
+- [x] R8: saia norte com esporões, 14 faixas adaptativas; GLB18,67→10,87MB, collider intacto.
+- [x] Validação final: 51 arquivos/305 testes TS, 12 testes Python, typecheck, lint, build e create/seat/validate/export passam.
+- [ ] E: Explore conseguiu avaliação visual: r7=6,0; r8=5,5/10. A passa com ressalva, B/C falham, D passa. Loop interrompido por estagnação após pivot; aguarda direção visual do usuário.
+- [x] F: janela visível mede59,2–60FPS; consulta espacial reaproveitada reduz boot local clique→input31,3s→0,399s (assets prefetched no menu, não cold network).
 - Relatório: `docs/P12_2_WORLD_SHELL_REPORT.md`. Branch `p12.2-world-shell`, sem merge/push; milestone não encerrado.

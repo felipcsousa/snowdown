@@ -141,7 +141,69 @@ class DreamLayoutR7(unittest.TestCase):
             for a, b in zip(col, col[1:]):
                 self.assertLess(b[1], a[1])
                 self.assertGreater(math.hypot(b[0] - a[0], b[2] - a[2]), 0.1)
-                self.assertLess(math.dist(a, b), 100.0)
+                # The sculpted apron uses <=16 adaptive rings; its broad
+                # toe runout intentionally exceeds the old linear-wall step.
+                self.assertLess(math.dist(a, b), 700.0)
+                self.assertLessEqual(abs(b[1] - a[1]), top - (-300) + 1e-8)
+
+    def test_skirt_real_perimeter_seams_budget_and_error(self):
+        path = ROOT / "tools/blender/create_dream_terrain.py"
+        tree = ast.parse(path.read_text())
+        boundary_fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
+                           and n.name == "boundary_loop")
+        namespace = dict(HALF_X=1100.0, CELL=8.0, Y_MIN=-200.0, Y_MAX=4900.0)
+        exec(compile(ast.Module(body=[boundary_fn], type_ignores=[]), str(path), "exec"), namespace)
+        loop = namespace["boundary_loop"]()
+        boundary = [(x, -(4904.0 if y == 4900.0 else y),
+                     height(x, -(4904.0 if y == 4900.0 else y))) for x, y in loop]
+        fractions = L.skirt_level_fractions(boundary, -300.0)
+        self.assertEqual(len(boundary), 1826)
+        self.assertLessEqual(len(fractions), 17)
+        self.assertGreater(len(set(b - a for a, b in zip(fractions, fractions[1:]))), 1)
+        self.assertLessEqual(len(boundary) * len(fractions), 31042)
+        columns = []
+        for x, z, top in boundary:
+            column = L.skirt_column(x, z, top, -300.0, fractions=fractions)
+            columns.append(column)
+            self.assertEqual(column[0], (x, top, z))
+            self.assertEqual(column[-1][1], -300.0)
+            lobe = L._skirt_apron(x, z)[2]
+            for (a, b), p, q in zip(zip(fractions, fractions[1:]), column, column[1:]):
+                bound = L._skirt_error_bound(top + 300.0, lobe, a, b)
+                self.assertLessEqual(bound, 6.0)
+                self.assertLess(q[1], p[1])
+                self.assertTrue(abs(q[0]) >= 1100.0 or q[2] >= 200.0 or q[2] <= -4904.0)
+                for ratio in (0.25, 0.5, 0.75):
+                    t = a + (b - a) * ratio
+                    exact = -300.0 + (top + 300.0) * L._skirt_profile(t, lobe)
+                    self.assertLessEqual(abs(exact - (p[1] + (q[1] - p[1]) * ratio)), bound + 1e-9)
+        # Both triangles of each quad project with consistent outward/up winding.
+        for column, adjacent in zip(columns, columns[1:] + columns[:1]):
+            for level in range(len(fractions) - 1):
+                a, b = column[level], adjacent[level]
+                c, d = adjacent[level + 1], column[level + 1]
+                for p, q, r in ((a, d, c), (a, c, b)):
+                    up = (q[2] - p[2]) * (r[0] - p[0]) - (q[0] - p[0]) * (r[2] - p[2])
+                    self.assertGreater(up, 0.0)
+
+    def test_skirt_spurs_persist_and_toe_flattens(self):
+        # Equal-height columns isolate planform articulation from terrain noise.
+        for spur, channel in ((-590.0, -250.0), (180.0, -250.0), (740.0, 1000.0)):
+            cols = [L.skirt_column(x, 200.0, 1800.0, -300.0,
+                                  fractions=(0.0, 0.25, 0.5, 0.75, 1.0)) for x in (spur, channel)]
+            for i in (1, 2, 3, 4):
+                runouts = [math.hypot(c[i][0] - c[0][0], c[i][2] - c[0][2]) for c in cols]
+                self.assertGreater(runouts[0], runouts[1] * 1.5)
+            for column in cols:
+                falls = [a[1] - b[1] for a, b in zip(column, column[1:])]
+                self.assertLess(falls[-1], falls[0] * 0.5)
+        for lobe in (0.0, 0.5, 1.0):
+            self.assertLess(L._skirt_profile(1.0 - 1e-5, lobe) / 1e-5, 3e-5)
+        for levels in (0, 17):
+            with self.assertRaises(ValueError):
+                L.skirt_column(0, 200, 1800, -300, levels)
+        with self.assertRaises(ValueError):
+            L.skirt_column(0, 200, 1800, -300, fractions=(0, 0.5, 0.4, 1))
 
     def test_source_generation_wires_authored_math(self):
         # Inspect source only: importing this module would invoke Blender.
