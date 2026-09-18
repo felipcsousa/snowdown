@@ -8,7 +8,7 @@ import type { MountainSourceBundle } from '../simulation/mountain/loader/Mountai
 import { createMeshMountainWorld } from '../simulation/mountain/loader/MeshMountainWorld';
 import { buildDreamDressing } from '../render/mountain/dream/dreamLibrary';
 import { bakeObstacleCollider, mergeObstacleColliders } from '../render/mountain/terrainProps';
-import { extractMeshTerrain, type MeshTerrain } from '../render/mountain/MeshTerrain';
+import { extractMeshTerrain } from '../render/mountain/MeshTerrain';
 import { TerrainHeightQuery } from '../render/mountain/HeightQuery';
 import { AssetManager } from '../assets/AssetManager';
 import { dreamMountainManifest } from '../assets/AssetManifest';

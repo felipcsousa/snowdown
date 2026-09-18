@@ -372,3 +372,12 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
   (mapping puro de HUD/prompt/debug — interface é a test surface, format.ts
   testado) e `DebugControls` com segundo adapter + guarda e.repeat.
   `CONTEXT.md` criado como glossário de domínio.
+
+### P12.2 — World shell 🚧 (r7, aceitação pendente)
+
+- [x] A–D: bootstrap congelado, grafo das cinco pistas e pipeline Blender→GLB vivo no DREAM.
+- [x] R7: meandros authored, cone/saia articulados, cristas leste reduzidas, rim/terraço e drenagem Mirador corrigida; anchors preservados.
+- [x] Validação final: 50 arquivos/304 testes TS, 10 testes Python, typecheck, lint, build e create/seat/validate/export passam.
+- [ ] E: PNGs A–D capturados, mas avaliação independente BLOQUEADA porque a ferramenta não entregou conteúdo visual. Sem nota r7; não herdar aprovação r6.
+- [ ] F: FPS real e boot pendentes; rAF suspenso no browser de automação. GLB cresceu para ~18,67 MB e requer revisão de custo.
+- Relatório: `docs/P12_2_WORLD_SHELL_REPORT.md`. Branch `p12.2-world-shell`, sem merge/push; milestone não encerrado.

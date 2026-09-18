@@ -118,7 +118,7 @@ def build_terrain() -> None:
     vertex_u = {}
     for j, y in enumerate(ys):
         for i, x in enumerate(xs):
-            vertex_u[j * len(xs) + i] = L.dream_groom_weight(x, -y)
+            vertex_u[j * len(xs) + i] = L.dream_groom_authored(x, -y)
     for loop in mesh.loops:
         uv.data[loop.index].uv = (vertex_u[loop.vertex_index], 0.0)
 
@@ -151,14 +151,19 @@ def build_skirt() -> None:
     parent = collection_path(["DREAM", "HORIZON"])
     loop = boundary_loop()
     verts = []
-    for (x, y) in loop:
-        verts.append((x, y, surface_bl(x, y)))
-        verts.append((x, y, FLOOR_Z))
+    # The heightfield cone is in L.summit_cone; the straight pedestal was
+    # this visual skirt. Share pure, tested talus math with the layout module.
+    levels = 40
+    for x, y in loop:
+        column = L.skirt_column(x, -y, surface_bl(x, y), FLOOR_Z, levels)
+        verts.extend((rx, -rz, height) for rx, height, rz in column)
     faces = []
+    stride = levels + 1
     for i in range(len(loop)):
         j = (i + 1) % len(loop)
-        a, b = i * 2, j * 2
-        faces.append((a, b, b + 1, a + 1))
+        for level in range(levels):
+            a, b = i * stride + level, j * stride + level
+            faces.append((a, b, b + 1, a + 1))
     mesh = bpy.data.meshes.new("TERRAIN_SKIRT")
     mesh.from_pydata(verts, [], faces)
     mesh.validate()

@@ -126,6 +126,57 @@ ZORROS_SEGS = make_segments(ZORROS_POINTS)
 MIRADOR_SEGS = make_segments(MIRADOR_POINTS)
 
 
+MEANDER = {"amplitude": 36.0, "wavelength": 440.0, "step": 16.0, "taper": 180.0}
+
+
+def _meander_points(points, phase: float) -> list[tuple[float, float]]:
+    """Resample BEFORE offsetting: six sparse anchors cannot encode S bends.
+
+    440 m full period = 2.27 S/km; prioritize that requirement over the
+    ambiguous lambda 150–300 notation. Offset only X, so Z is monotonic and
+    the longitudinal grade stays tied to profile(z). Endpoints/gates drain
+    onto unchanged anchors; geometry protects the old route as well.
+    """
+    out = []
+    north, south = points[0][1], points[-1][1]
+    for ax, az, bx, bz in make_segments(points):
+        count = math.ceil((az - bz) / MEANDER["step"])
+        for i in range(count):
+            t = i / count
+            z = az + (bz - az) * t
+            distance = north - z
+            taper = smooth(0.0, MEANDER["taper"], distance) * smooth(0.0, MEANDER["taper"], z - south)
+            offset = MEANDER["amplitude"] * taper * math.sin(math.tau * distance / MEANDER["wavelength"] + phase)
+            out.append((ax + (bx - ax) * t + offset, z))
+    out.append(points[-1])
+    return out
+
+
+# Authored geometry only: five corridors use the same meander samples for the
+# lane carve, berm and UV groom.  PISTES still serialize the original anchors.
+AUTHORED_LANE_POINTS = [
+    _meander_points([(dream_center_x(-i * 40.0), -i * 40.0) for i in range(0, 111)], 0.2),
+    _meander_points(connector_points(), 1.4),
+    _meander_points(PINGUINO_POINTS, 2.3),
+    _meander_points(ZORROS_POINTS, 3.1),
+    _meander_points(MIRADOR_POINTS, 4.0),
+]
+AUTHORED_LANE_SEG_GROUPS = [make_segments(points) for points in AUTHORED_LANE_POINTS]
+AUTHORED_LANE_SEGS = [seg for group in AUTHORED_LANE_SEG_GROUPS for seg in group]
+
+
+def authored_lane_distance(x: float, z: float) -> float:
+    """Exact segment distance with cheap Z rejection on the dense polylines."""
+    best = math.inf
+    for ax, az, bx, bz in AUTHORED_LANE_SEGS:
+        if z > az + best or z < bz - best:
+            continue
+        dx, dz = bx - ax, bz - az
+        t = max(0.0, min(1.0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)))
+        best = min(best, math.hypot(x - ax - dx * t, z - az - dz * t))
+    return best
+
+
 def lane_distance(x: float, z: float) -> float:
     return min(
         polyline_distance(x, z, PINGUINO_SEGS),
@@ -145,6 +196,13 @@ def dream_groom_weight(x: float, z: float) -> float:
     zorros = 1.0 - smooth(13.0, 31.0, polyline_distance(x, z, ZORROS_SEGS))
     mirador = 1.0 - smooth(15.0, 33.0, polyline_distance(x, z, MIRADOR_SEGS))
     return max(main, connector, pinguino, zorros, mirador)
+
+
+def dream_groom_authored(x: float, z: float) -> float:
+    """Broad groom field aligned with authored meander geometry."""
+    if z > 25.0 or z < -DREAM["length"] - 45.0:
+        return 0.0
+    return 1.0 - smooth(22.0, 40.0, authored_lane_distance(x, z))
 
 
 # --- legacy surface (EXACT TS port — frozen bootstrap) ----------------------
@@ -202,8 +260,9 @@ EAST_CREST = {
         (-300.0, 820.0, 80.0),
         (-800.0, 900.0, 105.0),
         (-1900.0, 940.0, 170.0),
-        (-2900.0, 860.0, 235.0),
-        (-4100.0, 760.0, 160.0),
+        # R7: keep the south/east skyline subordinate to the authored cone.
+        (-2900.0, 860.0, 165.0),
+        (-4100.0, 760.0, 85.0),
         (-4860.0, 660.0, 35.0),
     ],
     "sigma": 205.0,
@@ -267,7 +326,9 @@ RIBS = [
 # dish was too shallow to read as a groomed corridor. Berms sit outside the
 # groom core (22 m) and are soft: a probe with bank 5 m @ 40 m/σ14 scrubbed
 # the neutral rider down to 63 km/h (berm catch), reading as sluggish.
-LANE_CUT = {"depth": 12.0, "half_width": 34.0, "bank_amp": 10.0, "bank_at": 38.0, "bank_sigma": 18.0}
+LANE_CUT = {"depth": 12.0}
+TERRACE = {"x": -60.0, "z": -4450.0, "half_x": 125.0, "half_z": 90.0,
+           "feather": 32.0, "reveal": 0.5}
 
 
 def _interp_rows(rows, z):
@@ -379,15 +440,16 @@ def crest_proximity(x: float, z: float) -> float:
     return w
 
 
-def lane_carve(x: float, z: float) -> float:
-    """Incise groomed lanes into the surface (r2): a 8 m cut inside a ~26 m
-    half-width plus berms at the corridor edge. Monotonic along the lane by
-    construction (constant offset over the descending profile)."""
-    c = LANE_CUT
-    d = polyline_distance(x, z, LANE_SEGS)
-    wiggle = 1.0 + 0.18 * math.sin(z / 25.0 + x * 0.11) * math.exp(-((d / 20.0) ** 2))
-    cut = -c["depth"] * wiggle * math.exp(-((d / c["half_width"]) ** 2))
-    bank = c["bank_amp"] * math.exp(-(((d - c["bank_at"]) / c["bank_sigma"]) ** 2))
+def lane_carve(x: float, z: float, distance: float | None = None) -> float:
+    """Wide, constant-grade floor protects unchanged runtime routes too.
+
+    The 36 m meander stays within the 46 m floor: anchors never hit a berm.
+    No short-wave depth wiggle; the continuous shoulder follows the SAME
+    authored distance as the UV. A soft 3 m berm is outside both routes.
+    """
+    d = authored_lane_distance(x, z) if distance is None else distance
+    cut = -LANE_CUT["depth"] * (1.0 - smooth(46.0, 86.0, d))
+    bank = 3.0 * math.exp(-(((d - 100.0) / 24.0) ** 2))
     return cut + bank
 
 
@@ -429,18 +491,78 @@ def valley_floor(x: float, z: float) -> float:
     return y
 
 
-def bowl_rim(x: float, z: float) -> float:
-    """Village bowl rim north of the pad (r3 judge task 3): +32 m arc with
-    natural gaps where the pistes drain through (lane-faded)."""
-    # asymmetric bowl wall: gentle apron on the mountain side (north), a
-    # steep 38 m-sigma wall on the village side so the hamlet seats (which
-    # start 40 m south of the crest) stay perfectly flat.
-    sigma = 34.0 if z <= -4230.0 else 150.0
-    arc = 90.0 * (1.0 + 0.22 * math.sin(x / 180.0 + 0.8)) \
-        * math.exp(-(((z + 4230.0 + 22.0 * math.sin(x / 180.0)) / sigma) ** 2))
-    lane_fade = smooth(45.0, 95.0, polyline_distance(x, z, LANE_SEGS))
+def bowl_rim_crest(x: float) -> tuple[float, float]:
+    """300 m lobes, ±22% amplitude and a 12 m narrow crest cap."""
+    wave = math.sin(math.tau * x / 300.0 + 0.8)
+    # North-only displacement: never bring the wall closer to village seats.
+    return -4210.0 + 20.0 * wave, 90.0 * (1.0 + 0.22 * wave)
+
+
+def bowl_rim(x: float, z: float, lane_d: float | None = None) -> float:
+    """Articulated asymmetric rim with open, protected piste drainage gaps."""
+    crest_z, amplitude = bowl_rim_crest(x)
+    t = z - crest_z
+    sigma = 34.0 if t <= 0.0 else 150.0
+    arc = amplitude * math.exp(-((t / sigma) ** 2))
+    arc += 12.0 * math.exp(-((t / 12.0) ** 2))
+    if lane_d is None:
+        lane_d = min(authored_lane_distance(x, z), polyline_distance(x, z, LANE_SEGS))
+    lane_fade = smooth(55.0, 110.0, lane_d)
     side_fade = 1.0 - smooth(600.0, 800.0, abs(x + 60.0))
     return arc * lane_fade * side_fade
+
+
+def terrace_mask(x: float, z: float) -> float:
+    """250×180 m flat central terrace with a shallow, feathered reveal."""
+    t = TERRACE
+    d = max(abs(x - t["x"]) - t["half_x"], abs(z - t["z"]) - t["half_z"])
+    return 1.0 - smooth(0.0, t["feather"], d)
+
+
+def summit_radial_scale(angle: float, height_fraction: float) -> float:
+    """±7% radial fluting throughout the flank; zero at foot and apex.
+
+    Angular phases use arc length on the 190 m reference radius with sine
+    denominators 90/45/22 m (rounded to periodic integer harmonics). The
+    height envelope is smooth and nonzero across the entire open flank.
+    """
+    t = max(0.0, min(1.0, height_fraction))
+    noise = (0.5 * math.sin(2.0 * angle + 0.4)
+             + 0.3 * math.sin(4.0 * angle + 1.7)
+             + 0.2 * math.sin(9.0 * angle - 0.8))
+    return 1.0 + 0.07 * noise * math.sin(math.pi * t) ** 2
+
+
+def summit_cone(x: float, z: float) -> float:
+    dx, dz = x - SUMMIT_PEAK["x"], z - SUMMIT_PEAK["z"]
+    radius = math.hypot(dx, dz) / SUMMIT_PEAK["sigma"]
+    height_fraction = math.exp(-(radius * radius))
+    scale = summit_radial_scale(math.atan2(dz, dx), height_fraction)
+    return SUMMIT_PEAK["amp"] * math.exp(-((radius / scale) ** 2))
+
+
+def skirt_column(x: float, z: float, top: float, floor: float,
+                 levels: int = 40) -> list[tuple[float, float, float]]:
+    """Visual-only talus, in runtime XYZ; exact top seam, no vertical slab.
+
+    Whole-height radial fluting also reaches the former rectangular pedestal.
+    Successive rings recede outward about 0.7 m per metre of drop. Lanes and
+    the collider are untouched. The center is the terrain footprint center.
+    """
+    dx, dz = x, z + 2350.0
+    radius = math.hypot(dx, dz)
+    angle = math.atan2(dz, dx)
+    drop = max(0.0, top - floor)
+    out = []
+    for i in range(levels + 1):
+        t = i / levels
+        spread = 0.7 * drop * t
+        # Taper to zero at both seams; radial amplitude never exceeds ±7%.
+        r = radius + spread
+        r += spread * (summit_radial_scale(angle + t * 1.8, 1.0 - t) - 1.0)
+        out.append((dx * r / radius, top + (floor - top) * t,
+                    -2350.0 + dz * r / radius))
+    return out
 
 
 def ribs(x: float, z: float) -> float:
@@ -460,30 +582,50 @@ def dream_height_authored(x: float, z: float) -> float:
     lifts, pad, crests) lives inside mask=1 and is identical to the r2/r3
     surface there; outside, terrain settles to the valley floor."""
     hm = dream_height_raw(x, z)
-    prot = 0.15 + 0.85 * smooth(60.0, 200.0, polyline_distance(x, z, LANE_SEGS))
+    authored_d = authored_lane_distance(x, z)
+    lane_d = min(authored_d, polyline_distance(x, z, LANE_SEGS))
+    prot = 0.15 + 0.85 * smooth(60.0, 200.0, lane_d)
     hm += geo_bumps(x, z) * prot
     hm += ribs(x, z) * prot
     bm = base_pad_mask(x, z) * (1.0 - smooth(PAD_SOUTH_FADE_Z0, PAD_SOUTH_FADE_Z1, -z))
     hm += (BASE_PAD["y"] - hm) * bm
     hm += south_moraine(x, z)
-    hm += bowl_rim(x, z)
+    hm += bowl_rim(x, z, lane_d)
     # summit cone + shoulders (r4): tight sigma behind the crown line
-    hm += SUMMIT_PEAK["amp"] * math.exp(
-        -(((x - SUMMIT_PEAK["x"]) / SUMMIT_PEAK["sigma"]) ** 2
-          + ((z - SUMMIT_PEAK["z"]) / SUMMIT_PEAK["sigma"]) ** 2))
+    hm += summit_cone(x, z)
     for shoulder in SUMMIT_SHOULDERS:
         hm += shoulder["amp"] * math.exp(
             -(((x - shoulder["x"]) / shoulder["sigma"]) ** 2
               + ((z - shoulder["z"]) / shoulder["sigma"]) ** 2))
     hm += crest_detail(x, z) * crest_proximity(x, z)
-    lane_d = polyline_distance(x, z, LANE_SEGS)
     hm += 24.0 * math.sin(x / 95.0 + 1.3) * math.sin(z / 63.0 - 0.7) \
         * smooth(70.0, 250.0, lane_d) * smooth(-3900.0, -3300.0, z) \
         * (1.0 - base_pad_mask(x, z))
-    hm += lane_carve(x, z) * (1.0 - base_pad_mask(x, z))
+    # Flatten the shared ride floor onto the original longitudinal profile.
+    # Both the unchanged runtime trace and its meander are within this floor;
+    # no crest/detail bump or shifting berm can insert an uphill gate.
+    ride_floor = 1.0 - smooth(46.0, 100.0, lane_d)
+    target = profile(z) + (BASE_PAD["y"] - profile(z)) * bm
+    hm += (target - hm) * ride_floor
+    hm += lane_carve(x, z, authored_d) * (1.0 - base_pad_mask(x, z))
 
     mask = planform_mask(x, z)
     h = valley_floor(x, z) + (hm - valley_floor(x, z)) * mask
+    # Mirador finish -> Pinguino boarding: keep the EXISTING straight runtime
+    # traverse drained when the meander floor is lowered. A cut-only apron
+    # avoids replacing the lost elevation with a climb over the bowl rim.
+    ax, az, bx, bz = 660.0, -4020.0, -420.0, -4380.0
+    dx, dz = bx - ax, bz - az
+    t = max(0.0, min(1.0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)))
+    drain_d = math.hypot(x - ax - dx * t, z - az - dz * t)
+    drain = (1.0 - smooth(24.0, 90.0, drain_d)) * (1.0 - smooth(-4020.0, -3950.0, z))
+    drain_y = 202.0 + (BASE_PAD["y"] - 202.0) * t
+    h += (min(h, drain_y) - h) * drain
+    # Keep the terrace at 150 m, with a shallow recessed edge (not a step).
+    # The center remains exactly the bootstrap pad level, seats within 0.6 m.
+    tm = terrace_mask(x, z) * base_pad_mask(x, z)
+    h += (BASE_PAD["y"] - h) * tm
+    h -= TERRACE["reveal"] * 4.0 * tm * (1.0 - tm)
     return max(h, FLOOR_Y)
 
 
