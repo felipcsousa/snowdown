@@ -415,3 +415,28 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
 - [x] Performance (método comparável P12.4): pior caso 2,11 ms/render descida (base 1,48; budget 16,7 — folga >7×); boot +0,3 s pelo bake (2,60→2,92 s wall A/B contra main). FPS visível não medido (rAF suspenso em background — limitação documentada).
 - [x] Testes de regressão `tests/meshTerrainPisteDir.test.ts` (4); suíte final 52 arquivos/309 testes ✅ typecheck/lint/build ✅.
 - Relatório: `docs/P12_3_SNOW_MATERIALS_REPORT.md`. Branch `p12.3-snow-materials`, sem merge/push.
+
+### P13 — PinePeak Mountain Resort (mundo procedural + gameplay) ✅ (2026-09-26)
+
+- [x] Mundo novo, procedural e determinístico, traçado do trail map de
+      referência: 5 pistas (Summit Line 🔴, Pine Traverse 🔵, Ridge Run ⚫,
+      Lake Route 🟢, Village Descent 🟠), 3 lifts (Summit Express, Pine Lift,
+      Ridge Lift), vila na base, Crystal Lake, cordilheiras em anel. O mapa
+      DREAM continua em `#dream` (e o graybox em `#graybox`).
+- [x] Pistas groomadas: perfil interpolado (fim da "escada" de 1 m a cada
+      4 m), faixa de inclinação por dificuldade, limite de curvatura convexa,
+      rampa de saída no cume; contenção garantida em todas as bordas.
+- [x] Visual: terreno facetado com corduroy, ~50 mil pinheiros low-poly com
+      LOD e colisores de tronco, rochas com neve, vila densa com praça viva,
+      lifts de dois cabos com cadeiras nas duas linhas, redes/postes/arcos,
+      luz ambiente azulada; 75 fps (1,8 M tris) em Apple Silicon; `#low`.
+- [x] Gameplay: largada/chegada com medalhas calibradas por piloto
+      automático, recordes locais, kickers sólidos, giros/grabs com combo,
+      110 flocos, quedas por colisão e por pouso torto, levantar alinhado.
+- [x] Lifts: embarque/subida/desembarque verificados de ponta a ponta nos 3
+      lifts; pose sentada, câmera de lift, saídas em declive.
+- [x] UI: tela inicial, HUD do jogador (PT-BR), resultado lateral,
+      minimapa e mapa de pistas (`M`) desenhados do mundo real.
+- [x] Testes novos: descida completa das 5 pistas e ciclo dos 3 lifts no
+      Rapier real, invariantes do terreno, GameSession, TrickSystem.
+
