@@ -94,11 +94,19 @@ describe('LiftSystem', () => {
     const s1 = { x: player.position.x, y: player.position.y, z: player.position.z };
     const chairs1 = system.chairPoses('lift-test').map((pose) => pose.position.z);
 
-    // avançou ao longo do path (em direção ao topo, z negativo) à 3 m/s × 0.5 s ≈ 1.5 m
+    // Detachable terminal (P17): leaving the station the chair crawls at
+    // 30% of line speed — 3 m/s × 0.3 × 0.5 s ≈ 0.45 m up the path.
     expect(s1.z).toBeLessThan(s0.z);
-    expect(Math.hypot(s1.x - s0.x, s1.y - s0.y, s1.z - s0.z)).toBeGreaterThan(1);
-    expect(Math.hypot(s1.x - s0.x, s1.y - s0.y, s1.z - s0.z)).toBeLessThan(2.5);
+    const crawl = Math.hypot(s1.x - s0.x, s1.y - s0.y, s1.z - s0.z);
+    expect(crawl).toBeGreaterThan(0.3);
+    expect(crawl).toBeLessThan(0.6);
     expect(chairs0).not.toEqual(chairs1); // cadeiras se moveram
+    // …then re-attaches: past the station zone it runs at line speed.
+    for (let i = 0; i < 60 * 25 && system.transport.status === 'ON_LIFT'; i++) {
+      system.update(tick++, FIXED_DT, player, NO_INPUT);
+      if (Math.hypot(player.velocity.x, player.velocity.z) > 2.5) break;
+    }
+    expect(Math.hypot(player.velocity.x, player.velocity.z)).toBeGreaterThan(2.5);
   });
 
   it('G alterna o ALVO 1x ↔ 4x e o scale aplicado rampa suavemente', () => {
@@ -157,6 +165,35 @@ describe('LiftSystem', () => {
     // O LiftSystem nunca toca em RunState: quem interrompe a corrida é o
     // RunSystem ao ver o primeiro tick com riding=false (testado em
     // RunSystem.test.ts — "embarcar no lift INTERROMPE a run").
+  });
+
+  it('o cabo gira sempre: cadeiras sobem mesmo sem ninguém no lift', () => {
+    const { system } = makeSystem();
+    const far = testPlayerState({ position: { x: 100, y: 62, z: 0 }, grounded: true });
+    const before = system.chairPoses('lift-test').map((p) => ({ ...p.position }));
+    for (let i = 0; i < 60; i++) system.update(i, FIXED_DT, far, NO_INPUT);
+    expect(system.transport.status).toBe('RIDING');
+    const after = system.chairPoses('lift-test').map((p) => ({ ...p.position }));
+    // 3 m/s × 1 s: every chair moved ≈3 m along the loop (none frozen)
+    const moved = after.map((a, i) =>
+      Math.hypot(a.x - before[i]!.x, a.y - before[i]!.y, a.z - before[i]!.z),
+    );
+    for (const d of moved) expect(d).toBeGreaterThan(0.5);
+  });
+
+  it('embarque sincroniza o cabo: a cadeira chega ao ponto de embarque no fim da espera', () => {
+    for (const warmup of [0, 17, 44, 90]) {
+      const { system } = makeSystem();
+      const player = playerAtBoarding();
+      let tick = 0;
+      for (let i = 0; i < warmup; i++) system.update(tick++, FIXED_DT, player, NO_INPUT);
+      system.update(tick++, FIXED_DT, player, { ...NO_INPUT, interactPressed: true });
+      for (let i = 0; i < 72; i++) system.update(tick++, FIXED_DT, player, NO_INPUT);
+      expect(system.transport.status).toBe('ON_LIFT');
+      // seated at the loading point (path start), not teleported up the line
+      expect(player.position.z).toBeGreaterThan(-0.5);
+      expect(player.position.z).toBeLessThanOrEqual(0);
+    }
   });
 
   it('chairCount tem piso mínimo (lifts curtos mostram cadeiras)', () => {

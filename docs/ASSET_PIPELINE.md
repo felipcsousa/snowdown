@@ -52,3 +52,30 @@
   (`#graybox` mantém a cena 100% procedural para regressão).
 - Draco/meshopt/KTX2 continuam fora do escopo; GLB atual está sob budget
   (5,8 MB one-shot, sem streaming — medido em PERFORMANCE.md).
+
+## Estado P14 (PinePeak + rider)
+
+- `pinepeakLibraryManifest`: `assets/pinepeak/pinepeak-library.glb`, gerado por
+  `blender -b -P tools/blender/build_pinepeak_library.py` (fonte:
+  `assets/pinepeak/pinepeak_library.blend`). Templates por nome
+  (`PINE_A/B/FAR`, `LIFT_CHAIR/TOWER_HEAD/TERMINAL/BULLWHEEL`); pinheiros com
+  `COLOR_0` linear. O mundo monta nos fallbacks procedurais e troca quando o
+  GLB chega (`PinePeakWorldVisuals.applyLibrary`); falha = warn + fallback.
+- `explorer-rigged.glb` é regerado por
+  `blender -b assets/characters/explorer_rigged.blend -P tools/blender/animate_rider.py`
+  (clips em NLA → uma animação glTF por clip). Os nomes dos clips são o
+  contrato com `src/render/objects/riderAnimation.ts` (`RIDER_CLIPS`).
+- `AssetManager` anexa `gltf.animations` ao `scene` retornado.
+
+## Estado P17 (prancha + lifts)
+
+- `snowboardManifest`: `assets/characters/snowboard.glb`, gerado por
+  `blender -b --factory-startup -P tools/blender/build_snowboard.py` (fonte:
+  `assets/characters/snowboard.blend`). Objetos `BOARD` (deck ao longo de Z,
+  topo em y = 0, materiais `B_TOP/B_GRAPHIC/B_BASE/B_EDGE`) e `BINDING`
+  (origem sob o centro da bota, highback para +X). O avatar clona o deck e
+  posiciona uma binding por bota; a multidão da vila instancia o deck
+  separando `B_TOP` (tingido por instância) do resto.
+- `LIFT_CHAIR` e `LIFT_TERMINAL` (build_pinepeak_library.py) ganharam
+  almofadas chanfradas (`soft_box`), carro do grip com rodas, nariz de vidro,
+  nervuras e sala de motor; mesmos frames/origens de antes.

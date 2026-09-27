@@ -48,7 +48,17 @@ export interface PlayerState {
   trickSpinRad: number;
   /** Seconds of grab held during the current air. */
   trickGrabSec: number;
+  /** Which grab the current air holds (chosen when the grab starts). */
+  trickGrab: TrickGrab;
+  /** Airborne flip about the board's lateral axis (rad; + = backflip). */
+  trickFlipRad: number;
+  /** Seconds sliding the current jib box (0 = not on a jib). */
+  jibSec: number;
+  /** Unstrapped, walking with the board under the arm. */
+  onFoot: boolean;
 }
+
+export type TrickGrab = 'none' | 'indy' | 'nose' | 'tail' | 'method';
 
 /**
  * Production defaults: resting at `spawn`, board flat, frame facing −Z.
@@ -87,6 +97,10 @@ export function createPlayerState(spawn: Vec3): PlayerState {
     skateCooldownSec: 0,
     trickSpinRad: 0,
     trickGrabSec: 0,
+    trickGrab: 'none',
+    trickFlipRad: 0,
+    jibSec: 0,
+    onFoot: false,
   };
 }
 
@@ -122,6 +136,10 @@ export function copyPlayerState(dst: PlayerState, src: PlayerState): void {
   dst.skateCooldownSec = src.skateCooldownSec;
   dst.trickSpinRad = src.trickSpinRad;
   dst.trickGrabSec = src.trickGrabSec;
+  dst.trickGrab = src.trickGrab;
+  dst.trickFlipRad = src.trickFlipRad;
+  dst.jibSec = src.jibSec;
+  dst.onFoot = src.onFoot;
 }
 
 function copyVec(dst: Vec3, src: Vec3): void {

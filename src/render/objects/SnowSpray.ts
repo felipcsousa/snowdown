@@ -7,7 +7,7 @@ import * as THREE from 'three';
  * simulation state; it owns no gameplay data.
  */
 
-const MAX_PARTICLES = 260;
+const MAX_PARTICLES = 480;
 
 interface Particle {
   life: number;
@@ -54,6 +54,10 @@ export interface SprayEmit {
   velocity: THREE.Vector3;
   /** 0..1 intensity. */
   strength: number;
+  /** 0..1 carve curtain: a loaded edge throws a sheet of snow outward. */
+  curtain?: number;
+  /** Outside of the turn (world, unit): where the curtain is thrown. */
+  outward?: THREE.Vector3;
 }
 
 export class SnowSpray {
@@ -106,7 +110,7 @@ export class SnowSpray {
    */
   update(dt: number, emit: SprayEmit | null): void {
     if (emit) {
-      const count = Math.min(6, Math.ceil(emit.strength * 6));
+      const count = Math.min(11, Math.ceil(emit.strength * 6 + (emit.curtain ?? 0) * 5));
       for (let n = 0; n < count; n++) this.spawn(emit);
     }
     if (this.alive === 0 && !emit) return;
@@ -143,7 +147,8 @@ export class SnowSpray {
       const p = this.particles[i]!;
       if (p.life > 0) continue;
       const r = this.rng;
-      p.maxLife = 0.24 + r() * 0.22;
+      const curtain = emit.curtain ?? 0;
+      p.maxLife = 0.24 + r() * 0.22 + curtain * 0.35;
       p.life = p.maxLife;
       const spread = 0.3;
       this.positions[i * 3] = emit.origin.x + (r() - 0.5) * spread;
@@ -151,9 +156,14 @@ export class SnowSpray {
       this.positions[i * 3 + 2] = emit.origin.z + (r() - 0.5) * spread;
       const inherit = 0.22 + r() * 0.2;
       p.vx = -emit.velocity.x * inherit + (r() - 0.5) * 2.2;
-      p.vy = 0.65 + r() * 1.45;
+      p.vy = 0.65 + r() * 1.45 + curtain * (0.8 + r() * 1.6);
       p.vz = -emit.velocity.z * inherit + (r() - 0.5) * 2.2;
-      p.size = 0.22 + r() * 0.3 + emit.strength * 0.12;
+      if (emit.outward && curtain > 0) {
+        const throwMs = curtain * (2.5 + r() * 3.5);
+        p.vx += emit.outward.x * throwMs;
+        p.vz += emit.outward.z * throwMs;
+      }
+      p.size = 0.22 + r() * 0.3 + emit.strength * 0.12 + curtain * 0.25;
       this.sizes[i] = p.size;
       this.alphas[i] = 0.4;
       this.alive += 1;

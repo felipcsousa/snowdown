@@ -10,6 +10,7 @@ import { SnowboardPhysicsSystem } from './systems/SnowboardPhysicsSystem';
 import { GroundProbeSystem } from './systems/GroundProbeSystem';
 import { SurfaceFollowSystem } from './systems/SurfaceFollowSystem';
 import { RiderConditionSystem } from './systems/RiderConditionSystem';
+import { OnFootSystem } from './systems/OnFootSystem';
 import { TrickSystem, type TrickLanding } from './systems/TrickSystem';
 import { DEFAULT_TUNING, type SnowboardTuning } from './tuning/SnowboardTuning';
 import {
@@ -96,7 +97,8 @@ export class Simulation {
   private readonly probe: GroundProbeSystem;
   private readonly surfaceFollow: SurfaceFollowSystem;
   private readonly riderCondition: RiderConditionSystem;
-  private readonly tricks = new TrickSystem();
+  private readonly onFoot: OnFootSystem;
+  private readonly tricks: TrickSystem;
   private readonly resolver = new ControlIntentResolver();
   private readonly tuning: SnowboardTuning;
   readonly controlMode: ControlMode;
@@ -151,6 +153,7 @@ export class Simulation {
     this.physics = options.physics;
     this.rng = new Rng(options.seed ?? DEFAULT_SEED);
     this.tuning = options.tuning ?? DEFAULT_TUNING;
+    this.tricks = new TrickSystem(options.mountain?.jibs ?? []);
     const tuning = this.tuning;
     this.controlMode = options.controlMode ?? 'simple';
     this.assist = options.assist ?? ASSIST_BY_MODE[this.controlMode];
@@ -160,7 +163,8 @@ export class Simulation {
     this.snowboard = new SnowboardPhysicsSystem(this.physics, arena.player, tuning);
     this.probe = new GroundProbeSystem(this.physics, arena.player, tuning);
     this.surfaceFollow = new SurfaceFollowSystem(this.physics, arena.player, this.probe, tuning);
-    this.riderCondition = new RiderConditionSystem(tuning);
+    this.riderCondition = new RiderConditionSystem(tuning, this.physics, arena.player);
+    this.onFoot = new OnFootSystem(this.physics, arena.player);
 
     if (options.mountain) {
       this.mountainSystems = {
@@ -283,9 +287,15 @@ export class Simulation {
     copySimulationState(prev, curr);
 
     // Snowboard controls only while RIDING; the lift carries the player
-    // kinematically (P7 §19).
+    // kinematically (P7 §19). On foot is a sub-mode of riding (P17): the
+    // strap hold toggles it, and a lift ride always straps the rider in.
     const riding = curr.transport.status === 'RIDING';
-    if (riding) {
+    const onFoot = riding && this.onFoot.strap(this.currentInput, curr.player, this.fixedDt);
+    if (!riding) curr.player.onFoot = false;
+    if (onFoot) {
+      this.zeroIntent();
+      this.onFoot.walk(this.currentInput, curr.player, this.fixedDt);
+    } else if (riding) {
       const controls = this.resolver.resolve(
         this.intentFromInput(),
         this.controlMode,
@@ -318,9 +328,11 @@ export class Simulation {
     this.probe.sense(curr.player.position, this.fixedDt, curr.player);
 
     // P8: contact retention over rollers + rider condition FSM. Both only
-    // while actually riding (the lift owns the body otherwise); they run
-    // before the mountain systems so RunStats observes final tick state.
-    if (riding) {
+    // while actually riding on the board (the lift owns the body otherwise);
+    // they run before the mountain systems so RunStats observes final tick
+    // state. The condition FSM also applies the fall's body consequences
+    // (impact, slide bleed, recovery pin) at its transition sites.
+    if (riding && !onFoot) {
       this.surfaceFollow.retain(prev.player, curr.player, this.fixedDt);
       const botched = this.tricks.update(
         prev.player,

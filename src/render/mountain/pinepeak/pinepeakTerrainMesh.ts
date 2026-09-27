@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SUN_UNIFORM } from '../../timeOfDay';
 import type { PinePeakTerrain } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import {
   baseHeight,
@@ -46,10 +47,24 @@ const FRAG_HEAD = /* glsl */ `
   varying vec3 vWPos;
   varying vec3 vWNormal;
   uniform float facetAmount;
+  uniform vec3 sunDir;
   float ppHash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
     return fract(p.x * p.y);
+  }
+  float ppNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(ppHash(i), ppHash(i + vec2(1.0, 0.0)), u.x),
+               mix(ppHash(i + vec2(0.0, 1.0)), ppHash(i + vec2(1.0, 1.0)), u.x), u.y);
+  }
+  // Ice: polished patches on steep groomed pitches (black/red runs).
+  float ppIce(vec3 wpos, vec3 n, float groom) {
+    float steep = smoothstep(0.93, 0.83, n.y);
+    float patchy = smoothstep(0.55, 0.75, ppNoise(wpos.xz / 18.0));
+    return steep * patchy * groom;
   }
 `;
 // Corduroy: stripes ACROSS the fall line (grooves run along travel).
@@ -67,7 +82,61 @@ const FRAG_COLOR = /* glsl */ `
     diffuseColor.rgb *= 1.0 + cord * 0.16 * vGroom * fade;
     // Slightly brighter, cleaner snow on the groom; faint speckle off-piste.
     diffuseColor.rgb *= mix(0.985 + 0.03 * ppHash(floor(vWPos.xz * 0.5)), 1.02, vGroom);
+    // Ice patches read faintly blue-grey and glossy.
+    float ice = ppIce(vWPos, normalize(vWNormal), vGroom);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.86, 0.92, 1.0), ice * 0.8);
   }
+`;
+// Roughness: satin groom, matte powder, glossy ice.
+const FRAG_ROUGH = /* glsl */ `
+  {
+    float ice = ppIce(vWPos, normalize(vWNormal), vGroom);
+    roughnessFactor = mix(mix(0.92, 0.74, vGroom), 0.32, ice);
+  }
+`;
+// Powder: wind ripples (sastrugi) perturb the normal off-piste, near field.
+const FRAG_POWDER = /* glsl */ `
+  {
+    float dist = length(vWPos - cameraPosition);
+    float near = 1.0 - smoothstep(35.0, 140.0, dist);
+    float amp = 0.11 * (1.0 - vGroom) * near;
+    if (amp > 0.001) {
+      vec2 q = vWPos.xz * vec2(0.9, 0.35);
+      float e = 0.35;
+      float h0 = ppNoise(q);
+      float hx = ppNoise(q + vec2(e, 0.0));
+      float hz = ppNoise(q + vec2(0.0, e));
+      vec3 wn = normalize((inverse(viewMatrix) * vec4(normal, 0.0)).xyz);
+      wn = normalize(wn + vec3(-(hx - h0), 0.0, -(hz - h0)) * amp / e);
+      normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
+    }
+  }
+`;
+// Sparkle: sparse crystals that flash when their mirror points at the sun —
+// only near the camera, stronger on fresh powder than on the groom.
+const FRAG_SPARKLE = /* glsl */ `
+  {
+    float dist = length(vWPos - cameraPosition);
+    float near = 1.0 - smoothstep(6.0, 45.0, dist);
+    if (near > 0.0) {
+      vec2 cell = floor(vWPos.xz * 7.0);
+      float h = ppHash(cell);
+      if (h > 0.985) {
+        vec3 jitter = normalize(vec3(ppHash(cell + 3.1) - 0.5, 1.6, ppHash(cell + 7.7) - 0.5));
+        vec3 wn = normalize((inverse(viewMatrix) * vec4(normal, 0.0)).xyz);
+        vec3 facetN = normalize(wn + jitter * 0.9);
+        vec3 v = normalize(cameraPosition - vWPos);
+        float mirror = max(dot(reflect(-v, facetN), normalize(sunDir)), 0.0);
+        float lit = step(0.05, dot(wn, normalize(sunDir)));
+        float glint = pow(mirror, 180.0) * lit * near * mix(1.0, 0.45, vGroom);
+        totalEmissiveRadiance += vec3(1.0, 0.98, 0.94) * glint * 6.0;
+      }
+    }
+  }
+`;
+// Shade side leans cool blue (sky fill), sunlit snow stays near-white.
+const FRAG_SHADE = /* glsl */ `
+  reflectedLight.indirectDiffuse *= vec3(0.9, 0.97, 1.14);
 `;
 const FRAG_NORMAL = /* glsl */ `
   {
@@ -87,6 +156,7 @@ export function createTerrainMaterial(facetAmount: number): THREE.MeshStandardMa
   });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.facetAmount = { value: facetAmount };
+    shader.uniforms.sunDir = SUN_UNIFORM;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${VERT_HEAD}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`);
@@ -95,8 +165,17 @@ export function createTerrainMaterial(facetAmount: number): THREE.MeshStandardMa
       .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_COLOR}`)
       .replace(
         '#include <normal_fragment_begin>',
-        `#include <normal_fragment_begin>\n${FRAG_NORMAL}`,
-      );
+        `#include <normal_fragment_begin>\n${FRAG_NORMAL}\n${FRAG_POWDER}`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>\n${FRAG_ROUGH}`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>\n${FRAG_SPARKLE}`,
+      )
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${FRAG_SHADE}`);
   };
   return material;
 }

@@ -1,7 +1,14 @@
 import * as THREE from 'three';
+import type { CrowdPerson } from './pinepeakCrowd';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
 import { LAKE, VILLAGE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import {
+  BUILDING_PALETTE,
+  BUILDING_TYPES,
+  buildingTypeFor,
+  type BuildingType,
+} from './pinepeakVillageTypes';
 
 /**
  * Base Village: alpine chalets (stone plinth, timber walls, balconies, deep
@@ -31,6 +38,8 @@ interface ChaletSpec {
   yaw: number;
   wood: number;
   kind?: 'chalet' | 'lodge' | 'chapel';
+  /** Blender building type (regular buildings; lodge/chapel stay procedural). */
+  type?: BuildingType;
 }
 
 const WOODS = [0x7b4a2b, 0x8c5a35, 0x6a3f27, 0x94643d];
@@ -249,7 +258,7 @@ function villageSpecs(blocked: BuildingFilter): ChaletSpec[] {
     r: Math.hypot(sp.width, sp.depth) / 2,
   }));
   let seed = 1;
-  for (const ring of rings) {
+  rings.forEach((ring, ringIndex) => {
     for (const [a0, a1] of ring.sectors) {
       const arc = (((a1 - a0) * Math.PI) / 180) * ring.radius;
       const count = Math.max(1, Math.floor(arc / ring.gap));
@@ -260,8 +269,11 @@ function villageSpecs(blocked: BuildingFilter): ChaletSpec[] {
         const r = ring.radius + (hash01(seed, 5, 11) - 0.5) * 8;
         const x = cx + Math.cos(a) * r;
         const z = cz + Math.sin(a) * r;
-        const width = 8.5 + hash01(seed, 9, 11) * 5;
-        const depth = 7.5 + hash01(seed, 13, 11) * 4;
+        const type = buildingTypeFor(Math.min(3, ringIndex), hash01(seed, 23, 11));
+        const nominal = BUILDING_TYPES[type];
+        // ±10% on the authored footprint: variety without stretching details
+        const width = nominal.width * (0.92 + hash01(seed, 9, 11) * 0.18);
+        const depth = nominal.depth * (0.92 + hash01(seed, 13, 11) * 0.18);
         const radius = Math.hypot(width, depth) / 2;
         if (taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + radius + 2.5)) continue;
         if (blocked(x, z, radius)) continue;
@@ -274,21 +286,25 @@ function villageSpecs(blocked: BuildingFilter): ChaletSpec[] {
           floors: 2 + Math.floor(hash01(seed, 17, 11) * 2),
           yaw: Math.atan2(cx - x, cz - z) + (hash01(seed, 7, 11) - 0.5) * 0.25,
           wood: WOODS[Math.floor(hash01(seed, 19, 11) * WOODS.length)]!,
+          type,
         });
       }
     }
-  }
+  });
   // Hamlet by Crystal Lake.
+  const hamlet: BuildingType[] = ['AFRAME', 'STONEHOUSE', 'CHALET', 'AFRAME'];
   for (let i = 0; i < 4; i++) {
     const a = 0.2 + i * 0.35;
+    const type = hamlet[i]!;
     specs.push({
       x: LAKE.x + Math.cos(a) * (LAKE.rx + 40) + 30,
       z: LAKE.z - Math.sin(a) * (LAKE.rz + 35) - 20,
-      width: 9,
-      depth: 8,
+      width: BUILDING_TYPES[type].width,
+      depth: BUILDING_TYPES[type].depth,
       floors: 2,
       yaw: a + Math.PI,
       wood: WOODS[i % WOODS.length]!,
+      type,
     });
   }
   return specs.filter((sp) => !blocked(sp.x, sp.z, Math.hypot(sp.width, sp.depth) / 2));
@@ -324,11 +340,60 @@ export function villageBuildings(
         y: baseY - 0.4,
         width: spec.width + 0.4,
         depth: spec.depth + 0.4,
-        height: 1 + spec.floors * chaletFloorH(spec),
+        height: spec.type
+          ? BUILDING_TYPES[spec.type].height * typeScale(spec)
+          : 1 + spec.floors * chaletFloorH(spec),
         yaw: spec.yaw,
       },
     };
   });
+}
+
+/** Uniform-ish scale of a typed building (heights follow the footprint). */
+function typeScale(spec: ChaletSpec): number {
+  const n = BUILDING_TYPES[spec.type!];
+  return (spec.width / n.width + spec.depth / n.depth) / 2;
+}
+
+/**
+ * A typed building from its Blender template: scaled to the footprint,
+ * turned to face the plaza and repainted from the palette by material name
+ * (lit glass goes to the emissive windows mesh).
+ */
+function buildTyped(
+  spec: ChaletSpec,
+  groundY: number,
+  parts: readonly TemplatePart[],
+): { body: THREE.BufferGeometry; windows: THREE.BufferGeometry | null } {
+  const n = BUILDING_TYPES[spec.type!];
+  const sx = spec.width / n.width;
+  const sz = spec.depth / n.depth;
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(spec.x, groundY, spec.z),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(0, spec.yaw, 0)),
+    new THREE.Vector3(sx, (sx + sz) / 2, sz),
+  );
+  const pick = (name: string, salt: number): THREE.Color | null => {
+    const list = BUILDING_PALETTE[name];
+    if (!list) return null;
+    const h = hash01(Math.round(spec.x * 3), Math.round(spec.z * 3), salt);
+    return new THREE.Color(list[Math.floor(h * list.length) % list.length]!);
+  };
+  const body: THREE.BufferGeometry[] = [];
+  const glass: THREE.BufferGeometry[] = [];
+  parts.forEach((part, i) => {
+    const g = part.geometry.clone().applyMatrix4(m);
+    if (part.material === 'V_GLASS') {
+      glass.push(colored(g, new THREE.Color(0xffffff)));
+      return;
+    }
+    const color = pick(part.material, 31 + i) ?? part.color;
+    body.push(colored(g, color));
+  });
+  const merged = mergeGeometries(body)!;
+  const windows = glass.length ? mergeGeometries(glass)! : null;
+  for (const g of [...body, ...glass]) g.dispose();
+  return { body: merged, windows };
 }
 
 function minCornerY(s: ChaletSpec, groundY: (x: number, z: number) => number): number {
@@ -349,12 +414,34 @@ function minCornerY(s: ChaletSpec, groundY: (x: number, z: number) => number): n
   return y - 0.4;
 }
 
-export function buildVillage(village: readonly VillageBuilding[]): VillageVisuals {
+/** One Blender template primitive: geometry + its material name/colour. */
+export interface TemplatePart {
+  geometry: THREE.BufferGeometry;
+  material: string;
+  color: THREE.Color;
+}
+
+/**
+ * Builds the village. With `templates` (the Blender library), typed
+ * buildings use their authored models; without it — or for the lodge and
+ * the chapel — the procedural chalet stands in.
+ */
+export function buildVillage(
+  village: readonly VillageBuilding[],
+  templates?: ReadonlyMap<BuildingType, readonly TemplatePart[]>,
+): VillageVisuals {
   const group = new THREE.Group();
   group.name = 'pinepeak-village';
   const bodies: THREE.BufferGeometry[] = [];
   const windows: THREE.BufferGeometry[] = [];
   for (const b of village) {
+    const parts = b.spec.type ? templates?.get(b.spec.type) : undefined;
+    if (parts) {
+      const built = buildTyped(b.spec, b.baseY, parts);
+      bodies.push(built.body);
+      if (built.windows) windows.push(built.windows);
+      continue;
+    }
     const built = buildChalet(b.spec, b.baseY);
     bodies.push(built.body);
     windows.push(built.windows);
@@ -400,7 +487,14 @@ const JACKETS = [0xe8412c, 0x2f6fe0, 0xf2b705, 0x2fae4e, 0x8e44ad, 0xff7a1a, 0x1
 export function buildPlazaLife(
   groundY: (x: number, z: number) => number,
   liftQueue: { x: number; z: number },
-): { group: THREE.Group; dispose(): void } {
+): {
+  group: THREE.Group;
+  /** Where people stand (the rider-clone crowd reuses these spots). */
+  people: CrowdPerson[];
+  /** Hides the placeholder figures once the rider crowd is mounted. */
+  hidePeople(): void;
+  dispose(): void;
+} {
   const group = new THREE.Group();
   group.name = 'pinepeak-plaza-life';
   const disposables: Array<{ dispose(): void }> = [];
@@ -468,7 +562,7 @@ export function buildPlazaLife(
   const jacketGeo = new THREE.BoxGeometry(0.44, 0.62, 0.28);
   jacketGeo.translate(0, 1.1, 0);
   jacketGeo.deleteAttribute('uv');
-  const people: Array<{ x: number; z: number; yaw: number; color: number }> = [];
+  const people: Array<{ x: number; z: number; yaw: number; color: number; riding: boolean }> = [];
   const cluster = (x0: number, z0: number, n: number, spread: number, seed: number): void => {
     for (let i = 0; i < n; i++) {
       const a = hash01(seed, i, 71) * Math.PI * 2;
@@ -478,6 +572,7 @@ export function buildPlazaLife(
         z: z0 + Math.sin(a) * r,
         yaw: hash01(seed, i, 79) * Math.PI * 2,
         color: JACKETS[Math.floor(hash01(seed, i, 83) * JACKETS.length)]!,
+        riding: false,
       });
     }
   };
@@ -489,6 +584,7 @@ export function buildPlazaLife(
       z: liftQueue.z - 8 - i * 1.1,
       yaw: Math.PI * 0.2,
       color: JACKETS[i % JACKETS.length]!,
+      riding: true,
     });
   }
   cluster(cx, cz - 70, 12, 12, 3);
@@ -523,6 +619,11 @@ export function buildPlazaLife(
 
   return {
     group,
+    people: people.map(({ x, z, yaw, riding }) => ({ x, z, yaw, riding })),
+    hidePeople() {
+      bodies.visible = false;
+      jackets.visible = false;
+    },
     dispose() {
       for (const d of disposables) d.dispose();
       group.removeFromParent();

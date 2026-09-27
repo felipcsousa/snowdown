@@ -141,10 +141,12 @@ describe('P3 — dois controladores, uma física', () => {
     const simple = await run(def('simple', 1, 0), 'simple');
     const pro = await run(def('pro', 1, 0.9), 'pro');
 
-    const sAt90 = headingAt(simple.getSamples(), 90);
     const pAt90 = headingAt(pro.getSamples(), 90);
+    // P16: Simple's full-steer skid catches an edge before 90° and the rider
+    // now stops dead — compare both at the tick Pro completes the turn.
+    const sAtSameTick = simple.getSamples().find((q) => q.tick === pAt90.tick)!;
     // Mesma mudança de heading: o carve limpo do Pro preserva mais velocidade
     // (Simple com steer total derrapa — demand > teto de pressão do assist).
-    expect(pAt90.speed).toBeGreaterThan(sAt90.speed);
+    expect(pAt90.speed).toBeGreaterThan(sAtSameTick.speed);
   }, 60000);
 });

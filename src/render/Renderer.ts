@@ -18,6 +18,7 @@ import {
   applyLightingProfile,
   setupLighting,
   sunOffset,
+  type LightingProfile,
   type LightingRig,
 } from './LightingSetup';
 import { DREAM_PRESENTATION, type PresentationProfile } from './presentation';
@@ -26,6 +27,11 @@ import { updateHorizonMaterials } from './mountain/HorizonMaterial';
 import { buildPisteMarkers } from './mountain/PisteMarkers';
 import { addCumulusField, type CumulusField } from './mountain/CloudSea';
 import { SnowSpray } from './objects/SnowSpray';
+import { SnowTrail } from './objects/SnowTrail';
+import { RiderPresentation } from './objects/riderPresentation';
+import { PostFX } from './PostFX';
+import type { Stance } from './stance';
+import { SUN_UNIFORM, timeOfDayFromHash, type TimeOfDay } from './timeOfDay';
 import { disposeObject3D } from './disposeObject3D';
 import { renderQuality } from './quality';
 
@@ -64,6 +70,11 @@ export interface WorldVisuals {
   update?(camera: THREE.Camera): void;
   /** Hides collected pickups (game layer owns the collected set). */
   setCollectedTokens?(ids: ReadonlySet<number>): void;
+  /** The skinned rider is ready (its GLB scene, clips on `.animations`):
+   *  worlds may populate crowds from it. Called once, whichever lands first. */
+  setCharacter?(template: THREE.Object3D): void;
+  /** The Blender snowboard deck is ready (crowd boards may use it). */
+  setBoardModel?(board: THREE.Object3D): void;
   dispose(): void;
 }
 
@@ -72,6 +83,9 @@ export interface WorldVisuals {
 // carves with ~30° of body lean at mid edge angles; the sim's carve pulses
 // peak ~35°, which must read aggressive, not upright.
 const MAX_BANK_RAD = 0.72;
+
+/** Adaptive resolution floor (fraction of the native pixel ratio). */
+const MIN_RES_SCALE = 0.55;
 
 /** Positive edge loads the +X rail: local Z rotation must be negative. */
 function bankingFromEdge(edgeAngleDeg: number, grounded: boolean): number {
@@ -117,8 +131,32 @@ export class Renderer {
   private world: WorldVisuals | null = null;
   private readonly spray = new SnowSpray();
   private readonly sprayOrigin = new THREE.Vector3();
-  private readonly sprayVelocity = new THREE.Vector3();
+  private postFX: PostFX | null = null;
+  private resScale = 1;
+  private refreshMs = 1000 / 30;
+  private frameEmaMs = 0;
+  private adaptFrames = 0;
+  private tod: TimeOfDay = timeOfDayFromHash(window.location.hash);
+  private lightingProfile: LightingProfile = DREAM_PRESENTATION.lighting;
+  /** Stateful rider presentation (switch/slide blends, fall/landing pulses,
+   *  animation input) — see riderPresentation.ts. */
+  private readonly riderPres = new RiderPresentation();
   private readonly sprayOutward = new THREE.Vector3();
+  private readonly trail = new SnowTrail();
+  /** Skinned rider scene, kept for world crowds (setCharacter). */
+  private characterTemplate: THREE.Object3D | null = null;
+  /** Blender deck, kept for world crowds (setBoardModel). */
+  private boardTemplate: THREE.Object3D | null = null;
+  private readonly trailSample = {
+    grounded: false,
+    point: new THREE.Vector3(),
+    normal: new THREE.Vector3(),
+    lateral: new THREE.Vector3(),
+    speedMs: 0,
+    skid: 0,
+    brake: 0,
+  };
+  private readonly sprayVelocity = new THREE.Vector3();
 
   constructor(private readonly container: HTMLElement) {
     try {
@@ -154,12 +192,16 @@ export class Renderer {
 
     this.sky = addSky(this.scene, this.gl);
     this.scene.add(this.spray.points);
+    this.scene.add(this.trail.mesh);
 
     this.avatar = new SnowboarderAvatar();
     this.scene.add(this.avatar.object);
 
     this.camera = new ChaseCamera(1);
     this.scene.add(this.debugGizmos.group);
+
+    // Bloom + grade + speed blur; `#low` keeps the direct render path.
+    this.postFX = renderQuality() === 'low' ? null : new PostFX(this.gl, this.scene, this.camera.camera);
 
     this.readContainerSize();
     this.applySize();
@@ -178,9 +220,10 @@ export class Renderer {
     alpha: number,
     frameDeltaSec: number,
     visuals?: FrameVisuals,
-    input?: { brake: number; skate: number },
+    input?: { brake: number; skate: number; tuck?: number; steer?: number },
   ): void {
     lerpVec3(previous.player.position, current.player.position, alpha, this.interpolated);
+    this.adaptResolution(frameDeltaSec);
 
     const player = current.player;
     // On the chair the board frame is stale (no snowboard physics): pose the
@@ -208,10 +251,27 @@ export class Renderer {
       player.controlAuthority,
       input,
     );
-    // Trick spin (presentation of the TrickSystem state): rotate about the
-    // board-up axis; the physical board yaw is untouched.
-    if (player.trickSpinRad !== 0) this.avatar.object.rotateY(-player.trickSpinRad);
-    this.avatar.setSkinnedMotion(Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z));
+    // Rider presentation over the interpolated state: trick rotations,
+    // switch/boardslide blends, animation input and the feedback scalars
+    // (the state machine lives in riderPresentation.ts).
+    const pres = this.riderPres.frame(
+      previous.player,
+      player,
+      seated,
+      {
+        brake: input?.brake ?? 0,
+        tuck: input?.tuck ?? 0,
+        skatePulse: input?.skate ?? 0,
+        steer: input?.steer ?? 0,
+      },
+      frameDeltaSec,
+    );
+    if (pres.rot.yawRad !== 0) this.avatar.object.rotateY(pres.rot.yawRad);
+    if (pres.rot.pitchRad !== 0) this.avatar.object.rotateX(pres.rot.pitchRad);
+    if (pres.rot.slideYawRad > 0) this.avatar.object.rotateY(pres.rot.slideYawRad);
+    this.avatar.setSwitchRiding(pres.ridingSwitch);
+    this.avatar.setAnimState(pres.anim);
+    this.avatar.setOnFoot(player.onFoot);
     this.avatar.updateSkinned(frameDeltaSec);
     this.updateSun(this.interpolated);
     this.camera.update(
@@ -225,6 +285,7 @@ export class Renderer {
         groundPoint: player.groundPoint,
         edgeAngleDeg: player.board.edgeAngleDeg,
         onLift: current.transport.status === 'ON_LIFT',
+        onFoot: player.onFoot,
       },
       this.collisionProbe ?? undefined,
     );
@@ -233,23 +294,46 @@ export class Renderer {
       this.debugGizmos.update({ position: this.interpolated, ...visuals.debug });
     }
 
-    // Carve spray: powder kicked from the board tail while edging at speed.
+    // Carve spray: powder kicked from the board tail while edging at speed;
+    // while shaking the snow off, small puffs thrown from the body instead.
+    const fb = pres.feedback;
     const speed = Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z);
-    const carve = Math.min(1, Math.abs(player.board.edgeAngleDeg) / 55);
-    const strength = player.grounded
-      ? Math.min(1, Math.max(0, (speed - 4) / 8) * (0.55 + 0.45 * carve))
-      : 0;
-    if (strength > 0.02) {
+    if (fb.sprayStrength > 0.02) {
       this.avatar.getSprayOrigin(this.sprayOrigin);
       this.sprayVelocity.set(player.velocity.x, player.velocity.y, player.velocity.z);
+      // Positive edge = toe edge down (+lateral): snow flies to the heel side.
+      const side = -Math.sign(player.board.edgeAngleDeg);
+      this.sprayOutward.set(player.boardLateral.x * side, 0, player.boardLateral.z * side).normalize();
       this.spray.update(frameDeltaSec, {
         origin: this.sprayOrigin,
         velocity: this.sprayVelocity,
-        strength,
+        strength: Math.min(1, fb.sprayStrength),
+        curtain: fb.sprayCurtain,
+        outward: this.sprayOutward,
       });
+    } else if (fb.shakePuffs) {
+      this.sprayOrigin.set(this.interpolated.x, this.interpolated.y + 0.1, this.interpolated.z);
+      this.sprayVelocity.set(0, 0, 0);
+      this.spray.update(frameDeltaSec, { origin: this.sprayOrigin, velocity: this.sprayVelocity, strength: 0.35 });
     } else {
       this.spray.update(frameDeltaSec, null);
     }
+
+    // Board track: contact point shifted by the interpolation offset so the
+    // ribbon ends under the drawn board, not one tick ahead of it.
+    const ts = this.trailSample;
+    ts.grounded = fb.trailContact;
+    ts.point.set(
+      player.groundPoint.x + this.interpolated.x - player.position.x,
+      player.groundPoint.y + this.interpolated.y - player.position.y,
+      player.groundPoint.z + this.interpolated.z - player.position.z,
+    );
+    ts.normal.set(player.groundNormal.x, player.groundNormal.y, player.groundNormal.z);
+    ts.lateral.set(player.boardLateral.x, player.boardLateral.y, player.boardLateral.z);
+    ts.speedMs = speed;
+    ts.skid = player.board.skidRatio;
+    ts.brake = fb.trailBrake;
+    this.trail.update(frameDeltaSec, ts);
 
     const camera =
       this.overviewEnabled && this.overviewCamera ? this.overviewCamera : this.camera.camera;
@@ -257,12 +341,43 @@ export class Renderer {
     this.sky?.follow(camera, elapsed);
     updateHorizonMaterials(this.horizonMaterials, camera);
     this.world?.update?.(camera);
-    this.gl.render(this.scene, camera);
+    if (this.postFX) {
+      // Overview/debug cameras get the grade but never the speed blur.
+      const blurSpeed = camera === this.camera.camera ? speed * 3.6 : 0;
+      this.postFX.render(camera, frameDeltaSec, blurSpeed);
+    } else {
+      this.gl.render(this.scene, camera);
+    }
   }
 
   /** Forwards the collected-token set to the world visuals (if any). */
   setCollectedTokens(ids: ReadonlySet<number>): void {
     this.world?.setCollectedTokens?.(ids);
+  }
+
+  /** Current time-of-day preset (sky, sun, fill, fog, exposure). */
+  get timeOfDay(): TimeOfDay {
+    return this.tod;
+  }
+
+  /**
+   * Time of day on top of the mountain's lighting profile: the preset tints
+   * and re-aims the sun, recolours sky/fog/fill and scales exposure. The
+   * shared SUN_UNIFORM carries the direction to the snow glints.
+   */
+  setTimeOfDay(tod: TimeOfDay): void {
+    this.tod = tod;
+    const profile = this.lightingProfile;
+    this.sky?.setColors(tod.zenith, tod.mid, tod.horizon, tod.sunDir);
+    SUN_UNIFORM.value.copy(tod.sunDir);
+    this.sunOffset.copy(tod.sunDir).multiplyScalar(profile.sunDistanceM);
+    this.sun.color.setHex(tod.sunColor);
+    this.sun.intensity = profile.sun.intensity * tod.sunScale;
+    this.rig.hemisphere.color.setHex(tod.hemiSky);
+    this.rig.hemisphere.groundColor.setHex(tod.hemiGround);
+    this.rig.hemisphere.intensity = profile.hemisphere.intensity * tod.hemiScale;
+    this.rig.fog.color.setHex(tod.horizon);
+    this.gl.toneMappingExposure = profile.exposure * tod.exposureScale;
   }
 
   /** Applies a mountain's presentation profile (lighting + chase framing).
@@ -273,6 +388,8 @@ export class Renderer {
     applyLightingProfile(this.gl, this.scene, this.rig, profile.lighting);
     this.sunOffset.copy(sunOffset(profile.lighting));
     this.camera.setFraming(profile.camera);
+    this.lightingProfile = profile.lighting;
+    this.setTimeOfDay(this.tod);
   }
 
   /** Camera currently rendering the frame (chase or F5 overview) — diagnostics
@@ -290,9 +407,28 @@ export class Renderer {
   setCharacterModel(model: THREE.Object3D, opts?: { preStanced?: boolean; skinned?: boolean }): void {
     if (opts?.skinned) {
       this.avatar.attachSkinnedModel(model);
+      this.characterTemplate = model;
+      this.world?.setCharacter?.(model);
     } else {
       this.avatar.attachModel(model, opts);
     }
+  }
+
+  /** Blender snowboard for the rider (deck + binding templates). */
+  setBoardModel(board: THREE.Object3D, binding: THREE.Object3D): void {
+    this.avatar.setBoardModel(board, binding);
+    this.boardTemplate = board;
+    this.world?.setBoardModel?.(board);
+  }
+
+  /** Camera heading (rad): the frame on-foot WASD is relative to. */
+  cameraYaw(): number {
+    return this.camera.headingYaw;
+  }
+
+  /** Front foot (regular / goofy) — presentation only. */
+  setStance(stance: Stance): void {
+    this.avatar.setStance(stance);
   }
 
   /** Advances the skinned rider's animation mixer (no-op for the rigid rider). */
@@ -359,6 +495,8 @@ export class Renderer {
   ): void {
     this.world = world;
     this.scene.add(world.root);
+    if (this.characterTemplate) world.setCharacter?.(this.characterTemplate);
+    if (this.boardTemplate) world.setBoardModel?.(this.boardTemplate);
     this.signsGroup = buildSigns(definition.signs, groundY);
     this.scene.add(this.signsGroup);
     this.debugView = new MountainDebugView(definition);
@@ -423,6 +561,21 @@ export class Renderer {
   setFogRange(near: number, far: number): void {
     if (!(this.scene.fog instanceof THREE.Fog)) return;
     this.fogRestore.setNormalRange(near, far);
+  }
+
+  /**
+   * Compiles every scene material ahead of the first frame (parallel with
+   * KHR_parallel_shader_compile). Bounded: never holds the start > 2.5 s.
+   */
+  async precompile(): Promise<void> {
+    const compile = this.gl.compileAsync(this.scene, this.camera.camera).catch(() => undefined);
+    await Promise.race([compile, new Promise((resolve) => setTimeout(resolve, 2500))]);
+  }
+
+  /** View distance of the chase camera (m) — pair with the fog far so what
+   *  the fog fully hides is clipped instead of drawn. */
+  setViewDistance(meters: number): void {
+    this.camera.setFar(meters);
   }
 
   /** Toggles the dev overview camera (does not touch the chase camera).
@@ -504,6 +657,7 @@ export class Renderer {
   }
 
   dispose(): void {
+    this.postFX?.dispose();
     this.resizeObserver.disconnect();
     this.debugGizmos.dispose();
     this.sky?.dispose();
@@ -526,6 +680,7 @@ export class Renderer {
   private disposeScene(): void {
     this.avatar.dispose();
     this.spray.dispose();
+    this.trail.dispose();
     if (this.cloudSea) {
       this.cloudSea.dispose();
       this.cloudSea = null;
@@ -565,9 +720,43 @@ export class Renderer {
     };
   }
 
+  /**
+   * Adaptive resolution: holds the display's refresh rate by trading pixels.
+   * The refresh interval is estimated as the smallest frame delta seen (it
+   * drifts up slowly so a 120 Hz → 60 Hz monitor move is picked up); when the
+   * averaged frame runs 30% over it the render scale steps down, and when
+   * frames fit comfortably it steps back up. Hitches > 100 ms (hidden tab,
+   * GC, shader compile) are ignored.
+   */
+  private adaptResolution(frameDeltaSec: number): void {
+    if (renderQuality() === 'low') return;
+    const ms = frameDeltaSec * 1000;
+    if (!(ms > 0) || ms > 100) return;
+    this.refreshMs = Math.min(this.refreshMs * 1.0004, ms);
+    this.frameEmaMs = this.frameEmaMs === 0 ? ms : this.frameEmaMs * 0.94 + ms * 0.06;
+    if (++this.adaptFrames < 90) return;
+    this.adaptFrames = 0;
+    const budget = Math.max(this.refreshMs, 1000 / 240);
+    let next = this.resScale;
+    if (this.frameEmaMs > budget * 1.3) next = Math.max(MIN_RES_SCALE, this.resScale * 0.87);
+    else if (this.frameEmaMs < budget * 1.06) next = Math.min(1, this.resScale * 1.08);
+    if (Math.abs(next - this.resScale) > 0.005) {
+      this.resScale = next;
+      this.applySize();
+    }
+  }
+
+  /** Current adaptive render scale (1 = native pixel ratio). */
+  get resolutionScale(): number {
+    return this.resScale;
+  }
+
   private applySize(): void {
-    this.gl.setPixelRatio(Math.min(window.devicePixelRatio, renderQuality() === 'low' ? 1 : 2));
+    const basePixelRatio = Math.min(window.devicePixelRatio, renderQuality() === 'low' ? 1 : 2);
+    const pixelRatio = Math.max(0.5, basePixelRatio * this.resScale);
+    this.gl.setPixelRatio(pixelRatio);
     this.gl.setSize(this.containerSize.width, this.containerSize.height, false);
+    this.postFX?.setSize(this.containerSize.width, this.containerSize.height, pixelRatio);
     this.camera.setAspect(this.containerSize.width / this.containerSize.height);
   }
 }

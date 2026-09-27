@@ -440,3 +440,106 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
 - [x] Testes novos: descida completa das 5 pistas e ciclo dos 3 lifts no
       Rapier real, invariantes do terreno, GameSession, TrickSystem.
 
+
+### P14 — Assets Blender: rider animado, pinheiros e lifts vivos ✅ (2026-09-27)
+
+- [x] Rider: biblioteca de animação autorada no Blender sobre o rig Tripo
+      (`tools/blender/animate_rider.py`, IK temporário com pés cravados na
+      prancha → bake FK): `ride`, `carve_toe`, `carve_heel`, `brake`, `tuck`,
+      `skate`, `air`, `grab`, `fall`, `recover`, `seated`. O walk do Tripo e
+      os `pose_*` estáticos saem do GLB.
+- [x] Runtime: `riderAnimation.ts` (puro, testado) mistura os clips pela
+      simulação — cascata skate > freio > tuck > carve > ride no chão; ar/grab,
+      queda/recuperação (tempo do clip = `conditionSec`) e cadeira exclusivos.
+      Corrigido: o `AssetManager` descartava `gltf.animations` (o walk antigo
+      nunca tocava).
+- [x] Lifts funcionando: o cabo de TODOS os lifts gira sempre (antes só
+      andava com o jogador a bordo); cadeiras reais a cada 30 m (fim das
+      cadeiras só visuais); no embarque o cabo do lift ativo se ajusta para a
+      próxima cadeira chegar exatamente no fim da espera de 1,2 s.
+- [x] `pinepeak-library.glb` (`tools/blender/build_pinepeak_library.py`,
+      122 KB): 2 pinheiros em camadas serrilhadas com neve (~210 tris),
+      impostor distante (10 tris), cadeira quádrupla, cabeça de torre com
+      roldanas/passarela, terminal + bullwheel. Carregada em paralelo e
+      aplicada por hot-swap sobre os fallbacks procedurais; bullwheels giram
+      na velocidade do cabo e as cadeiras balançam pivotando no grip.
+- [x] Botas centradas na prancha: o avatar mede tornozelo→dedos no primeiro
+      frame animado e desloca o rider para o meio da bota ficar no eixo da
+      prancha (a caixa envolvente era puxada pela mochila).
+- [x] Câmera PinePeak no enquadramento da key art: 3,4 m atrás, 1,75 m acima,
+      lente 6% mais aberta (rider ~30% do quadro, terço inferior).
+- [x] Rastro na neve (`SnowTrail`): sulco fino no carve, raspagem larga no
+      freio/derrapagem e no corpo deslizando na queda; esmaece em 25 s.
+- [x] Queda custa velocidade: impacto mantém 55% da velocidade horizontal e o
+      deslize no chão usa μ 0,3 (antes 0,12). Varrido contra o piloto de
+      medalhas: todas as pistas seguem dentro do bronze.
+- [x] Multidão da vila = clones do rider (`pinepeakCrowd`): jaqueta recolorida
+      no shader, pranchas variadas (sob os pés na fila do lift, fincadas na
+      neve na praça), clips `ride`/`stand` (novo clip em pé no Blender).
+
+### P15 — Gameplay + gráficos: fluxo, feedback, truques, look e vila ✅ (2026-09-27)
+
+- [x] **Fluxo das pistas** (`tools/pinepeak/flow.ts` mede perfil e velocidade
+      do piloto automático): piso de inclinação por dificuldade (verde 4° →
+      vermelha/preta 6°, limitado a 75% da média), rampa de saída em todas as
+      largadas, chegada menos amortecida nos platôs e **bermas** nas curvas
+      (borda de fora elevada, tan φ = v²κ/g a 14 m/s). Nenhuma pista fica
+      abaixo de 25 km/h além da largada; Pine Traverse 105,6 → 93,6 s, 0 quedas.
+- [x] **Feedback do carve**: áudio procedural (`SnowAudio`: chiado de borda,
+      raspagem com trepidação, baque de pouso/queda, estalo na remada),
+      vibração do gamepad, spray em "cortina" jogado para fora da curva,
+      trepidação sutil da câmera em alta velocidade.
+- [x] **Truques**: 4 grabs (Indy/Nose/Tail/Method, clips novos no Blender),
+      back/frontflip, pouso perfeito ×1,5, jib boxes com Boardslide e parque
+      na Village Descent (+1 kicker M).
+- [x] **Gráficos**: neve com cintilação ao sol, sombras azuladas, groomed
+      acetinado × powder com ondulações × placas de gelo; hora do dia (`T`,
+      `#golden`, `#morning`); pós-processamento (bloom só no HDR quente,
+      grade, vinheta e motion blur radial pela velocidade; desligado no
+      `#low`); detalhe na borda das pistas (mudas, montes de neve, pedras) e
+      bandeirinhas tremulando.
+- [x] **Animação**: o corpo antecipa a curva pelo comando, absorve o pouso e
+      cai de dois jeitos (heel senta, toe de joelhos) com recuperações
+      próprias.
+- [x] **Vila**: 6 tipos modelados no Blender (chalé, chalé em L, hotel, loja
+      com toldo, A-frame, casa de pedra) distribuídos por anel, com paleta
+      por prédio (madeira, reboco, venezianas, toldo, placa).
+
+### P16 — Queda completa e performance ✅ (2026-09-27)
+
+- [x] Queda: o deslize se esvai (amortecimento 3,2/s) e o rider PARA; na
+      recuperação (2,4 s) fica preso no lugar — levanta (clip `recover`/
+      `recover_toe`), sacode a neve (`shake`, com punhados de neve) e volta
+      a andar do zero, virado para a direção em que vinha (linha de queda se
+      ela apontasse morro acima).
+- [x] Chegadas de platô cobrem o fim das pistas (o Ridge Run terminava 58 m
+      antes do raio da chegada — um rider parado ali ficava preso).
+- [x] Performance e carregamento progressivo — ver docs/PERFORMANCE.md (P16).
+
+### P17 — Stance, prancha, andar a pé e lifts destacáveis ✅ (2026-09-27)
+
+- [x] **Pé da frente**: seletor Regular/Goofy no menu (`G`, salvo em
+      `localStorage`); goofy espelha o rider e inverte toe/heel. Descendo de
+      cauda, o rider gira 180° e anda em **switch** (histerese na velocidade
+      ao longo da prancha).
+- [x] **Prancha Blender** (`tools/blender/build_snowboard.py`): 1,55 m com
+      sidecut, bico/cauda com rise, bordas de aço, base preta, grafismo e
+      bindings (base, highback, straps) sob cada bota. A multidão da vila
+      usa o mesmo deck, com o top sheet tingido por pessoa.
+- [x] **Remada**: o pé de trás empurra na neve ao lado da prancha.
+- [x] **A pé**: segurar `V` 0,5 s solta a prancha; caminhada cinemática
+      (1,7 m/s, mais lenta morro acima), clips `walk_carry`/`stand_carry`,
+      prancha na mão com a base para fora. Controle em terceira pessoa:
+      `WASD` relativo à câmera (`InputSnapshot.viewYaw`), o rider gira até
+      7 rad/s para a direção e só anda de frente; a câmera a pé mantém o
+      próprio rumo (não gira junto com o rider) e só alinha devagar atrás de
+      quem anda para longe. Goofy a pé/sentado agora olha para a frente (o
+      espelho em Z invertia o peito).
+- [x] **Lift**: rider senta mais à frente (a mochila não atravessa o
+      encosto) e a prancha fica pendurada no pé da frente. Velocidade 6/5/5
+      m/s (era 12/9/9) com **terminais destacáveis** (`detachProfile`: 18 m a
+      30% da velocidade, cadeiras se agrupam nas estações). Cabo com volume
+      (tubo + linha para a distância), escadas nas torres, bullwheel girando
+      pela distância do cabo (não pela cadeira). Cadeira nova (almofadas
+      chanfradas, carro do grip com rodas, placa) e terminal com nariz de
+      vidro, nervuras, sala de motor e mastro.

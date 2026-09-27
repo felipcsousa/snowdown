@@ -214,7 +214,9 @@ export const LIFTS: LiftLayout[] = [
     topStation: { x: 8, z: 848 },
     // Released at the plaza lip: every summit piste is downhill from here.
     exit: { x: -15, z: 828, toward: { x: -22, z: 812 } },
-    speedMs: 12,
+    // P17: real detachable-quad line speed (was 12 — chairs read as rockets);
+    // G (4×) and H (skip) stay for players who want to be up faster.
+    speedMs: 6,
   },
   {
     id: 'pine-lift',
@@ -225,7 +227,7 @@ export const LIFTS: LiftLayout[] = [
     topStation: { x: PINE_TOP.x, z: PINE_TOP.z },
     // On the cat-track, past the flat pad: gravity takes the rider.
     exit: { ...px(537, 206), toward: px(556, 222) },
-    speedMs: 9,
+    speedMs: 5,
   },
   {
     id: 'ridge-lift',
@@ -235,7 +237,7 @@ export const LIFTS: LiftLayout[] = [
     bottomStation: { x: RIDGE_BASE.x + 12, z: RIDGE_BASE.z - 4 },
     topStation: { x: RIDGE_TOP.x, z: RIDGE_TOP.z },
     exit: { ...px(879, 199), toward: px(866, 216) },
-    speedMs: 9,
+    speedMs: 5,
   },
 ];
 

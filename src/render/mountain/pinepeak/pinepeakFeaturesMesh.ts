@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { JibDefinition } from '../../../simulation/mountain/MountainDefinition';
 import {
+  jibMesh,
   kickerMesh,
   rampProfile,
   type Kicker,
@@ -12,6 +14,67 @@ import {
  * collider) with a blue lip line and orange side wands. Tokens: spinning
  * ice-blue snowflakes (gold over kickers) hidden once collected.
  */
+
+/** Terrain-park jib boxes: slick light top with an orange nose strip, orange
+ *  sides — the same solids the physics collides with (jibMesh). */
+export function buildJibs(
+  jibs: readonly JibDefinition[],
+  heightAt: (x: number, z: number) => number,
+): { group: THREE.Group; dispose(): void } {
+  const group = new THREE.Group();
+  group.name = 'pinepeak-jibs';
+  const tops: THREE.BufferGeometry[] = [];
+  const bodies: THREE.BufferGeometry[] = [];
+  for (const j of jibs) {
+    const mesh = jibMesh(j, heightAt);
+    for (const [list, idx] of [
+      [tops, mesh.top],
+      [bodies, mesh.body],
+    ] as const) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
+      g.setIndex([...idx]);
+      const flat = g.toNonIndexed();
+      g.dispose();
+      flat.computeVertexNormals();
+      list.push(flat);
+    }
+  }
+  const topGeo = tops.length ? mergeGeometries(tops) : null;
+  const bodyGeo = bodies.length ? mergeGeometries(bodies) : null;
+  for (const g of [...tops, ...bodies]) g.dispose();
+  const topMat = new THREE.MeshStandardMaterial({
+    color: 0xe9eef4,
+    roughness: 0.25,
+    metalness: 0.1,
+    side: THREE.DoubleSide,
+  });
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0xf06a1f,
+    roughness: 0.55,
+    side: THREE.DoubleSide,
+  });
+  for (const [geo, mat] of [
+    [topGeo, topMat],
+    [bodyGeo, bodyMat],
+  ] as const) {
+    if (!geo) continue;
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  return {
+    group,
+    dispose() {
+      topGeo?.dispose();
+      bodyGeo?.dispose();
+      topMat.dispose();
+      bodyMat.dispose();
+      group.removeFromParent();
+    },
+  };
+}
 
 export function buildKickers(
   kickers: readonly Kicker[],

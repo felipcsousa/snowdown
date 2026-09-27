@@ -9,10 +9,13 @@ import { buildForest, placeTrees, type TreeInstance } from './pinepeakForest';
 import { buildRocks, placeRocks, type RockInstance } from './pinepeakRocks';
 import { buildPisteFurniture } from './pinepeakPisteFurniture';
 import {
+  jibColliders,
   kickerColliders,
   netColliders,
 } from '../../../simulation/mountain/pinepeak/pinepeakFeatures';
-import { buildKickers, buildTokens } from './pinepeakFeaturesMesh';
+import { buildJibs, buildKickers, buildTokens } from './pinepeakFeaturesMesh';
+import type { PinePeakLibrary } from './pinepeakLibrary';
+import { buildCrowd, type CrowdVisuals } from './pinepeakCrowd';
 import {
   buildPlazaLife,
   buildVillage,
@@ -21,7 +24,12 @@ import {
   type BuildingFootprint,
   type VillageBuilding,
 } from './pinepeakVillage';
-import { CORE_BOUNDS, SUMMIT_Y } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import {
+  CORE_BOUNDS,
+  SUMMIT_Y,
+  VILLAGE,
+} from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import { buildNearDetail } from './pinepeakNearDetail';
 import {
   addLiftTowerColliders,
   addRockColliders,
@@ -84,8 +92,15 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
   addLiftTowerColliders(builder, mountain.definition.lifts, mountain.terrain.heightAt, CABLE_GAP_M);
   const kickers = kickerColliders(mountain.kickers, mountain.terrain.heightAt);
   builder.addTrimesh(kickers);
+  builder.addTrimesh(jibColliders(mountain.jibs, mountain.terrain.heightAt));
   builder.addTrimesh(netColliders(mountain.nets, mountain.terrain.heightAt));
   return { trees, rocks, buildings, village, obstacles: builder.build() };
+}
+
+export interface PinePeakWorldVisuals extends WorldVisuals {
+  /** Swaps the procedural conifers and lift pieces for the Blender library
+   *  (hot swap: the world is already mounted and riding). Idempotent. */
+  applyLibrary(library: PinePeakLibrary): void;
 }
 
 /**
@@ -96,7 +111,7 @@ export function buildPinePeakWorld(
   mountain: PinePeakMountain,
   scenery: PinePeakScenery,
   chairCountOf: (liftId: string) => number,
-): WorldVisuals {
+): PinePeakWorldVisuals {
   const root = new THREE.Group();
   root.name = 'pinepeak-world';
   const disposers: Array<() => void> = [];
@@ -106,9 +121,9 @@ export function buildPinePeakWorld(
   root.add(terrain.group);
   disposers.push(() => terrain.dispose());
 
-  const forest = buildForest(
-    renderQuality() === 'low' ? { core: scenery.trees.core, far: [] } : scenery.trees,
-  );
+  const forestTrees =
+    renderQuality() === 'low' ? { core: scenery.trees.core, far: [] } : scenery.trees;
+  let forest = buildForest(forestTrees);
   root.add(forest.group);
   disposers.push(() => forest.dispose());
   updaters.push((camera) => forest.update(camera));
@@ -118,7 +133,7 @@ export function buildPinePeakWorld(
   disposers.push(() => rocks.dispose());
 
   const heightAt = mountain.terrain.heightAt;
-  const village = buildVillage(scenery.village);
+  let village = buildVillage(scenery.village);
   root.add(village.group);
   disposers.push(() => village.dispose());
   // Summit Express exists in every layout (LIFTS is static data); its bottom
@@ -127,6 +142,10 @@ export function buildPinePeakWorld(
   const life = buildPlazaLife(heightAt, express.path[0]!);
   root.add(life.group);
   disposers.push(() => life.dispose());
+  let crowd: CrowdVisuals | null = null;
+  let crowdBoard: THREE.Object3D | null = null;
+  updaters.push((camera) => crowd?.update(camera));
+  disposers.push(() => crowd?.dispose());
 
   const furniture = buildPisteFurniture(
     mountain.definition,
@@ -136,33 +155,92 @@ export function buildPinePeakWorld(
   );
   root.add(furniture.group);
   disposers.push(() => furniture.dispose());
+  let lastUpdate = performance.now();
+  updaters.push(() => {
+    const now = performance.now();
+    furniture.update(Math.min(0.1, (now - lastUpdate) / 1000));
+    lastUpdate = now;
+  });
+
+  const { grid } = mountain.terrain;
+  const nearDetail = buildNearDetail(mountain.terrain.pisteProfiles, heightAt, (x, z) => {
+    const c = Math.round((x - grid.originX) / grid.cellSize);
+    const r = Math.round((z - grid.originZ) / grid.cellSize);
+    if (c < 0 || r < 0 || c >= grid.cols || r >= grid.rows) return true;
+    if (grid.groomed[r * grid.cols + c]! > 0) return true;
+    return Math.hypot(x - VILLAGE.x, z - VILLAGE.z) < VILLAGE.radius + 10;
+  });
+  root.add(nearDetail.group);
+  disposers.push(() => nearDetail.dispose());
 
   const kickers = buildKickers(mountain.kickers, heightAt);
   root.add(kickers.group);
   disposers.push(() => kickers.dispose());
+  const jibs = buildJibs(mountain.jibs, heightAt);
+  root.add(jibs.group);
+  disposers.push(() => jibs.dispose());
   const tokens = buildTokens(mountain.tokens);
   root.add(tokens.group);
   disposers.push(() => tokens.dispose());
   updaters.push(() => tokens.update());
 
   const lifts = new Map<string, LiftChairView>();
-  for (const lift of mountain.definition.lifts) {
-    const visuals = new PinePeakLiftVisuals(lift, chairCountOf(lift.id), heightAt);
-    root.add(visuals.group);
-    lifts.set(lift.id, visuals);
-    disposers.push(() => visuals.dispose());
-  }
+  const liftVisuals = new Map<string, PinePeakLiftVisuals>();
+  const mountLifts = (library?: PinePeakLibrary): void => {
+    for (const lift of mountain.definition.lifts) {
+      liftVisuals.get(lift.id)?.dispose();
+      const visuals = new PinePeakLiftVisuals(lift, chairCountOf(lift.id), heightAt, library);
+      root.add(visuals.group);
+      lifts.set(lift.id, visuals);
+      liftVisuals.set(lift.id, visuals);
+    }
+  };
+  mountLifts();
+  disposers.push(() => {
+    for (const visuals of liftVisuals.values()) visuals.dispose();
+  });
+  let applied: PinePeakLibrary | null = null;
+  let disposed = false;
 
   return {
     root,
     lifts,
     setCollectedTokens: (ids) => tokens.setCollected(ids),
+    setCharacter(template) {
+      if (crowd || disposed) return;
+      crowd = buildCrowd(template, life.people, heightAt);
+      if (crowdBoard) crowd.setBoardModel(crowdBoard);
+      root.add(crowd.group);
+      life.hidePeople();
+    },
+    setBoardModel(board) {
+      crowdBoard = board;
+      crowd?.setBoardModel(board);
+    },
+    applyLibrary(library) {
+      if (applied === library || disposed) return;
+      applied = library;
+      forest.dispose();
+      forest = buildForest(forestTrees, {
+        near: library.pines,
+        mid: library.pineMid ?? undefined,
+        far: library.pineFar,
+      });
+      root.add(forest.group);
+      if (library.buildings.size > 0) {
+        village.dispose();
+        village = buildVillage(scenery.village, library.buildings);
+        root.add(village.group);
+      }
+      mountLifts(library);
+    },
     // Core footprint + headroom above the summit (derived, never duplicated).
     bounds: { ...CORE_BOUNDS, minY: 0, maxY: SUMMIT_Y + 60 },
     update(camera) {
       for (const u of updaters) u(camera);
     },
     dispose() {
+      disposed = true;
       for (const d of disposers) d();
       root.removeFromParent();
     },

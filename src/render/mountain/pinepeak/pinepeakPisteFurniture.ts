@@ -89,6 +89,8 @@ function bannerTexture(text: string, bg: string, fg = '#ffffff'): THREE.CanvasTe
 
 export interface FurnitureVisuals {
   group: THREE.Group;
+  /** Advances the flag wave clock. */
+  update(dtSec: number): void;
   dispose(): void;
 }
 
@@ -166,6 +168,45 @@ export function buildPisteFurniture(
     group.add(mesh);
   }
 
+  // --- wind flags on every other pole: difficulty colour, waving ---
+  const flagGeo = new THREE.PlaneGeometry(0.72, 0.42, 6, 1);
+  flagGeo.translate(0.36 + 0.05, 1.62, 0);
+  const flagMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.7,
+    side: THREE.DoubleSide,
+  });
+  flagMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = FLAG_TIME;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        {
+          // Cloth: amplitude grows away from the pole; phase from the pole
+          // position so the line of flags ripples out of step.
+          float along = clamp((position.x - 0.05) / 0.72, 0.0, 1.0);
+          float phase = instanceMatrix[3].x * 0.37 + instanceMatrix[3].z * 0.23;
+          float w = sin(uTime * 7.0 - along * 5.0 + phase) + 0.4 * sin(uTime * 12.3 - along * 9.0 + phase * 1.7);
+          transformed.z += w * 0.11 * along;
+          transformed.y -= along * along * 0.05;
+        }`,
+      );
+  };
+  const flagPoles = poles.filter((_, i) => i % 2 === 0);
+  const flagMesh = new THREE.InstancedMesh(flagGeo, flagMat, flagPoles.length);
+  flagPoles.forEach((p, i) => {
+    q.setFromEuler(new THREE.Euler(0, p.yaw + Math.PI / 2, 0));
+    m.compose(new THREE.Vector3(p.x, p.y, p.z), q, new THREE.Vector3(1, 1, 1));
+    flagMesh.setMatrixAt(i, m);
+    flagMesh.setColorAt(i, p.color);
+  });
+  flagMesh.castShadow = true;
+  flagMesh.computeBoundingSphere();
+  group.add(flagMesh);
+  disposables.push(flagGeo, flagMat);
+
   if (netParts.length > 0) {
     const netGeo = mergeGeometries(netParts)!;
     const net = new THREE.Mesh(netGeo, netMat);
@@ -217,14 +258,21 @@ export function buildPisteFurniture(
 
   return {
     group,
+    update(dtSec: number) {
+      FLAG_TIME.value += dtSec;
+    },
     dispose() {
       for (const d of disposables) d.dispose();
       poleMesh.dispose();
       discMesh.dispose();
+      flagMesh.dispose();
       group.removeFromParent();
     },
   };
 }
+
+/** Shared clock for the waving flags (advanced by the world update). */
+const FLAG_TIME = { value: 0 };
 
 function addNetStrip(
   run: ReadonlyArray<{ x: number; z: number }>,

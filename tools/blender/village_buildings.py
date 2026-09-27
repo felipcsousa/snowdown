@@ -1,0 +1,387 @@
+"""PinePeak village building types (imported by build_pinepeak_library.py).
+
+Six architectural types, each a root object named BLD_<TYPE> with its origin
+at the ground centre and its FRONT facing −Y (glTF: +Z — the runtime turns
+it to face the plaza). Parts use named materials so the runtime can repaint
+each building from a palette:
+
+  V_WOOD  V_PLASTER  V_STONE  V_SNOW  V_FASCIA  V_TRIM
+  V_SHUTTER  V_AWNING  V_AWNING2  V_SIGN  V_GLASS (lit windows)
+
+Nominal footprints/heights live in NOMINAL (mirrored in
+src/render/mountain/pinepeak/pinepeakVillageTypes.ts — keep in sync).
+"""
+
+import math
+
+import bmesh
+import bpy
+from mathutils import Matrix, Vector
+
+NOMINAL = {
+    "CHALET": (10.0, 8.0),
+    "LCHALET": (12.0, 9.0),
+    "HOTEL": (16.0, 11.0),
+    "SHOP": (10.0, 8.0),
+    "AFRAME": (9.0, 10.0),
+    "STONEHOUSE": (9.0, 9.0),
+}
+
+PALETTE = {
+    "V_WOOD": 0x7B4A2B,
+    "V_PLASTER": 0xEDE6DA,
+    "V_STONE": 0x8D8F96,
+    "V_SNOW": 0xF3F7FC,
+    "V_FASCIA": 0x3C2A1F,
+    "V_TRIM": 0xE9DCC6,
+    "V_SHUTTER": 0x2F6B3F,
+    "V_AWNING": 0xD8382B,
+    "V_AWNING2": 0xF4EFE6,
+    "V_SIGN": 0x2A2E35,
+    "V_GLASS": 0xFFD79A,
+}
+
+
+def _srgb(hex_):
+    out = []
+    for i in (16, 8, 0):
+        c = ((hex_ >> i) & 0xFF) / 255.0
+        out.append(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
+    return (*out, 1.0)
+
+
+def materials():
+    mats = {}
+    for name, hex_ in PALETTE.items():
+        m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+        m.use_nodes = True
+        bsdf = m.node_tree.nodes["Principled BSDF"]
+        bsdf.inputs["Base Color"].default_value = _srgb(hex_)
+        bsdf.inputs["Roughness"].default_value = 0.4 if name == "V_GLASS" else 0.85
+        if name == "V_GLASS":
+            bsdf.inputs["Emission Color"].default_value = _srgb(0xFFA640)
+            bsdf.inputs["Emission Strength"].default_value = 0.9
+        mats[name] = m
+    return mats
+
+
+class Builder:
+    """Accumulates parts per material into one bmesh (one slot per material)."""
+
+    def __init__(self, mats):
+        self.bm = bmesh.new()
+        self.mats = mats
+        self.order = []
+
+    def _tag(self, before, mat):
+        if mat not in self.order:
+            self.order.append(mat)
+        idx = self.order.index(mat)
+        for f in self.bm.faces:
+            if f not in before:
+                f.material_index = idx
+
+    def box(self, mat, cx, cy, cz, sx, sy, sz, rz=0.0):
+        before = set(self.bm.faces)
+        m = Matrix.Translation((cx, cy, cz)) @ Matrix.Rotation(rz, 4, "Z") @ Matrix.Diagonal((sx, sy, sz, 1.0))
+        bmesh.ops.create_cube(self.bm, size=1.0, matrix=m)
+        self._tag(before, mat)
+
+    def hull(self, mat, points):
+        before = set(self.bm.faces)
+        verts = [self.bm.verts.new(p) for p in points]
+        res = bmesh.ops.convex_hull(self.bm, input=verts)
+        # drop interior leftovers
+        bmesh.ops.delete(self.bm, geom=[g for g in res["geom_interior"]], context="VERTS")
+        self._tag(before, mat)
+
+    def build(self, name):
+        me = bpy.data.meshes.new(name)
+        self.bm.normal_update()
+        self.bm.to_mesh(me)
+        self.bm.free()
+        ob = bpy.data.objects.new(name, me)
+        bpy.context.scene.collection.objects.link(ob)
+        for mat in self.order:
+            me.materials.append(self.mats[mat])
+        for p in me.polygons:
+            p.use_smooth = False
+        return ob
+
+
+# ---------------------------------------------------------------------------
+# reusable pieces (front = −Y)
+# ---------------------------------------------------------------------------
+
+
+def gable_roof(b, w, d, eave_z, rise, overhang=1.0, ridge_along_y=True, snow=0.55):
+    """Two snow-loaded slabs + fascia; ridge along Y (gable faces front) or X."""
+    if ridge_along_y:
+        hw, hd = w / 2 + overhang, d / 2 + overhang
+        # wall gable triangles (front/back) in the wall material handled by caller
+        for side in (-1, 1):
+            p0 = (0, -hd, eave_z + rise)
+            p1 = (0, hd, eave_z + rise)
+            p2 = (side * hw, hd, eave_z - overhang * rise / (w / 2))
+            p3 = (side * hw, -hd, eave_z - overhang * rise / (w / 2))
+            lift = Vector((0, 0, snow))
+            b.hull("V_SNOW", [Vector(p) for p in (p0, p1, p2, p3)] + [Vector(p) + lift for p in (p0, p1, p2, p3)])
+            drop = Vector((0, 0, -0.22))
+            b.hull("V_FASCIA", [Vector(p) for p in (p0, p1, p2, p3)] + [Vector(p) + drop for p in (p0, p1, p2, p3)])
+    else:
+        hw, hd = w / 2 + overhang, d / 2 + overhang
+        for side in (-1, 1):
+            p0 = (-hw, 0, eave_z + rise)
+            p1 = (hw, 0, eave_z + rise)
+            p2 = (hw, side * hd, eave_z - overhang * rise / (d / 2))
+            p3 = (-hw, side * hd, eave_z - overhang * rise / (d / 2))
+            lift = Vector((0, 0, snow))
+            b.hull("V_SNOW", [Vector(p) for p in (p0, p1, p2, p3)] + [Vector(p) + lift for p in (p0, p1, p2, p3)])
+            drop = Vector((0, 0, -0.22))
+            b.hull("V_FASCIA", [Vector(p) for p in (p0, p1, p2, p3)] + [Vector(p) + drop for p in (p0, p1, p2, p3)])
+
+
+def gable_wall(b, mat, w, d, eave_z, rise, ridge_along_y=True):
+    if ridge_along_y:
+        pts = []
+        for y in (-d / 2, d / 2):
+            pts += [Vector((-w / 2, y, eave_z)), Vector((w / 2, y, eave_z)), Vector((0, y, eave_z + rise))]
+    else:
+        pts = []
+        for x in (-w / 2, w / 2):
+            pts += [Vector((x, -d / 2, eave_z)), Vector((x, d / 2, eave_z)), Vector((x, 0, eave_z + rise))]
+    b.hull(mat, pts)
+
+
+def window(b, x, y_face, z, w=1.1, h=1.3, shutters=True, front=True):
+    """Lit window on a wall facing −Y (front=True) or +Y, with trim + shutters."""
+    s = -1 if front else 1
+    b.box("V_GLASS", x, y_face + s * 0.04, z, w, 0.12, h)
+    b.box("V_TRIM", x, y_face + s * 0.07, z - h / 2 - 0.08, w + 0.3, 0.2, 0.14)
+    if shutters:
+        for side in (-1, 1):
+            b.box("V_SHUTTER", x + side * (w / 2 + 0.3), y_face + s * 0.06, z, 0.5, 0.08, h + 0.1)
+
+
+def side_window(b, x_face, y, z, w=1.1, h=1.3):
+    s = 1 if x_face > 0 else -1
+    b.box("V_GLASS", x_face + s * 0.04, y, z, 0.12, w, h)
+
+
+def balcony(b, w, y_face, z, depth=1.3):
+    b.box("V_FASCIA", 0, y_face - depth / 2, z, w, depth, 0.22)
+    b.box("V_WOOD", 0, y_face - depth + 0.05, z + 0.55, w, 0.1, 0.9)
+    for i in range(int(w / 1.2) + 1):
+        x = -w / 2 + i * (w / max(1, int(w / 1.2)))
+        b.box("V_FASCIA", x, y_face - depth + 0.05, z + 0.55, 0.12, 0.14, 1.0)
+
+
+def chimney(b, x, y, z0, h):
+    b.box("V_STONE", x, y, z0 + h / 2, 0.9, 0.9, h)
+    b.box("V_SNOW", x, y, z0 + h + 0.1, 1.05, 1.05, 0.25)
+
+
+# ---------------------------------------------------------------------------
+# building types
+# ---------------------------------------------------------------------------
+
+
+def chalet(mats):
+    b = Builder(mats)
+    w, d = NOMINAL["CHALET"]
+    b.box("V_STONE", 0, 0, 0.6, w + 0.3, d + 0.3, 1.2)
+    b.box("V_WOOD", 0, 0, 1.2 + 3.0, w, d, 6.0)
+    rise = w * 0.42
+    gable_wall(b, "V_WOOD", w, d - 0.05, 7.2, rise)
+    gable_roof(b, w, d, 7.2, rise, overhang=1.2)
+    balcony(b, w * 0.9, -d / 2, 4.3)
+    for f in range(2):
+        z = 1.2 + 3.0 * f + 1.6
+        for x in (-w * 0.3, 0.0, w * 0.3):
+            window(b, x, -d / 2, z, shutters=f == 0)
+            window(b, x, d / 2, z, shutters=False, front=False)
+        for y in (-d * 0.22, d * 0.22):
+            side_window(b, w / 2, y, z)
+            side_window(b, -w / 2, y, z)
+    window(b, 0, -d / 2, 7.2 + rise * 0.35, w=1.0, h=1.0, shutters=False)
+    b.box("V_FASCIA", 0, -d / 2 - 0.05, 1.2 + 1.05, 1.3, 0.12, 2.1)  # door
+    chimney(b, w * 0.22, d * 0.2, 7.2 + rise * 0.6, 2.4)
+    return b.build("BLD_CHALET")
+
+
+def lchalet(mats):
+    b = Builder(mats)
+    w, d = NOMINAL["LCHALET"]
+    # main wing: ridge along X (eaves face the front)
+    b.box("V_STONE", 0, d * 0.15, 0.6, w + 0.3, d * 0.7 + 0.3, 1.2)
+    b.box("V_PLASTER", 0, d * 0.15, 1.2 + 2.75, w, d * 0.7, 5.5)
+    rise = d * 0.7 * 0.45
+    yc = d * 0.15
+    # side gables of the main wing (ridge along X, centred on the wing)
+    pts = []
+    for x in (-w / 2, w / 2):
+        pts += [Vector((x, yc - d * 0.35, 6.7)), Vector((x, yc + d * 0.35, 6.7)), Vector((x, yc, 6.7 + rise))]
+    b.hull("V_WOOD", pts)
+    hw, hd = w / 2 + 1.0, d * 0.35 + 1.0
+    for side in (-1, 1):
+        p = [Vector((-hw, yc, 6.7 + rise)), Vector((hw, yc, 6.7 + rise)),
+             Vector((hw, yc + side * hd, 6.7 - 1.0 * rise / (d * 0.35))),
+             Vector((-hw, yc + side * hd, 6.7 - 1.0 * rise / (d * 0.35)))]
+        b.hull("V_SNOW", p + [q + Vector((0, 0, 0.55)) for q in p])
+        b.hull("V_FASCIA", p + [q + Vector((0, 0, -0.22)) for q in p])
+    # cross wing to the front-left: gable faces front
+    cw, cd = 5.2, d * 0.55
+    cx, cy = -w * 0.25, -d * 0.2
+    b.box("V_STONE", cx, cy, 0.6, cw + 0.3, cd + 0.3, 1.2)
+    b.box("V_WOOD", cx, cy, 1.2 + 2.75, cw, cd, 5.5)
+    crise = cw * 0.55
+    pts = []
+    for y in (cy - cd / 2, cy + cd / 2):
+        pts += [Vector((cx - cw / 2, y, 6.7)), Vector((cx + cw / 2, y, 6.7)), Vector((cx, y, 6.7 + crise))]
+    b.hull("V_WOOD", pts)
+    for side in (-1, 1):
+        p = [Vector((cx, cy - cd / 2 - 0.8, 6.7 + crise)), Vector((cx, cy + cd / 2, 6.7 + crise)),
+             Vector((cx + side * (cw / 2 + 0.8), cy + cd / 2, 6.7 - 0.8 * crise / (cw / 2))),
+             Vector((cx + side * (cw / 2 + 0.8), cy - cd / 2 - 0.8, 6.7 - 0.8 * crise / (cw / 2)))]
+        b.hull("V_SNOW", p + [q + Vector((0, 0, 0.5)) for q in p])
+    for f in range(2):
+        z = 1.2 + 2.75 * f + 1.5
+        window(b, cx, cy - cd / 2, z)
+        for x in (w * 0.1, w * 0.35):
+            window(b, x, d * 0.15 - d * 0.35, z)
+    b.box("V_FASCIA", w * 0.22, d * 0.15 - d * 0.35 - 0.05, 2.25, 1.3, 0.12, 2.1)
+    chimney(b, w * 0.3, d * 0.2, 6.7 + rise * 0.5, 2.2)
+    return b.build("BLD_LCHALET")
+
+
+def hotel(mats):
+    b = Builder(mats)
+    w, d = NOMINAL["HOTEL"]
+    b.box("V_STONE", 0, 0, 1.6, w + 0.3, d + 0.3, 3.2)
+    floors = 4
+    fh = 3.0
+    top = 3.2 + floors * fh
+    b.box("V_PLASTER", 0, 0, 3.2 + floors * fh / 2, w, d, floors * fh)
+    b.box("V_WOOD", 0, 0, 3.2 + (floors - 0.5) * fh, w + 0.05, d + 0.05, fh)  # timber top floor
+    # hip roof
+    ov = 1.2
+    ridge = w * 0.22
+    hr = 4.6
+    base = [Vector((-w / 2 - ov, -d / 2 - ov, top - 0.4)), Vector((w / 2 + ov, -d / 2 - ov, top - 0.4)),
+            Vector((w / 2 + ov, d / 2 + ov, top - 0.4)), Vector((-w / 2 - ov, d / 2 + ov, top - 0.4))]
+    peak = [Vector((-ridge, 0, top + hr)), Vector((ridge, 0, top + hr))]
+    b.hull("V_FASCIA", base + peak)
+    b.hull("V_SNOW", [p + Vector((0, 0, 0.45)) for p in base] + [p + Vector((0, 0, 0.5)) for p in peak])
+    # dormers on the front slope
+    for x in (-w * 0.28, 0.0, w * 0.28):
+        b.box("V_WOOD", x, -d * 0.28, top + 1.1, 1.8, 1.6, 1.8)
+        b.box("V_GLASS", x, -d * 0.28 - 0.82, top + 1.0, 1.0, 0.1, 1.0)
+        p = [Vector((x - 1.2, -d * 0.28 - 1.0, top + 2.0)), Vector((x + 1.2, -d * 0.28 - 1.0, top + 2.0)),
+             Vector((x, -d * 0.28 - 1.0, top + 2.9)), Vector((x - 1.2, -d * 0.28 + 0.9, top + 2.0)),
+             Vector((x + 1.2, -d * 0.28 + 0.9, top + 2.0)), Vector((x, -d * 0.28 + 0.9, top + 2.9))]
+        b.hull("V_SNOW", p)
+    # ground floor entrance + canopy, lit lobby windows either side
+    plinth = 0.16  # the stone base stands proud of the walls
+    b.box("V_GLASS", 0, -d / 2 - plinth - 0.04, 1.6, 4.0, 0.12, 2.4)
+    for x in (-w * 0.35, -w * 0.2, w * 0.2, w * 0.35):
+        window(b, x, -d / 2 - plinth, 1.7, w=1.5, h=1.8, shutters=False)
+    for y in (-d * 0.25, d * 0.25):
+        side_window(b, w / 2 + plinth, y, 1.7, w=1.5, h=1.8)
+        side_window(b, -w / 2 - plinth, y, 1.7, w=1.5, h=1.8)
+    b.box("V_FASCIA", 0, -d / 2 - 1.2, 3.4, 6.0, 2.4, 0.25)
+    b.box("V_SIGN", 0, -d / 2 - 0.1, 4.2, 5.0, 0.15, 0.9)
+    for f in range(floors):
+        z = 3.2 + fh * f + 1.5
+        if f >= 1:
+            balcony(b, w * 0.94, -d / 2, 3.2 + fh * f + 0.2, depth=1.1)
+        for i in range(5):
+            x = -w / 2 + w * (i + 0.5) / 5
+            window(b, x, -d / 2, z, shutters=f < floors - 1)
+            window(b, x, d / 2, z, shutters=False, front=False)
+        for y in (-d * 0.25, d * 0.25):
+            side_window(b, w / 2, y, z)
+            side_window(b, -w / 2, y, z)
+    for x in (-w * 0.3, w * 0.32):
+        chimney(b, x, d * 0.18, top + 1.5, 3.0)
+    return b.build("BLD_HOTEL")
+
+
+def shop(mats):
+    b = Builder(mats)
+    w, d = NOMINAL["SHOP"]
+    b.box("V_STONE", 0, 0, 0.3, w + 0.3, d + 0.3, 0.6)
+    b.box("V_WOOD", 0, 0, 0.6 + 2.0, w, d, 4.0)
+    rise = w * 0.22
+    gable_wall(b, "V_WOOD", w, d - 0.05, 4.6, rise, ridge_along_y=False)
+    gable_roof(b, w, d, 4.6, rise, overhang=0.9, ridge_along_y=False, snow=0.5)
+    # shop front: big glass, door, striped awning, sign board
+    for x in (-w * 0.28, w * 0.28):
+        b.box("V_GLASS", x, -d / 2 - 0.04, 2.1, w * 0.36, 0.12, 2.3)
+        b.box("V_TRIM", x, -d / 2 - 0.08, 0.95, w * 0.38, 0.2, 0.18)
+    b.box("V_FASCIA", 0, -d / 2 - 0.05, 1.7, 1.3, 0.12, 2.2)
+    stripes = 8
+    for i in range(stripes):
+        x0 = -w / 2 + w * i / stripes
+        mat = "V_AWNING" if i % 2 == 0 else "V_AWNING2"
+        p = [Vector((x0, -d / 2, 3.9)), Vector((x0 + w / stripes, -d / 2, 3.9)),
+             Vector((x0, -d / 2 - 1.8, 3.2)), Vector((x0 + w / stripes, -d / 2 - 1.8, 3.2)),
+             Vector((x0, -d / 2, 3.78)), Vector((x0 + w / stripes, -d / 2, 3.78)),
+             Vector((x0, -d / 2 - 1.8, 3.08)), Vector((x0 + w / stripes, -d / 2 - 1.8, 3.08))]
+        b.hull(mat, p)
+    b.box("V_SIGN", 0, -d / 2 - 0.12, 4.35, w * 0.6, 0.15, 0.7)
+    b.box("V_TRIM", 0, -d / 2 - 0.2, 4.35, w * 0.5, 0.05, 0.35)
+    for y in (-d * 0.2, d * 0.2):
+        side_window(b, w / 2, y, 2.4)
+        side_window(b, -w / 2, y, 2.4)
+    return b.build("BLD_SHOP")
+
+
+def aframe(mats):
+    b = Builder(mats)
+    w, d = NOMINAL["AFRAME"]
+    h = 9.2
+    b.box("V_STONE", 0, 0, 0.3, w + 0.2, d + 0.2, 0.6)
+    # the A: wood end walls, snow-loaded roof planes down to the ground
+    pts = []
+    for y in (-d / 2, d / 2):
+        pts += [Vector((-w / 2, y, 0.6)), Vector((w / 2, y, 0.6)), Vector((0, y, h))]
+    b.hull("V_WOOD", pts)
+    for side in (-1, 1):
+        p = [Vector((0, -d / 2 - 0.9, h + 0.1)), Vector((0, d / 2 + 0.9, h + 0.1)),
+             Vector((side * (w / 2 + 0.6), d / 2 + 0.9, 0.2)), Vector((side * (w / 2 + 0.6), -d / 2 - 0.9, 0.2))]
+        b.hull("V_SNOW", p + [q + Vector((side * 0.35, 0, 0.25)) for q in p])
+        b.hull("V_FASCIA", p + [q + Vector((-side * 0.2, 0, -0.15)) for q in p])
+    # glazed front triangle + deck
+    tri = [Vector((-w * 0.32, -d / 2 - 0.05, 1.4)), Vector((w * 0.32, -d / 2 - 0.05, 1.4)), Vector((0, -d / 2 - 0.05, h * 0.78)),
+           Vector((-w * 0.32, -d / 2 - 0.15, 1.4)), Vector((w * 0.32, -d / 2 - 0.15, 1.4)), Vector((0, -d / 2 - 0.15, h * 0.78))]
+    b.hull("V_GLASS", tri)
+    b.box("V_FASCIA", 0, -d / 2 - 1.2, 0.9, w * 0.8, 2.4, 0.2)
+    b.box("V_WOOD", 0, -d / 2 - 2.35, 1.4, w * 0.8, 0.1, 0.9)
+    chimney(b, w * 0.18, d * 0.15, h * 0.55, 3.8)
+    return b.build("BLD_AFRAME")
+
+
+def stonehouse(mats):
+    b = Builder(mats)
+    w, d = NOMINAL["STONEHOUSE"]
+    b.box("V_STONE", 0, 0, 1.6, w + 0.1, d + 0.1, 3.2)
+    b.box("V_PLASTER", 0, 0, 3.2 + 1.5, w, d, 3.0)
+    rise = w * 0.62
+    gable_wall(b, "V_PLASTER", w, d - 0.05, 6.2, rise)
+    gable_roof(b, w, d, 6.2, rise, overhang=0.9, snow=0.6)
+    for x in (-w * 0.25, w * 0.25):
+        window(b, x, -d / 2, 1.8, w=0.9, h=1.1)
+        window(b, x, -d / 2, 4.8)
+        window(b, x, d / 2, 4.8, shutters=False, front=False)
+    window(b, 0, -d / 2, 6.2 + rise * 0.3, w=0.9, h=1.0, shutters=False)
+    b.box("V_FASCIA", 0, -d / 2 - 0.05, 1.1, 1.2, 0.12, 2.1)
+    for y in (-d * 0.2, d * 0.2):
+        side_window(b, w / 2, y, 4.8)
+        side_window(b, -w / 2, y, 4.8)
+    chimney(b, -w * 0.2, d * 0.15, 6.2 + rise * 0.55, 2.8)
+    return b.build("BLD_STONEHOUSE")
+
+
+def build_all(mats=None):
+    mats = mats or materials()
+    return [chalet(mats), lchalet(mats), hotel(mats), shop(mats), aframe(mats), stonehouse(mats)]

@@ -1,4 +1,5 @@
 import type {
+  JibDefinition,
   LiftDefinition,
   MountainDefinition,
   PisteDefinition,
@@ -12,6 +13,7 @@ import { bakePinePeakTerrain, type PinePeakTerrain, type PisteProfile } from './
 import { ANCHORS, LIFTS, PISTES, VILLAGE, type LiftLayout, type XZ } from './pinepeakLayout';
 import {
   placeKickers,
+  placeJibs,
   placeSafetyNets,
   placeTokens,
   type Kicker,
@@ -50,6 +52,7 @@ export interface PinePeakMountain {
   definition: MountainDefinition;
   terrain: PinePeakTerrain;
   kickers: Kicker[];
+  jibs: JibDefinition[];
   tokens: Token[];
   nets: SafetyNet[];
 }
@@ -146,11 +149,21 @@ export function buildPinePeakMountain(
     [PINEPEAK_IDS.finishRidgeBase, 'ridge-base'],
   ] as const) {
     const a = anchor(anchorId);
+    // The finish must fire where the groomed run ENDS: a piste can stop on
+    // the pad's falloff well outside radius + 14 (Ridge Run: 58 m out), and
+    // a rider who crashed there was left short of the line on a flat.
+    let radius = a.radius + 14;
+    for (const layout of PISTES) {
+      if (layout.to !== anchorId) continue;
+      const profile = terrain.pisteProfiles.find((p) => p.id === layout.id);
+      const end = profile?.samples[profile.samples.length - 1];
+      if (end) radius = Math.max(radius, Math.hypot(end.x - a.x, end.z - a.z) + 6);
+    }
     regions.push({
       id,
       kind: 'run-finish',
       position: { x: a.x, y: terrain.anchorY[anchorId], z: a.z },
-      radius: a.radius + 14,
+      radius,
     });
   }
 
@@ -255,9 +268,11 @@ export function buildPinePeakMountain(
   }
 
   const kickers = placeKickers(terrain);
+  const jibs = placeJibs(terrain);
   return {
     terrain,
     kickers,
+    jibs,
     tokens: placeTokens(terrain, kickers),
     nets: placeSafetyNets(terrain),
     definition: {
@@ -268,6 +283,7 @@ export function buildPinePeakMountain(
       lifts,
       regions,
       signs,
+      jibs,
     },
   };
 }

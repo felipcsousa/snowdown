@@ -1,9 +1,14 @@
 import { GamepadInput } from '../input/GamepadInput';
+import { SKATE_PULSE_DECAY } from '../render/objects/riderAnimation';
 import { InputManager } from '../input/InputManager';
 import { KeyboardInput } from '../input/KeyboardInput';
 import { RapierPhysicsAdapter } from '../physics/RapierPhysicsAdapter';
 import { Renderer } from '../render/Renderer';
 import { WindAudio } from '../render/feedback/WindAudio';
+import { SnowAudio } from '../render/feedback/SnowAudio';
+import { nextTimeOfDay } from '../render/timeOfDay';
+import { loadStance } from '../render/stance';
+import { bakePinePeak } from './pinepeakBake';
 import { SpeedLines } from '../render/feedback/SpeedLines';
 import { detectImpact } from '../render/feedback/feedbackSettings';
 import { PerformanceMonitor } from '../diagnostics/PerformanceMonitor';
@@ -48,7 +53,12 @@ import type { MountainBundle } from './mountainBundle';
 import { MountainSession } from '../simulation/session/MountainSession';
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
 import { AssetManager } from '../assets/AssetManager';
-import { dreamLibraryManifest } from '../assets/AssetManifest';
+import {
+  dreamLibraryManifest,
+  pinepeakLibraryManifest,
+  snowboardManifest,
+} from '../assets/AssetManifest';
+import { extractPinePeakLibrary, type PinePeakLibrary } from '../render/mountain/pinepeak/pinepeakLibrary';
 import {
   characterAssetManager,
   loadCharacterByPriority,
@@ -114,6 +124,8 @@ export class GameApp {
   private renderer: Renderer | null = null;
   private controlMode: ControlMode = 'simple';
   private readonly wind = new WindAudio();
+  private readonly snowAudio = new SnowAudio();
+  private firstFrameMarked = false;
   private speedLines: SpeedLines | null = null;
   private input: InputManager | null = null;
   private lastInput: InputSnapshot | null = null;
@@ -140,7 +152,21 @@ export class GameApp {
   private readonly dreamLibraryOnce = createSingleFlightLoader(
     (): Promise<ThreeGroup> => this.loadDreamLibrary(),
   );
+  /** Terrain + scenery bake in a worker, started while the menu shows. */
+  private readonly pinepeakBakeOnce = createSingleFlightLoader(() => bakePinePeak());
+  private readonly pinepeakLibraryOnce = createSingleFlightLoader(
+    async (): Promise<PinePeakLibrary> => {
+      const assets = new AssetManager(pinepeakLibraryManifest);
+      await assets.loadAll();
+      return extractPinePeakLibrary(assets.get('pinepeak-library') as ThreeGroup);
+    },
+  );
   private readonly onRestartKey = (e: KeyboardEvent): void => {
+    if (e.code === 'KeyT' && this.renderer) {
+      // Time of day: day → golden hour → morning (presentation only).
+      this.renderer.setTimeOfDay(nextTimeOfDay(this.renderer.timeOfDay.id));
+      return;
+    }
     if (e.code === 'KeyR' && this.runStarted) {
       // Escape explícito de dev para trocar de modo; o loop da montanha
       // NUNCA passa por aqui (P7 §14/§31). O reload preserva o hash do mapa.
@@ -183,6 +209,14 @@ export class GameApp {
         console.warn('GameApp: dream library warm-up falhou (tenta de novo no Play)', error);
       });
     }
+    if (selectedMountainId() === 'pinepeak') {
+      void this.pinepeakBakeOnce().catch((error: unknown) => {
+        console.warn('GameApp: pinepeak bake warm-up falhou (tenta de novo no Play)', error);
+      });
+      void this.pinepeakLibraryOnce().catch((error: unknown) => {
+        console.warn('GameApp: pinepeak library warm-up falhou (tenta de novo no Play)', error);
+      });
+    }
     this.modeMenu = new ModeMenu(this.container, (mode) => void this.beginRun(mode));
   }
 
@@ -215,17 +249,22 @@ export class GameApp {
             },
           });
       case 'pinepeak':
-        return async () => buildPinePeakBundle();
+        return async () =>
+          buildPinePeakBundle({
+            library: this.pinepeakLibraryOnce(),
+            baked: await this.pinepeakBakeOnce(),
+          });
     }
   }
 
   private async start(mode: ControlMode): Promise<void> {
-    document.title = 'STG:enter';
+    stage('enter');
     // ONE mountain, ONE world space, ONE terrain (P7 §1). Built once; every
     // system consumes it as data. The DREAM showcase carries El Colorado's
     // real piste traces; `#graybox` keeps the old fixture for regression.
     this.physics = new RapierPhysicsAdapter(GRAVITY);
     this.renderer = new Renderer(this.container);
+    this.renderer.setStance(loadStance());
     this.resultOverlay = new ResultOverlay(this.container);
 
     // Character GLB loads in parallel with the mountain bundle; the priority
@@ -255,10 +294,10 @@ export class GameApp {
       id: lift.id,
       points: lift.path.map((pt) => ({ x: pt.x, z: pt.z })),
     }));
-    document.title = 'STG:world-setup';
+    stage('world-setup');
 
     await this.physics.init();
-    document.title = 'STG:physics-init';
+    stage('physics-init');
     this.simulation = new Simulation({
       physics: this.physics,
       seed: DEFAULT_SEED,
@@ -268,26 +307,33 @@ export class GameApp {
       assist: ASSIST_BY_MODE[mode],
     });
     this.controlMode = mode;
-    document.title = 'STG:sim-built';
+    stage('sim-built');
 
     const liftSystem = this.simulation.mountainSystems!.liftSystem;
-    document.title = 'STG:renderer-attach';
+    stage('renderer-attach');
     bundle.attach(this.renderer, (liftId) => liftSystem.chairCount(liftId));
 
     this.renderer.setCollisionProbe((origin, dir, maxDist) => {
       const hit = this.physics?.raycast(origin, dir, maxDist, this.simulation?.playerBody);
       return hit ? hit.distance : null;
     });
-    document.title = 'STG:renderer-world';
-    await characterLoad;
-    document.title = 'STG:character';
+    stage('renderer-world');
+    // Progressive: the ride starts on the primitive rider; the rigged GLB
+    // swaps in whenever it lands (the crowd follows it).
+    void characterLoad.catch((error: unknown) => {
+      console.warn('GameApp: personagem não carregou; avatar primitivo mantido', error);
+    });
+    // Compile every material in parallel before the first frame (no hitch).
+    await this.renderer.precompile();
+    stage('character');
     this.speedLines = new SpeedLines(this.container);
     this.wind.ensureStarted();
-    document.title = 'STG:audio';
+    this.snowAudio.ensureStarted();
+    stage('audio');
     this.input = new InputManager([new KeyboardInput(window), new GamepadInput(navigator)]);
     this.minimap = new Minimap(this.container);
     this.minimap.setLandmarks(bundle.game?.landmarks ?? []);
-    document.title = 'STG:input';
+    stage('input');
 
     // Hook de debug/validação (nunca usado pelo gameplay): inspeção do estado,
     // bombeamento de input sintético e teleportes de inspeção nos testes.
@@ -323,6 +369,17 @@ export class GameApp {
     if (attach) {
       renderer.setCharacterModel(attach.model, attach);
     }
+    // The Blender board swaps in after the rider (procedural board until then).
+    try {
+      const assets = new AssetManager(snowboardManifest);
+      await assets.loadAll();
+      const root = assets.get('snowboard') as ThreeGroup;
+      const board = root.getObjectByName('BOARD');
+      const binding = root.getObjectByName('BINDING');
+      if (board && binding) renderer.setBoardModel(board, binding);
+    } catch (error) {
+      console.warn('GameApp: prancha Blender não carregou; prancha procedural mantida', error);
+    }
   }
 
   /** Loads the Blender-authored dream template library (r9 hybrid pipeline). */
@@ -342,6 +399,7 @@ export class GameApp {
     this.resultOverlay?.dispose();
     this.debugControls.dispose();
     this.wind.dispose();
+    this.snowAudio.dispose();
     this.speedLines?.dispose();
     this.input?.dispose();
     this.renderer?.dispose();
@@ -362,6 +420,8 @@ export class GameApp {
     // --- Simulation (fixed timestep) ---
     const simStart = performance.now();
     const inputSnapshot = this.input.sample(frameDeltaSec);
+    // On foot WASD is camera-relative: stamp the lens heading on the sample.
+    inputSnapshot.viewYaw = this.renderer.cameraYaw();
     this.lastInput = inputSnapshot;
     this.simulation.applyInput(inputSnapshot);
 
@@ -402,7 +462,7 @@ export class GameApp {
       this.debugControls.gizmoToggles,
     );
     const input = this.simulation.input;
-    this.skatePulse = Math.max(0, this.skatePulse - frameDeltaSec * 1.8);
+    this.skatePulse = Math.max(0, this.skatePulse - frameDeltaSec * SKATE_PULSE_DECAY);
     if (input.skatePressed) this.skatePulse = 1;
     this.renderer.render(
       this.simulation.previousState,
@@ -410,7 +470,7 @@ export class GameApp {
       this.clock.alpha,
       frameDeltaSec,
       { debug: this.debugControls.gizmosEnabled ? this.gizmoData() : undefined },
-      { brake: input.brake, skate: this.skatePulse },
+      { brake: input.brake, skate: this.skatePulse, tuck: input.tuck, steer: input.moveRight },
     );
     const playerNow = this.simulation.state.player;
     this.minimap?.update(
@@ -423,6 +483,10 @@ export class GameApp {
       this.minimapLifts,
     );
     this.perf.reportRender(performance.now() - renderStart);
+    if (!this.firstFrameMarked) {
+      this.firstFrameMarked = true;
+      performance.mark('stg:first-frame');
+    }
     this.perf.endFrame(frameDeltaSec * 1000);
 
     // --- Motion feedback (data-driven, all toggleable) ---
@@ -439,7 +503,27 @@ export class GameApp {
         this.renderer.addLandingDip(impact.verticalSpeedMs);
       }
       this.wind.thump(this.debugControls.feedback.wind, impact.verticalSpeedMs);
+      this.snowAudio.impact(this.debugControls.feedback.wind, impact.verticalSpeedMs / 10);
+      rumble(Math.min(1, impact.verticalSpeedMs / 10), 120);
     }
+    const prevCondition = this.simulation.previousState.player.condition;
+    if (player.condition === 'FALLEN' && prevCondition !== 'FALLEN') {
+      this.snowAudio.impact(this.debugControls.feedback.wind, 1, true);
+      rumble(1, 260);
+    }
+    if (this.simulation.input.skatePressed) this.snowAudio.crunch(this.debugControls.feedback.wind);
+    this.snowAudio.update(this.debugControls.feedback.wind, {
+      grounded: player.grounded,
+      riding:
+        this.simulation.state.transport.status === 'RIDING' &&
+        player.condition !== 'FALLEN' &&
+        !player.onFoot,
+      speedMs: speedKmh / 3.6,
+      edgeAngleDeg: player.board.edgeAngleDeg,
+      edgePressure: player.board.edgePressure,
+      skidRatio: player.board.skidRatio,
+      brake: this.simulation.input.brake,
+    });
     this.wind.update(this.debugControls.feedback.wind, speedKmh);
     this.speedLines?.update(this.debugControls.feedback.speedLines, speedKmh, frameDeltaSec);
 
@@ -496,4 +580,25 @@ export class GameApp {
       steering: this.lastInput ? desiredDirection(this.lastInput) : null,
     };
   }
+}
+
+/** Gamepad haptics (Chromium `vibrationActuator`); silently absent elsewhere. */
+function rumble(strength01: number, durationMs: number): void {
+  const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+  for (const pad of pads) {
+    const actuator = (pad as (Gamepad & { vibrationActuator?: { playEffect?: (t: string, p: object) => Promise<unknown> } }) | null)
+      ?.vibrationActuator;
+    void actuator?.playEffect?.('dual-rumble', {
+      duration: durationMs,
+      strongMagnitude: strength01 * 0.8,
+      weakMagnitude: strength01,
+    }).catch(() => undefined);
+  }
+}
+
+/** Load stage: `STG:<label>` title (e2e probes) + a performance mark
+ *  (`stg:<label>`) so the startup timeline is measurable in DevTools. */
+function stage(label: string): void {
+  document.title = `STG:${label}`;
+  performance.mark(`stg:${label}`);
 }

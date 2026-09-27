@@ -68,6 +68,8 @@ export interface Sky {
   mesh: THREE.Mesh;
   /** Keeps the dome centered on the camera and in front of everything. */
   follow(camera: THREE.Camera, elapsedSec?: number): void;
+  /** Time of day: recolours the dome and re-bakes the environment map. */
+  setColors(zenith: number, mid: number, horizon: number, sunDir: THREE.Vector3): void;
   dispose(): void;
 }
 
@@ -100,23 +102,42 @@ export function addSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Sky {
   mesh.frustumCulled = false;
   scene.add(mesh);
 
-  // Environment: the same gradient, radiance-processed once at startup.
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene();
-  envScene.add(new THREE.Mesh(domeGeometry(), domeMaterial()));
-  scene.environment = pmrem.fromScene(envScene, 0.02).texture;
-  pmrem.dispose();
-  envScene.traverse((object) => {
-    if (object instanceof THREE.Mesh) {
-      object.geometry.dispose();
-      (object.material as THREE.Material).dispose();
+  // Environment: the same gradient, radiance-processed (again on recolour).
+  const bakeEnvironment = (source: THREE.ShaderMaterial): void => {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    const material = domeMaterial();
+    for (const key of ['zenith', 'mid', 'horizon', 'sunDir'] as const) {
+      (material.uniforms[key]!.value as THREE.Color | THREE.Vector3).copy(
+        source.uniforms[key]!.value,
+      );
     }
-  });
+    envScene.add(new THREE.Mesh(domeGeometry(), material));
+    const previous = scene.environment;
+    scene.environment = pmrem.fromScene(envScene, 0.02).texture;
+    previous?.dispose();
+    pmrem.dispose();
+    envScene.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        object.geometry.dispose();
+        (object.material as THREE.Material).dispose();
+      }
+    });
+  };
+  bakeEnvironment(mesh.material as THREE.ShaderMaterial);
 
   return {
     mesh,
     follow(camera: THREE.Camera): void {
       mesh.position.set(camera.position.x, 0, camera.position.z);
+    },
+    setColors(zenith, mid, horizon, sunDir) {
+      const u = (mesh.material as THREE.ShaderMaterial).uniforms;
+      (u.zenith!.value as THREE.Color).setHex(zenith);
+      (u.mid!.value as THREE.Color).setHex(mid);
+      (u.horizon!.value as THREE.Color).setHex(horizon);
+      (u.sunDir!.value as THREE.Vector3).copy(sunDir);
+      bakeEnvironment(mesh.material as THREE.ShaderMaterial);
     },
     dispose(): void {
       mesh.geometry.dispose();
