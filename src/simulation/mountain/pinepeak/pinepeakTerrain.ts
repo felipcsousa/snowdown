@@ -71,9 +71,11 @@ function massifHeight(x: number, z: number): number {
   let h = massifProfile(z);
   // Peak shape: the summit shoulders fall away east/west near the top.
   h -= 150 * (x / 1100) ** 2 * smoothstep(-500, 900, z);
-  // Summit dome.
+  // Summit cone.
   const dSummit = Math.hypot(x - SUMMIT_PLAZA.x, z - SUMMIT_PLAZA.z);
-  h += 44 * Math.exp(-((dSummit / 240) ** 2));
+  // A true peak (cone), not a broad dome: every summit piste drops away
+  // from the plaza lip.
+  h += 46 * Math.pow(Math.max(0, 1 - dSummit / 320), 1.6);
   // Forested spurs running down the fall line (pistes sit in the gullies).
   const spurs = ridged(x / 300, z / 820, 3, 19) - 0.42;
   h += spurs * 60 * smoothstep(-760, -300, z) * (1 - smoothstep(700, 900, z));
@@ -113,11 +115,19 @@ export function baseHeight(x: number, z: number): number {
   // The encircling ranges always stand above the massif they border (the
   // cirque behind the summit, the walls beside the pistes): the resort is
   // a bowl, never a plateau with an edge to ride off.
-  const outer = w > 0 ? Math.max(rangeHeight(x, z, rim), inner + 80, massifProfile(z) + 70) : 0;
-  // Southern snow berm past the village + a rim along the whole core edge:
-  // wherever the ranges open into a valley, the playable area stays closed.
-  const rim2 = smoothstep(-150, -15, coreSignedDistance(x, z));
-  return mix(inner, outer, w) + 45 * smoothstep(-1150, -1285, z) + 60 * rim2;
+  const outer = w > 0 ? Math.max(rangeHeight(x, z, rim), inner + 80, massifProfile(z) + 95) : 0;
+  // South of the village the valley closes with rolling forested hills
+  // (irregular in height and reach — never a straight dam).
+  const hillEdge = -1070 + fbm(x / 260, 5, 2, 53) * 70;
+  const hillHeight = 75 + fbm(x / 210, 9, 3, 59) * 45 + ridged(x / 330, z / 330, 2, 61) * 25;
+  const southHills = hillHeight * smoothstep(hillEdge, hillEdge - 190, z);
+  const h = mix(inner, outer, w) + southHills;
+  // Sides and north: the last stretch before the heightfield edge always
+  // climbs above the massif line (the south is closed by the hills above).
+  const wall = massifProfile(z) + 95;
+  const edgeD = coreSignedDistance(x, z) + fbm(x / 280, z / 280, 2, 67) * 70;
+  const edge = smoothstep(-230, -25, edgeD) * smoothstep(-1000, -850, z);
+  return h < wall ? mix(h, wall, edge) : h;
 }
 
 // ---------------------------------------------------------------------------
@@ -194,11 +204,14 @@ const SAMPLE_STEP_M = 4;
 const SHOULDER_M = 46;
 /** Minimum groomed fall-line drop (m per m) — no flats that trap a rider. */
 const MIN_GRADE = 0.045;
+/** Summit roll-off: minimum grade over the first metres of summit runs. */
+const SUMMIT_KICK_GRADE = Math.tan((9 * Math.PI) / 180);
+const SUMMIT_KICK_M = 90;
 /** Steepest groomed pitch per difficulty (deg) — the challenge ladder. */
 const MAX_GRADE_DEG: Record<PisteDifficulty, number> = {
   green: 15,
   orange: 18,
-  blue: 24,
+  blue: 21,
   red: 30,
   black: 36,
 };
@@ -246,7 +259,8 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
     anchorY[anchor.id] = y;
   }
   for (const anchor of ANCHORS) {
-    stampDisc(grid, anchor.x, anchor.z, anchor.radius, anchor.radius + 45, anchorY[anchor.id]);
+    const falloff = anchor.falloff ?? 45;
+    stampDisc(grid, anchor.x, anchor.z, anchor.radius, anchor.radius + falloff, anchorY[anchor.id]);
   }
 
   // --- groomed corridors ---
@@ -255,12 +269,16 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
   PISTES.forEach((piste, index) => {
     const samples = sampleCurve(piste.points, SAMPLE_STEP_M);
     const maxGrade = Math.tan((MAX_GRADE_DEG[piste.difficulty] * Math.PI) / 180);
+    // Start on the pad's own (falloff) surface where the piste leaves it —
+    // pinning to the plaza CENTER height would flatten the first 50 m.
+    const startY = Math.min(anchorY[piste.from], sample(samples[0]!.x, samples[0]!.z));
     const profile = groomedProfile(
       samples,
       sample,
-      anchorY[piste.from],
+      startY,
       anchorY[piste.to],
       maxGrade,
+      piste.from === 'summit' ? SUMMIT_KICK_GRADE : 0,
     );
     corridors.push({ pisteIndex: index, samples, profile, halfWidth: piste.width / 2 });
     let s = 0;
@@ -429,6 +447,7 @@ function groomedProfile(
   startY: number,
   endY: number,
   maxGrade: number,
+  kickGrade = 0,
 ): Float64Array {
   const n = samples.length;
   const profile = new Float64Array(n);
@@ -447,12 +466,14 @@ function groomedProfile(
     profile[i] = sum / 5;
   }
   smoothArray(profile, 9, 4);
-  // Pin both ends onto their pads, easing over the first/last ~50 m.
-  const ease = Math.min(n - 1, Math.round(50 / SAMPLE_STEP_M));
-  for (let i = 0; i <= ease; i++) {
-    const w = 1 - smoothstep(0, ease, i);
-    profile[i] = mix(profile[i]!, startY, w);
-    profile[n - 1 - i] = mix(profile[n - 1 - i]!, endY, w);
+  // Pin both ends onto their pads: a short ease at the start (the rider
+  // leaves the pad moving), a long one into the arrival pad.
+  const easeIn = Math.min(n - 1, Math.round(16 / SAMPLE_STEP_M));
+  const easeOut = Math.min(n - 1, Math.round(50 / SAMPLE_STEP_M));
+  for (let i = 0; i <= easeIn; i++)
+    profile[i] = mix(profile[i]!, startY, 1 - smoothstep(0, easeIn, i));
+  for (let i = 0; i <= easeOut; i++) {
+    profile[n - 1 - i] = mix(profile[n - 1 - i]!, endY, 1 - smoothstep(0, easeOut, i));
   }
   // Grade band [MIN_GRADE, maxGrade]: forward pass from the start pad, then
   // a backward pass from the end pad; a few rounds settle both pins
@@ -476,6 +497,15 @@ function groomedProfile(
     }
   }
   smoothArray(profile, 3, 3);
+  if (kickGrade > 0) {
+    // Leaving the summit plaza the run drops away at once (a cut ramp), so
+    // riders roll off the lift into speed instead of pushing across a flat.
+    let s = 0;
+    for (let i = 1; i < n && s < SUMMIT_KICK_M; i++) {
+      s += ds[i]!;
+      profile[i] = Math.min(profile[i]!, startY - kickGrade * s);
+    }
+  }
   limitConvexCurvature(profile, samples);
   // Re-assert the gentle floor after the crest cuts (lowering only).
   for (let i = 1; i < n - 1; i++) {

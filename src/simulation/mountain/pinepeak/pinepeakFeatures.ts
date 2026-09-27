@@ -257,8 +257,8 @@ export function placeSafetyNets(terrain: PinePeakTerrain): SafetyNet[] {
         let turn = Math.atan2(d.x - p.x, d.z - p.z) - Math.atan2(p.x - c.x, p.z - c.z);
         while (turn > Math.PI) turn -= Math.PI * 2;
         while (turn < -Math.PI) turn += Math.PI * 2;
-        const outside = side === 1 ? turn > 0.3 : turn < -0.3;
-        if (drop > 3.2 || outside) {
+        const outside = side === 1 ? turn > 0.24 : turn < -0.24;
+        if (drop > 2.2 || outside) {
           const o = profile.halfWidth + 3;
           run.push({ x: p.x + nx * o, z: p.z + nz * o });
         } else {

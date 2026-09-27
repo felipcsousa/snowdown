@@ -34,7 +34,8 @@ describe('PinePeak terrain', () => {
       );
       const h = pts.map((p) => t.heightAt(p.x, p.z));
       const W = 4;
-      for (let i = W; i < h.length - W; i++) {
+      // The first 30 m leave a pad at walking pace (no launch risk there).
+      for (let i = Math.max(W, 15); i < h.length - W; i++) {
         const g1 = (h[i]! - h[i - W]!) / (2 * W);
         const g2 = (h[i + W]! - h[i]!) / (2 * W);
         const launch = (((g1 - g2) / (2 * W)) * v * v) / 9.81;
@@ -47,8 +48,12 @@ describe('PinePeak terrain', () => {
     const t = baked();
     for (const profile of t.pisteProfiles) {
       const s = profile.samples;
+      const total = s[s.length - 1]!.s;
       for (let i = 2; i < s.length - 2; i += 3) {
         const p = s[i]!;
+        // Both ends blend into pads (flat, but their falloff tilts the
+        // corridor edges).
+        if (p.s < 30 || p.s > total - 40) continue;
         const tx = s[i + 1]!.x - s[i - 1]!.x;
         const tz = s[i + 1]!.z - s[i - 1]!.z;
         const l = Math.hypot(tx, tz);

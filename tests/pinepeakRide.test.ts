@@ -33,7 +33,7 @@ function world(): { mountain: PinePeakMountain; obstacles: TrimeshDesc } {
 const CRUISE_MS: Record<string, number> = {
   green: 13,
   orange: 14,
-  blue: 17,
+  blue: 14,
   red: 20,
   black: 21,
 };

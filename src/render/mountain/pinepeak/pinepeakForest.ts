@@ -27,10 +27,10 @@ export interface TreeInstance {
   scale: number;
 }
 
-const GREEN = new THREE.Color(0x1d4634);
-const GREEN_LIGHT = new THREE.Color(0x2c5e43);
+const GREEN = new THREE.Color(0x24573f);
+const GREEN_LIGHT = new THREE.Color(0x32704f);
 const SNOW = new THREE.Color(0xf2f6fb);
-const FAR_GREEN = new THREE.Color(0x173a2b);
+const FAR_GREEN = new THREE.Color(0x224f3a);
 const TRUNK = new THREE.Color(0x5b3f2c);
 
 function paint(

@@ -28,7 +28,7 @@ export const SUMMIT_Y = 640;
 export const VILLAGE_Y = 2;
 export const LAKE_Y = 30;
 
-export const SUMMIT_PLAZA: XZ & { radius: number } = { x: -10, z: 862, radius: 62 };
+export const SUMMIT_PLAZA: XZ & { radius: number } = { x: 4, z: 864, radius: 20 };
 export const VILLAGE: XZ & { radius: number } = { x: 30, z: -950, radius: 185 };
 export const LAKE: XZ & { rx: number; rz: number } = { x: -1010, z: -720, rx: 225, rz: 160 };
 
@@ -40,10 +40,12 @@ export interface AnchorLayout extends XZ {
   id: AnchorId;
   radius: number;
   fixedY: number | null;
+  /** Blend width back to the natural terrain (m). */
+  falloff?: number;
 }
 
 export const ANCHORS: AnchorLayout[] = [
-  { id: 'summit', ...SUMMIT_PLAZA, fixedY: SUMMIT_Y },
+  { id: 'summit', ...SUMMIT_PLAZA, fixedY: SUMMIT_Y, falloff: 28 },
   { id: 'village', x: VILLAGE.x, z: VILLAGE.z, radius: VILLAGE.radius, fixedY: VILLAGE_Y },
   { id: 'pine-base', ...px(352, 566), radius: 34, fixedY: null },
   { id: 'pine-top', ...px(512, 190), radius: 26, fixedY: null },
@@ -75,8 +77,9 @@ export const PISTES: PisteLayout[] = [
     width: 46,
     from: 'summit',
     to: 'village',
-    medals: [68, 80, 98],
+    medals: [66, 78, 98],
     points: [
+      { x: -6, z: 845 },
       { x: -24, z: 812 },
       px(722, 150),
       px(700, 205),
@@ -97,18 +100,19 @@ export const PISTES: PisteLayout[] = [
     id: 'pine-traverse',
     name: 'Pine Traverse',
     difficulty: 'blue',
-    width: 44,
+    width: 50,
     from: 'summit',
     to: 'pine-base',
-    medals: [78, 90, 110],
+    medals: [76, 88, 108],
     points: [
+      { x: -16, z: 855 },
       { x: -66, z: 832 },
       px(652, 118),
       px(610, 150),
-      px(570, 200),
-      px(552, 255),
-      px(566, 310),
-      px(560, 362),
+      px(572, 200),
+      px(558, 256),
+      px(561, 310),
+      px(555, 362),
       px(522, 415),
       px(468, 462),
       px(428, 510),
@@ -123,8 +127,9 @@ export const PISTES: PisteLayout[] = [
     width: 38,
     from: 'summit',
     to: 'ridge-base',
-    medals: [62, 72, 90],
+    medals: [58, 70, 90],
     points: [
+      { x: 19, z: 848 },
       { x: 44, z: 822 },
       px(790, 118),
       px(830, 150),
@@ -146,7 +151,7 @@ export const PISTES: PisteLayout[] = [
     width: 42,
     from: 'pine-base',
     to: 'village',
-    medals: [60, 70, 86],
+    medals: [63, 72, 90],
     points: [
       px(372, 582),
       px(420, 612),
@@ -165,7 +170,7 @@ export const PISTES: PisteLayout[] = [
     width: 44,
     from: 'ridge-base',
     to: 'village',
-    medals: [60, 70, 86],
+    medals: [56, 66, 86],
     points: [
       px(1118, 568),
       px(1102, 612),
@@ -206,9 +211,10 @@ export const LIFTS: LiftLayout[] = [
     bottom: 'express-base',
     top: 'summit-station',
     bottomStation: { x: EXPRESS_BASE.x, z: EXPRESS_BASE.z },
-    topStation: { x: 58, z: 884 },
-    exit: { x: 34, z: 850, toward: { x: 30, z: 800 } },
-    speedMs: 9,
+    topStation: { x: 8, z: 848 },
+    // Released at the plaza lip: every summit piste is downhill from here.
+    exit: { x: -15, z: 828, toward: { x: -22, z: 812 } },
+    speedMs: 12,
   },
   {
     id: 'pine-lift',
@@ -217,8 +223,9 @@ export const LIFTS: LiftLayout[] = [
     top: 'pine-top',
     bottomStation: { x: PINE_BASE.x - 10, z: PINE_BASE.z - 6 },
     topStation: { x: PINE_TOP.x, z: PINE_TOP.z },
-    exit: { x: PINE_TOP.x + 20, z: PINE_TOP.z - 16, toward: px(566, 232) },
-    speedMs: 7,
+    // On the cat-track, past the flat pad: gravity takes the rider.
+    exit: { ...px(537, 206), toward: px(556, 222) },
+    speedMs: 9,
   },
   {
     id: 'ridge-lift',
@@ -227,8 +234,8 @@ export const LIFTS: LiftLayout[] = [
     top: 'ridge-top',
     bottomStation: { x: RIDGE_BASE.x + 12, z: RIDGE_BASE.z - 4 },
     topStation: { x: RIDGE_TOP.x, z: RIDGE_TOP.z },
-    exit: { x: RIDGE_TOP.x - 16, z: RIDGE_TOP.z - 18, toward: px(858, 222) },
-    speedMs: 7,
+    exit: { ...px(879, 199), toward: px(866, 216) },
+    speedMs: 9,
   },
 ];
 
