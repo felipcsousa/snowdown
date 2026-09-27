@@ -81,6 +81,10 @@ export class SnowboarderAvatar {
   private skinnedWrapper: THREE.Group | null = null;
   private readonly legBones: Partial<Record<'lThigh' | 'rThigh' | 'lCalf' | 'rCalf', THREE.Bone>> =
     {};
+  /** Rest pose of the leg bones (the walk clip does not drive them): the
+   *  seat overlay is applied ABSOLUTELY on top — never accumulated. */
+  private readonly legBase = new Map<THREE.Bone, THREE.Quaternion>();
+  private seatApplied = false;
   private readonly seatScratchQ = new THREE.Quaternion();
   private readonly seatAxisX = new THREE.Vector3(1, 0, 0);
   private readonly poseValues = { carve: 0, brake: 0, skate: 0 };
@@ -383,6 +387,9 @@ export class SnowboarderAvatar {
       if (child.name === 'L_Calf') this.legBones.lCalf = child;
       if (child.name === 'R_Calf') this.legBones.rCalf = child;
     });
+    for (const bone of Object.values(this.legBones)) {
+      if (bone) this.legBase.set(bone, bone.quaternion.clone());
+    }
 
     this.mixer = new THREE.AnimationMixer(gltfScene);
     const clip = gltfScene.animations?.find((a) => a.name.toLowerCase().includes('walk'))
@@ -448,11 +455,20 @@ export class SnowboarderAvatar {
       if (child === wrapper) return;
       child.visible = w < 0.5;
     });
-    if (w === 0) return;
+    if (w === 0) {
+      if (this.seatApplied) {
+        for (const [bone, base] of this.legBase) bone.quaternion.copy(base);
+        this.seatApplied = false;
+      }
+      return;
+    }
+    this.seatApplied = true;
     const bend = (bone: THREE.Bone | undefined, angle: number): void => {
       if (!bone) return;
+      const base = this.legBase.get(bone);
+      if (!base) return;
       this.seatScratchQ.setFromAxisAngle(this.seatAxisX, angle * w);
-      bone.quaternion.multiply(this.seatScratchQ);
+      bone.quaternion.copy(base).multiply(this.seatScratchQ);
     };
     bend(this.legBones.lThigh, SEAT_THIGH_RAD);
     bend(this.legBones.rThigh, SEAT_THIGH_RAD);

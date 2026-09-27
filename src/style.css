@@ -655,7 +655,7 @@ body.debug-hud .hud {
 .ghud-prompt {
   position: absolute;
   left: 50%;
-  bottom: 9%;
+  top: 66px;
   transform: translateX(-50%);
   padding: 10px 22px;
   border-radius: 999px;
