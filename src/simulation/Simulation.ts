@@ -78,6 +78,17 @@ export interface SimulationOptions {
   mountain?: MountainDefinition;
 }
 
+/** Hold the skate button this long to strap out / in (s). */
+export const STRAP_HOLD_SEC = 0.5;
+/** Unstrapping is refused above this horizontal speed (m/s). */
+const STRAP_OUT_MAX_SPEED_MS = 3.5;
+/** Walking: forward / backward speed (m/s) and turn rate (rad/s). */
+export const WALK_SPEED_MS = 1.7;
+/** Turn rate toward the stick direction (rad/s): about-face in ~0.45 s. */
+const WALK_TURN_RATE = 7;
+/** Stick magnitude below this is no walking intent. */
+const WALK_DEADZONE = 0.15;
+
 /**
  * Deterministic, serializable gameplay simulation. Owns the authoritative game
  * state and depends only on the PhysicsWorld port — never on the DOM or on
@@ -96,7 +107,11 @@ export class Simulation {
   private readonly probe: GroundProbeSystem;
   private readonly surfaceFollow: SurfaceFollowSystem;
   private readonly riderCondition: RiderConditionSystem;
-  private readonly tricks = new TrickSystem();
+  private readonly tricks: TrickSystem;
+  /** Where the rider gets up after a fall (pinned through RECOVERING). */
+  private readonly recoverHold = { x: 0, y: 0, z: 0 };
+  private strapHoldSec = 0;
+  private strapLatched = false;
   private readonly resolver = new ControlIntentResolver();
   private readonly tuning: SnowboardTuning;
   readonly controlMode: ControlMode;
@@ -151,6 +166,7 @@ export class Simulation {
     this.physics = options.physics;
     this.rng = new Rng(options.seed ?? DEFAULT_SEED);
     this.tuning = options.tuning ?? DEFAULT_TUNING;
+    this.tricks = new TrickSystem(options.mountain?.jibs ?? []);
     const tuning = this.tuning;
     this.controlMode = options.controlMode ?? 'simple';
     this.assist = options.assist ?? ASSIST_BY_MODE[this.controlMode];
@@ -285,7 +301,12 @@ export class Simulation {
     // Snowboard controls only while RIDING; the lift carries the player
     // kinematically (P7 §19).
     const riding = curr.transport.status === 'RIDING';
-    if (riding) {
+    if (riding) this.updateStrap(curr.player);
+    else curr.player.onFoot = false;
+    if (riding && curr.player.onFoot) {
+      this.zeroIntent();
+      this.walk(curr.player);
+    } else if (riding) {
       const controls = this.resolver.resolve(
         this.intentFromInput(),
         this.controlMode,
@@ -320,7 +341,9 @@ export class Simulation {
     // P8: contact retention over rollers + rider condition FSM. Both only
     // while actually riding (the lift owns the body otherwise); they run
     // before the mountain systems so RunStats observes final tick state.
-    if (riding) {
+    if (riding && curr.player.onFoot) {
+      this.tricks.reset(curr.player);
+    } else if (riding) {
       this.surfaceFollow.retain(prev.player, curr.player, this.fixedDt);
       const botched = this.tricks.update(
         prev.player,
@@ -330,6 +353,20 @@ export class Simulation {
         curr.tick + 1,
       );
       this.riderCondition.update(prev.player, curr.player, this.fixedDt, botched);
+      if (prev.player.condition === 'RIDING' && curr.player.condition === 'FALLEN') {
+        this.applyFallImpact(curr.player);
+      }
+      if (curr.player.condition === 'FALLEN') this.bleedFallSlide(curr.player);
+      if (curr.player.condition === 'RECOVERING') {
+        // Getting up happens standing still: pin the body where the slide
+        // stopped; the ride restarts from zero when control returns.
+        if (prev.player.condition !== 'RECOVERING') {
+          this.recoverHold.x = curr.player.position.x;
+          this.recoverHold.y = curr.player.position.y;
+          this.recoverHold.z = curr.player.position.z;
+        }
+        this.holdForRecovery(curr.player);
+      }
     } else {
       this.tricks.reset(curr.player);
     }
@@ -391,6 +428,97 @@ export class Simulation {
     liftSpeedToggle: false,
     liftSkipToTop: false,
   };
+
+  /** Crash impact: the fall eats part of the horizontal speed at once (the
+   *  slide friction takes the rest while down). Vertical speed is kept. */
+  private applyFallImpact(player: SimulationState['player']): void {
+    const keep = this.tuning.fallImpactSpeedKeep;
+    player.velocity.x *= keep;
+    player.velocity.z *= keep;
+    this.physics.setLinvel(this.playerHandle, player.velocity);
+  }
+
+  /**
+   * Strap in / out: HOLD the skate button (a tap is still a skate push).
+   * Unstrapping needs a stopped-ish rider on the ground (a push or two of
+   * speed is fine); the hold toggles once per press.
+   */
+  private updateStrap(player: SimulationState['player']): void {
+    const held = this.currentInput.skate;
+    this.strapHoldSec = held ? this.strapHoldSec + this.fixedDt : 0;
+    if (!held) this.strapLatched = false;
+    if (this.strapLatched || this.strapHoldSec < STRAP_HOLD_SEC) return;
+    this.strapLatched = true;
+    if (player.onFoot) {
+      player.onFoot = false;
+      return;
+    }
+    const speed = Math.hypot(player.velocity.x, player.velocity.z);
+    if (player.grounded && player.condition === 'RIDING' && speed < STRAP_OUT_MAX_SPEED_MS) {
+      player.onFoot = true;
+      this.physics.setLinvel(this.playerHandle, { x: 0, y: player.velocity.y, z: 0 });
+    }
+  }
+
+  /**
+   * On foot, third-person style: WASD is a direction relative to the camera
+   * (`viewYaw`; the rider's own facing when absent) — W away from the
+   * camera, S toward it, A/D across. The rider turns toward that direction
+   * and always walks the way they face (never backwards); the stride waits
+   * for the turn (cos of what is left). Kinematic (velocity set every tick,
+   * no sliding when idle); uphill slows the stride and walls stop it.
+   */
+  private walk(player: SimulationState['player']): void {
+    const i = this.currentInput;
+    const fwd = -i.moveForward; // W = nose weight (−1) = forward
+    const side = i.moveRight;
+    const mag = Math.min(1, Math.hypot(fwd, side));
+    let speed = 0;
+    if (mag > WALK_DEADZONE) {
+      const view = i.viewYaw !== undefined && Number.isFinite(i.viewYaw) ? i.viewYaw : player.yaw;
+      // View frame: forward (sin, −cos), right (cos, sin).
+      const wx = Math.sin(view) * fwd + Math.cos(view) * side;
+      const wz = -Math.cos(view) * fwd + Math.sin(view) * side;
+      const target = Math.atan2(wx, -wz);
+      let diff = target - player.yaw;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      const step = WALK_TURN_RATE * this.fixedDt;
+      player.yaw += Math.max(-step, Math.min(step, diff));
+      player.yaw = Math.atan2(Math.sin(player.yaw), Math.cos(player.yaw));
+      const left = Math.abs(diff) - Math.min(step, Math.abs(diff));
+      speed = WALK_SPEED_MS * mag * Math.max(0, Math.cos(left));
+    }
+    const dirX = Math.sin(player.yaw);
+    const dirZ = -Math.cos(player.yaw);
+    // Uphill component of the stride along the fall line (normal's slope).
+    const n = player.groundNormal;
+    const uphill = -(dirX * n.x + dirZ * n.z);
+    if (uphill > 0) speed *= Math.max(0, 1 - uphill * 2.4);
+    const vy = Math.min(player.velocity.y, 0);
+    const v = { x: dirX * speed, y: vy, z: dirZ * speed };
+    this.physics.setLinvel(this.playerHandle, v);
+    player.board.edgeAngleDeg = 0;
+    player.board.skidRatio = 0;
+  }
+
+  /** While down the slide bleeds out exponentially (on top of friction). */
+  private bleedFallSlide(player: SimulationState['player']): void {
+    const k = Math.exp(-this.tuning.fallSlideDampingPerSec * this.fixedDt);
+    player.velocity.x *= k;
+    player.velocity.z *= k;
+    this.physics.setLinvel(this.playerHandle, player.velocity);
+  }
+
+  private holdForRecovery(player: SimulationState['player']): void {
+    player.position.x = this.recoverHold.x;
+    player.position.y = this.recoverHold.y;
+    player.position.z = this.recoverHold.z;
+    player.velocity.x = 0;
+    player.velocity.y = 0;
+    player.velocity.z = 0;
+    this.physics.setTranslation(this.playerHandle, player.position);
+    this.physics.setLinvel(this.playerHandle, player.velocity);
+  }
 
   private liftCommand(): LiftInput {
     const c = this.liftScratch;

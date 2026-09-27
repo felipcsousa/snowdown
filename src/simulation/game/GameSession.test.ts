@@ -1,3 +1,4 @@
+import type { TrickLanding } from '../systems/TrickSystem';
 import { describe, expect, it } from 'vitest';
 import { GameSession, medalFor, trickName, trickPoints, type RecordStore } from './GameSession';
 import { testPlayerState } from '../../../tests/helpers/testPlayerState';
@@ -32,6 +33,21 @@ function run(timeSec: number): CompletedRun {
   };
 }
 
+function landing(over: Partial<TrickLanding> = {}): TrickLanding {
+  return {
+    tick: 1,
+    airtimeSec: 1.0,
+    spinDeg: 0,
+    flipDeg: 0,
+    grabSec: 0,
+    grab: 'none',
+    clean: true,
+    perfect: false,
+    slideSec: 0,
+    ...over,
+  };
+}
+
 describe('GameSession', () => {
   it('medal ladder follows the targets', () => {
     expect(medalFor(59, [60, 70, 90])).toBe('gold');
@@ -58,7 +74,7 @@ describe('GameSession', () => {
 
   it('clean tricks build a combo; a wipeout resets it', () => {
     const session = new GameSession(PISTES, [], memoryRecords());
-    const air = { tick: 1, airtimeSec: 1.0, spinDeg: 360, grabSec: 0, clean: true };
+    const air = landing({ airtimeSec: 1.0, spinDeg: 360 });
     session.onTrickLanding(air);
     expect(session.combo).toBe(2);
     const after1 = session.score;
@@ -81,11 +97,31 @@ describe('GameSession', () => {
   });
 
   it('names tricks like a rider would', () => {
-    expect(trickName({ tick: 0, airtimeSec: 0.8, spinDeg: 720, grabSec: 0.5, clean: true })).toBe(
+    expect(trickName(landing({ airtimeSec: 0.8, spinDeg: 720, grabSec: 0.5, grab: 'indy' }))).toBe(
       '720 Indy',
     );
-    expect(trickName({ tick: 0, airtimeSec: 1.6, spinDeg: 0, grabSec: 0, clean: true })).toBe(
-      'Big Air',
+    expect(trickName(landing({ airtimeSec: 1.6 }))).toBe('Big Air');
+    expect(trickName(landing({ flipDeg: 360, grabSec: 0.4, grab: 'method' }))).toBe(
+      'Backflip Method',
     );
+    expect(trickName(landing({ flipDeg: -720 }))).toBe('Double Frontflip');
+    expect(trickName(landing({ spinDeg: 360, grabSec: 0.5, grab: 'nose' }))).toBe('360 Nose Grab');
+    expect(trickName(landing({ airtimeSec: 0, slideSec: 1.2 }))).toBe('Boardslide');
+  });
+
+  it('harder tricks score more; a perfect landing multiplies', () => {
+    const indy = trickPoints(landing({ grabSec: 0.5, grab: 'indy' }));
+    const method = trickPoints(landing({ grabSec: 0.5, grab: 'method' }));
+    expect(method).toBeGreaterThan(indy);
+    const flip = landing({ flipDeg: 360 });
+    expect(trickPoints(flip)).toBeGreaterThan(trickPoints(landing({ spinDeg: 360 })));
+    expect(trickPoints({ ...flip, perfect: true })).toBe(Math.round(trickPoints(flip) * 1.5));
+  });
+
+  it('a jib slide scores by time and joins the combo', () => {
+    const session = new GameSession(PISTES, [], memoryRecords());
+    session.onTrickLanding(landing({ airtimeSec: 0, slideSec: 1.5 }));
+    expect(session.score).toBe(200 + 900);
+    expect(session.combo).toBe(2);
   });
 });

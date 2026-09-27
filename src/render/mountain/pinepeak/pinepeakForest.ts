@@ -17,7 +17,18 @@ import { farSurfaceHeight } from './pinepeakTerrainMesh';
  */
 
 const TILE_M = 300;
-const LOD_NEAR_M = 520;
+/** LOD bands by distance to the tile's footprint (m). */
+const LOD_NEAR_M = 180;
+const LOD_MID_M = 650;
+/** Past these the fog has swallowed the stand: the tile is not drawn. */
+const CULL_CORE_M = 4200;
+const CULL_FAR_M = 5200;
+/** Core tiles are small so the near band stays tight; the ranges' carpet is
+ *  far-only and uses big tiles (fewer draw calls). */
+const CORE_TILE_M = 150;
+/** Far-band aggregation: one impostor draw per 600 m block when the whole
+ *  block is past the mid band (the 150 m tiles only open up near the rider). */
+const SUPER_TILE_M = 600;
 const CORE_SPACING_M = 7.5;
 const FAR_SPACING_M = 12;
 
@@ -172,9 +183,49 @@ export function placeTrees(
 }
 
 interface Tile {
-  center: THREE.Vector3;
-  near: THREE.InstancedMesh | null;
+  /** XZ footprint of the tile's trees. */
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  /** One InstancedMesh per near variant (empty for far-only tiles). */
+  near: THREE.InstancedMesh[];
+  mid: THREE.InstancedMesh | null;
   far: THREE.InstancedMesh;
+  cullM: number;
+  /** Currently shown band (0 near, 1 mid, 2 far, 3 culled). */
+  band: number;
+}
+
+interface SuperTile {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  far: THREE.InstancedMesh;
+  children: Tile[];
+  cullM: number;
+  /** 0 = children resolve their own bands, 2 = block impostor, 3 = culled. */
+  mode: number;
+}
+
+/** Distance from (x, z) to a tile footprint (0 inside). */
+function tileDistance(
+  tile: { minX: number; maxX: number; minZ: number; maxZ: number },
+  x: number,
+  z: number,
+): number {
+  const dx = Math.max(tile.minX - x, 0, x - tile.maxX);
+  const dz = Math.max(tile.minZ - z, 0, z - tile.maxZ);
+  return Math.hypot(dx, dz);
+}
+
+/** Blender conifers (pinepeakLibrary) — owned by the library, not the forest. */
+export interface ForestTemplates {
+  near: readonly THREE.BufferGeometry[];
+  /** ~70-tri stand-in for the mid band (falls back to `far`). */
+  mid?: THREE.BufferGeometry;
+  far: THREE.BufferGeometry;
 }
 
 export interface ForestVisuals {
@@ -183,11 +234,16 @@ export interface ForestVisuals {
   dispose(): void;
 }
 
-export function buildForest(trees: { core: TreeInstance[]; far: TreeInstance[] }): ForestVisuals {
+export function buildForest(
+  trees: { core: TreeInstance[]; far: TreeInstance[] },
+  templates?: ForestTemplates,
+): ForestVisuals {
   const group = new THREE.Group();
   group.name = 'pinepeak-forest';
-  const nearGeo = makePineGeometry();
-  const farGeo = makeFarPineGeometry();
+  const ownsGeometry = !templates;
+  const nearGeos = templates ? [...templates.near] : [makePineGeometry()];
+  const farGeo = templates ? templates.far : makeFarPineGeometry();
+  const midGeo = templates?.mid ?? farGeo;
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
     flatShading: true,
@@ -197,16 +253,16 @@ export function buildForest(trees: { core: TreeInstance[]; far: TreeInstance[] }
 
   const buckets = new Map<string, TreeInstance[]>();
   const bucketsFarOnly = new Map<string, TreeInstance[]>();
-  const keyOf = (t: TreeInstance): string =>
-    `${Math.floor(t.x / TILE_M)}:${Math.floor(t.z / TILE_M)}`;
+  const keyOf = (t: TreeInstance, size = TILE_M): string =>
+    `${Math.floor(t.x / size)}:${Math.floor(t.z / size)}`;
   for (const t of trees.core) {
-    const key = keyOf(t);
+    const key = keyOf(t, CORE_TILE_M);
     let list = buckets.get(key);
     if (!list) buckets.set(key, (list = []));
     list.push(t);
   }
   for (const t of trees.far) {
-    const key = keyOf(t);
+    const key = keyOf(t, SUPER_TILE_M);
     let list = bucketsFarOnly.get(key);
     if (!list) bucketsFarOnly.set(key, (list = []));
     list.push(t);
@@ -237,28 +293,102 @@ export function buildForest(trees: { core: TreeInstance[]; far: TreeInstance[] }
   };
 
   const tiles: Tile[] = [];
-  const makeTile = (list: TreeInstance[], collidable: boolean): void => {
-    const center = new THREE.Vector3();
-    for (const t of list) center.add(p.set(t.x, t.y, t.z));
-    center.divideScalar(list.length);
+  const makeTile = (list: TreeInstance[], collidable: boolean): Tile => {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (const t of list) {
+      minX = Math.min(minX, t.x);
+      maxX = Math.max(maxX, t.x);
+      minZ = Math.min(minZ, t.z);
+      maxZ = Math.max(maxZ, t.z);
+    }
     const far = new THREE.InstancedMesh(farGeo, material, list.length);
     fill(far, list);
     far.castShadow = false;
     far.receiveShadow = false;
     group.add(far);
-    let near: THREE.InstancedMesh | null = null;
+    const near: THREE.InstancedMesh[] = [];
+    let mid: THREE.InstancedMesh | null = null;
     if (collidable) {
-      near = new THREE.InstancedMesh(nearGeo, material, list.length);
-      fill(near, list);
-      near.castShadow = true;
-      near.receiveShadow = true;
-      near.visible = false;
-      group.add(near);
+      mid = new THREE.InstancedMesh(midGeo, material, list.length);
+      fill(mid, list);
+      mid.castShadow = true; // only tiles inside the shadow frustum draw there
+      mid.receiveShadow = true;
+      mid.visible = false;
+      group.add(mid);
+      // Variant per tree from a position hash: stands mix both silhouettes.
+      const byVariant = nearGeos.map((): TreeInstance[] => []);
+      for (const t of list) {
+        const v = Math.floor(
+          hash01(Math.round(t.x * 7), Math.round(t.z * 7), 31) * nearGeos.length,
+        );
+        byVariant[Math.min(v, nearGeos.length - 1)]!.push(t);
+      }
+      byVariant.forEach((variantList, v) => {
+        if (variantList.length === 0) return;
+        const mesh = new THREE.InstancedMesh(nearGeos[v]!, material, variantList.length);
+        fill(mesh, variantList);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.visible = false;
+        group.add(mesh);
+        near.push(mesh);
+      });
     }
-    tiles.push({ center, near, far });
+    const tile: Tile = {
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+      near,
+      mid,
+      far,
+      cullM: collidable ? CULL_CORE_M : CULL_FAR_M,
+      band: -1,
+    };
+    tiles.push(tile);
+    return tile;
   };
-  for (const list of buckets.values()) makeTile(list, true);
-  for (const list of bucketsFarOnly.values()) makeTile(list, false);
+  // Core: 150 m tiles grouped under 600 m blocks with a block impostor.
+  const supers = new Map<string, { trees: TreeInstance[]; children: Tile[] }>();
+  for (const list of buckets.values()) {
+    const tile = makeTile(list, true);
+    tile.far.visible = false;
+    const key = keyOf(list[0]!, SUPER_TILE_M);
+    let sup = supers.get(key);
+    if (!sup) supers.set(key, (sup = { trees: [], children: [] }));
+    sup.trees.push(...list);
+    sup.children.push(tile);
+  }
+  const superTiles: SuperTile[] = [];
+  for (const sup of supers.values()) {
+    const far = new THREE.InstancedMesh(farGeo, material, sup.trees.length);
+    fill(far, sup.trees);
+    far.castShadow = false;
+    group.add(far);
+    superTiles.push({
+      minX: Math.min(...sup.children.map((c) => c.minX)),
+      maxX: Math.max(...sup.children.map((c) => c.maxX)),
+      minZ: Math.min(...sup.children.map((c) => c.minZ)),
+      maxZ: Math.max(...sup.children.map((c) => c.maxZ)),
+      far,
+      children: sup.children,
+      cullM: CULL_CORE_M,
+      mode: -1,
+    });
+  }
+  // The ranges' carpet is far-only: big tiles straight away.
+  const rangeTiles = [...bucketsFarOnly.values()].map((list) => makeTile(list, false));
+
+  const setBand = (tile: Tile, band: number): void => {
+    if (band === tile.band) return;
+    tile.band = band;
+    for (const mesh of tile.near) mesh.visible = band === 0;
+    if (tile.mid) tile.mid.visible = band === 1;
+    tile.far.visible = band === 2;
+  };
 
   let lastX = Number.NaN;
   let lastZ = Number.NaN;
@@ -270,21 +400,37 @@ export function buildForest(trees: { core: TreeInstance[]; far: TreeInstance[] }
       if (Math.abs(cx - lastX) < 8 && Math.abs(cz - lastZ) < 8) return;
       lastX = cx;
       lastZ = cz;
-      for (const tile of tiles) {
-        if (!tile.near) continue;
-        const near = Math.hypot(tile.center.x - cx, tile.center.z - cz) < LOD_NEAR_M;
-        tile.near.visible = near;
-        tile.far.visible = !near;
+      for (const sup of superTiles) {
+        const d = tileDistance(sup, cx, cz);
+        const mode = d > sup.cullM ? 3 : d > LOD_MID_M ? 2 : 0;
+        sup.far.visible = mode === 2;
+        if (mode !== 0) {
+          if (mode !== sup.mode) for (const child of sup.children) setBand(child, 3);
+        } else {
+          for (const child of sup.children) {
+            const dc = tileDistance(child, cx, cz);
+            setBand(child, dc < LOD_NEAR_M ? 0 : dc < LOD_MID_M ? 1 : 2);
+          }
+        }
+        sup.mode = mode;
+      }
+      for (const tile of rangeTiles) {
+        setBand(tile, tileDistance(tile, cx, cz) > tile.cullM ? 3 : 2);
       }
     },
     dispose() {
-      nearGeo.dispose();
-      farGeo.dispose();
+      if (ownsGeometry) {
+        for (const g of nearGeos) g.dispose();
+        farGeo.dispose();
+      }
+      // (midGeo is the library's, or farGeo when procedural)
       material.dispose();
       for (const tile of tiles) {
-        tile.near?.dispose();
+        for (const mesh of tile.near) mesh.dispose();
+        tile.mid?.dispose();
         tile.far.dispose();
       }
+      for (const sup of superTiles) sup.far.dispose();
       group.removeFromParent();
     },
   };

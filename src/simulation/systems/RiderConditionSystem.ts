@@ -57,7 +57,7 @@ const STAND_UP_REALIGN_RAD = (100 * Math.PI) / 180;
  * travel (or the fall line when stopped) — never back up facing uphill or
  * sideways, which the edge model would read as an instant skid-out.
  */
-export function standUpAligned(player: PlayerState): void {
+export function standUpAligned(player: PlayerState, fallHeading: number | null = null): void {
   const vx = player.velocity.x;
   const vz = player.velocity.z;
   if (Math.hypot(vx, vz) > 1.5) {
@@ -70,7 +70,17 @@ export function standUpAligned(player: PlayerState): void {
   }
   const n = player.groundNormal;
   // Fall line = horizontal part of the ground normal (downhill direction).
-  if (Math.hypot(n.x, n.z) > 0.02) player.yaw = Math.atan2(n.x, -n.z);
+  if (Math.hypot(n.x, n.z) <= 0.02) {
+    if (fallHeading !== null) player.yaw = fallHeading;
+    return;
+  }
+  const fallLine = Math.atan2(n.x, -n.z);
+  // P16: stopped riders get up facing where they were going (their line),
+  // unless that points back uphill — then down the fall line.
+  player.yaw =
+    fallHeading !== null && Math.abs(wrapPi(fallHeading - fallLine)) <= STAND_UP_REALIGN_RAD
+      ? fallHeading
+      : fallLine;
 }
 
 /** Control authority of a condition: full, none, or a smooth recovery ramp. */
@@ -91,6 +101,8 @@ export function controlAuthorityOf(
  */
 export class RiderConditionSystem {
   private instabilitySec = 0;
+  /** Travel heading when the rider went down (resume direction). */
+  private fallHeading: number | null = null;
 
   constructor(private readonly tuning: SnowboardTuning = DEFAULT_TUNING) {}
 
@@ -102,13 +114,15 @@ export class RiderConditionSystem {
       case 'RIDING':
         this.instabilitySec = skidInstability(curr, this.tuning) ? this.instabilitySec + dtSec : 0;
         if (forcedFall || evaluateFallTriggers(prev, curr, this.instabilitySec, this.tuning)) {
+          const v = prev.velocity;
+          this.fallHeading = Math.hypot(v.x, v.z) > 2 ? Math.atan2(v.x, -v.z) : null;
           this.transition(curr, 'FALLEN');
         }
         break;
       case 'FALLEN':
         if (curr.conditionSec >= this.tuning.fallDownSec) {
           this.transition(curr, 'RECOVERING');
-          standUpAligned(curr);
+          standUpAligned(curr, this.fallHeading);
         }
         break;
       case 'RECOVERING':

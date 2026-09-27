@@ -43,6 +43,9 @@ export class AssetManager {
         adapters?.loadGlb ??
         (async (url) => {
           const gltf = await this.gltfLoader.loadAsync(url);
+          // Clips live on the glTF root, not the scene: carry them along so
+          // consumers (the skinned rider) receive a self-contained Group.
+          gltf.scene.animations = gltf.animations;
           return gltf.scene;
         }),
       loadTexture: adapters?.loadTexture ?? ((url) => this.textureLoader.loadAsync(url)),

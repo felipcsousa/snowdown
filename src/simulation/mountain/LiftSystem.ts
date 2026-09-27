@@ -8,8 +8,15 @@ import {
   type RegionDefinition,
 } from './MountainDefinition';
 import { LiftPath } from './LiftPath';
+import {
+  arcToPhase,
+  detachProfile,
+  detachSpeedFactor,
+  phaseToArc,
+  type DetachProfile,
+} from './detachProfile';
 import { createTransportState, type TransportState } from '../state/TransportState';
-import { DOWN } from '../config';
+import { DOWN, FIXED_DT } from '../config';
 import type { PlayerState } from '../state/PlayerState';
 import type { Vec3 } from '../state/Vec3';
 
@@ -32,10 +39,13 @@ export interface ChairPose {
   yaw: number;
 }
 
-const CHAIR_SPACING_M = 90;
+/** Real detachable-quad spacing: every chair is simulated (boardable). */
+const CHAIR_SPACING_M = 30;
 /** Visual/boarding-wait floor: even a short lift shows a few chairs. */
 const MIN_CHAIRS = 4;
 const BOARDING_TICKS = 72; // ~1.2 s parando na estação
+/** Boarding cable sync never drops below this fraction of line speed. */
+const BOARDING_MIN_RATE = 0.5;
 const BOARD_MAX_SPEED_MS = 4;
 const TOP_TRIGGER_M = 2;
 const EXIT_SPEED_MS = 2;
@@ -75,9 +85,14 @@ interface LiftSpec {
 interface LiftRuntime {
   spec: LiftSpec;
   path: LiftPath;
+  /** Detachable terminals: chairs crawl through both stations. */
+  profile: DetachProfile;
   chairCount: number;
-  /** Integrated cable distance in meters (rate = speed * speedScale). */
+  /** Integrated cable distance in meters, wrapped to the loop length. The
+   *  cable always runs; only the rider's lift follows the dev speed scale. */
   cableDistance: number;
+  /** Cable rate (m/s) during this lift's boarding hold (chair sync). */
+  boardingRate: number;
   /** Chair the player occupies while ON_LIFT. */
   playerChair: number;
   boardingTicksLeft: number;
@@ -91,9 +106,12 @@ interface LiftRuntime {
 /**
  * Chairlift state machine (P7 §15–22): RIDING → LIFT_BOARDING → ON_LIFT →
  * DISEMBARKING → RIDING. No cable mechanics — chairs are equally spaced
- * phases over the path, advanced by integrated cable distance. While not
- * RIDING, the Simulation skips snowboard physics and the player follows the
- * chair transform kinematically (setTranslation/setLinvel every tick).
+ * phases over the path, advanced by integrated cable distance. Every lift's
+ * cable runs every tick (the resort is alive whether or not you ride); during
+ * the boarding hold the rider's lift retimes its cable so the next chair
+ * reaches the loading point exactly when the hold ends. While not RIDING, the
+ * Simulation skips snowboard physics and the player follows the chair
+ * transform kinematically (setTranslation/setLinvel every tick).
  */
 export class LiftSystem {
   readonly completedRides: LiftRideCompleted[] = [];
@@ -124,8 +142,10 @@ export class LiftSystem {
           exit: { position: exit.position, yawDeg: exit.yawDeg },
         },
         path,
+        profile: detachProfile(path.totalLength),
         chairCount,
         cableDistance: 0,
+        boardingRate: def.speedMetersPerSecond,
         playerChair: 0,
         boardingTicksLeft: 0,
         rideStartTick: 0,
@@ -155,6 +175,7 @@ export class LiftSystem {
       LIFT_SPEED_SCALE_RATE,
       dt,
     );
+    this.advanceCables(dt);
 
     switch (this.transport.status) {
       case 'RIDING': {
@@ -182,7 +203,6 @@ export class LiftSystem {
         const lift = this.activeLift();
         if (!lift) break;
         if (input.liftSkipToTop) this.skipToTop(lift);
-        lift.cableDistance += lift.spec.speed * this.transport.speedScale * dt;
         this.transport.rideProgress = Math.min(1, this.playerPathS(lift) / lift.path.totalLength);
         this.seatPlayer(lift, player);
         if (this.playerPathS(lift) >= lift.path.totalLength - TOP_TRIGGER_M) {
@@ -244,6 +264,41 @@ export class LiftSystem {
     return this.transport.liftId ? this.lifts.get(this.transport.liftId) : undefined;
   }
 
+  /** Every cable runs every tick; the rider's lift follows the dev speed
+   *  scale on the ride and the chair-sync rate while boarding. */
+  private advanceCables(dt: number): void {
+    const active = this.activeLift();
+    for (const lift of this.lifts.values()) {
+      let rate = lift.spec.speed;
+      if (lift === active) {
+        if (this.transport.status === 'LIFT_BOARDING') rate = lift.boardingRate;
+        else if (this.transport.status === 'ON_LIFT') rate *= this.transport.speedScale;
+      }
+      lift.cableDistance += rate * dt;
+      // Wrap only between rides: the ride math (skipToTop) may run past the loop.
+      if (lift !== active && lift.cableDistance >= lift.profile.phaseLength) {
+        lift.cableDistance %= lift.profile.phaseLength;
+      }
+    }
+  }
+
+  /**
+   * Retimes the cable for the boarding hold: the next chair to wrap onto the
+   * loading point travels exactly to it in BOARDING_TICKS (skipping to the
+   * following chair when the next one would force a crawl).
+   */
+  private syncBoardingChair(lift: LiftRuntime): void {
+    const len = lift.profile.phaseLength;
+    const spacing = len / lift.chairCount;
+    let gap = Number.POSITIVE_INFINITY;
+    for (let k = 0; k < lift.chairCount; k++) gap = Math.min(gap, len - this.chairPhase(lift, k));
+    const holdSec = BOARDING_TICKS * FIXED_DT;
+    let travel = gap;
+    while (travel < lift.spec.speed * holdSec * BOARDING_MIN_RATE) travel += spacing;
+    // A hair past the point: the arriving chair reads s ≈ 0⁺, never len⁻.
+    lift.boardingRate = (travel + 1e-4) / holdSec;
+  }
+
   private beginBoarding(lift: LiftRuntime, tick: number): void {
     this.transport.status = 'LIFT_BOARDING';
     this.transport.liftId = lift.spec.id;
@@ -251,6 +306,7 @@ export class LiftSystem {
     lift.boardingTicksLeft = BOARDING_TICKS;
     lift.rideStartTick = tick;
     lift.playerChair = -1;
+    this.syncBoardingChair(lift);
     // LiftSystem nunca toca em RunState (P12.1 B): quem interrompe a run é o
     // RunSystem ao ver o primeiro tick com o corpo nas mãos do transporte.
   }
@@ -276,7 +332,10 @@ export class LiftSystem {
     player.position.y = pose.position.y;
     player.position.z = pose.position.z;
     player.yaw = pose.yaw;
-    const speed = lift.spec.speed * this.transport.speedScale;
+    const speed =
+      lift.spec.speed *
+      this.transport.speedScale *
+      detachSpeedFactor(this.playerPathS(lift), lift.profile);
     const vx = Math.sin(pose.yaw) * speed;
     const vz = -Math.cos(pose.yaw) * speed;
     this.physics.setTranslation(this.playerHandle, player.position);
@@ -301,8 +360,9 @@ export class LiftSystem {
     // the player's chair arc at exactly totalLength − 1 (< totalLength, still
     // ≥ totalLength − TOP_TRIGGER_M), and LiftPath clamps any query past the
     // end regardless — cableDistance beyond the path is harmless by design.
-    const remaining = lift.path.totalLength - this.playerPathS(lift);
-    lift.cableDistance += Math.max(0, remaining - 1);
+    const target = arcToPhase(lift.path.totalLength - 1, lift.profile);
+    const remaining = target - this.chairPhase(lift, Math.max(0, lift.playerChair));
+    lift.cableDistance += Math.max(0, remaining);
   }
 
   private disembark(lift: LiftRuntime, player: PlayerState, tick: number): void {
@@ -361,10 +421,15 @@ export class LiftSystem {
     return null;
   }
 
-  /** Arc position of chair k: equally spaced phases over the cable loop. */
-  private chairS(lift: LiftRuntime, k: number): number {
-    const len = lift.path.totalLength;
+  /** Phase of chair k: chairs are evenly spaced in time over the loop. */
+  private chairPhase(lift: LiftRuntime, k: number): number {
+    const len = lift.profile.phaseLength;
     return (lift.cableDistance + (k * len) / lift.chairCount) % len;
+  }
+
+  /** Arc position of chair k (slowed through the detachable terminals). */
+  private chairS(lift: LiftRuntime, k: number): number {
+    return phaseToArc(this.chairPhase(lift, k), lift.profile);
   }
 
   private playerPathS(lift: LiftRuntime): number {

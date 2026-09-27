@@ -17,6 +17,16 @@ export interface MountainDefinition {
   regions: RegionDefinition[];
   /** Navigation signs (placeholder geometry) — presentation data with world placement. */
   signs: SignDefinition[];
+  /** Jib boxes (terrain park): slid for trick points; solid via obstacle colliders. */
+  jibs?: JibDefinition[];
+}
+
+/** A straight jib box: top surface from `a` to `b` (world, top-centre line). */
+export interface JibDefinition {
+  a: Vec3;
+  b: Vec3;
+  /** Half the top width (m). */
+  halfWidth: number;
 }
 
 export type PisteDifficulty = 'green' | 'blue' | 'red' | 'black' | 'orange';

@@ -36,6 +36,11 @@ export const characterManifest: readonly AssetEntry[] = [
   },
 ];
 
+/** Blender snowboard + binding (tools/blender/build_snowboard.py). */
+export const snowboardManifest: readonly AssetEntry[] = [
+  { id: 'snowboard', type: 'glb', url: 'assets/characters/snowboard.glb' },
+];
+
 /**
  * El Colorado blockout (P9): terrain GLB (TERRAIN_GAME + horizon skirt +
  * blockout buildings) and the three Blender-exported metadata files.
@@ -90,6 +95,18 @@ export const dreamMountainManifest: readonly AssetEntry[] = [
     id: 'mountain-dream-gameplay',
     type: 'json',
     url: `${DREAM_MOUNTAIN_DIR}/gameplay.json`,
+  },
+];
+
+/**
+ * PinePeak Blender library (tools/blender/build_pinepeak_library.py): the
+ * conifer variants + chairlift parts swapped over the procedural fallbacks.
+ */
+export const pinepeakLibraryManifest: readonly AssetEntry[] = [
+  {
+    id: 'pinepeak-library',
+    type: 'glb',
+    url: 'assets/pinepeak/pinepeak-library.glb',
   },
 ];
 

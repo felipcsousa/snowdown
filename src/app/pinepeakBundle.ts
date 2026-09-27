@@ -4,17 +4,15 @@ import type { WorldSetup } from '../simulation/Simulation';
 import { PLAYER_CAPSULE } from '../simulation/config';
 import { spawnById } from '../simulation/mountain/MountainDefinition';
 import {
-  buildPinePeakMountain,
   PINEPEAK_IDS,
   type PinePeakMountain,
 } from '../simulation/mountain/pinepeak/pinepeakMountain';
-import {
-  buildPinePeakWorld,
-  placePinePeakScenery,
-} from '../render/mountain/pinepeak/pinepeakWorld';
+import { buildPinePeakWorld } from '../render/mountain/pinepeak/pinepeakWorld';
 import type { MountainBundle } from './mountainBundle';
 import { renderTrailMap } from '../render/mountain/pinepeak/pinepeakTrailMap';
 import { PINEPEAK_PRESENTATION } from '../render/presentation';
+import type { PinePeakLibrary } from '../render/mountain/pinepeak/pinepeakLibrary';
+import { bakePinePeakSync, type PinePeakBaked } from './pinepeakBake';
 import { LAKE, PISTES, SUMMIT_Y, VILLAGE } from '../simulation/mountain/pinepeak/pinepeakLayout';
 
 /**
@@ -50,10 +48,14 @@ export function createPinePeakWorld(
   };
 }
 
-/** THE game mountain: PinePeak Mountain Resort (procedural, trail-map layout). */
-export function buildPinePeakBundle(): MountainBundle {
-  const mountain = buildPinePeakMountain();
-  const scenery = placePinePeakScenery(mountain);
+/** THE game mountain: PinePeak Mountain Resort (procedural, trail-map layout).
+ *  `library` (optional) resolves to the Blender conifers + lift parts; the
+ *  world mounts on procedural fallbacks and hot-swaps them when it lands. */
+export function buildPinePeakBundle(
+  opts: { library?: Promise<PinePeakLibrary>; baked?: PinePeakBaked } = {},
+): MountainBundle {
+  // The bake normally arrives from the menu-time worker (pinepeakBake.ts).
+  const { mountain, scenery } = opts.baked ?? bakePinePeakSync();
   return {
     definition: mountain.definition,
     worldSetup: createPinePeakWorld(mountain, scenery.obstacles),
@@ -91,7 +93,20 @@ export function buildPinePeakBundle(): MountainBundle {
       renderer.applyPresentation(PINEPEAK_PRESENTATION);
       const world = buildPinePeakWorld(mountain, scenery, chairCountOf);
       renderer.addWorldVisuals(world, mountain.definition, mountain.terrain.heightAt);
-      renderer.setFogRange(1600, 10500);
+      opts.library?.then(
+        (library) => world.applyLibrary(library),
+        (error: unknown) => {
+          console.warn(
+            'pinepeakBundle: biblioteca Blender falhou; mantendo árvores/lifts procedurais',
+            error,
+          );
+        },
+      );
+      // P16: atmospheric depth — haze builds from ~1 km and swallows the
+      // ranges by 7.8 km; the chase camera clips just past it (the far
+      // carpet of trees and the far terrain beyond it are never drawn).
+      renderer.setFogRange(1100, 7800);
+      renderer.setViewDistance(8300);
     },
   };
 }

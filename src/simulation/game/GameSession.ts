@@ -68,19 +68,50 @@ export function medalFor(timeSec: number, targets: readonly [number, number, num
 
 const SPIN_POINTS: Record<number, number> = { 360: 500, 720: 1200, 1080: 2200, 1440: 3500 };
 
+const GRAB_NAME: Record<Exclude<TrickLanding['grab'], 'none'>, string> = {
+  indy: 'Indy',
+  nose: 'Nose Grab',
+  tail: 'Tail Grab',
+  method: 'Method',
+};
+/** Grab difficulty (base points before hold time). */
+const GRAB_POINTS: Record<Exclude<TrickLanding['grab'], 'none'>, number> = {
+  indy: 250,
+  nose: 320,
+  tail: 320,
+  method: 450,
+};
+/** Per completed flip (backflips and frontflips score the same). */
+const FLIP_POINTS = 1800;
+/** A perfect (square) landing multiplies the trick. */
+export const PERFECT_MULTIPLIER = 1.5;
+const MIN_GRAB_SEC = 0.3;
+
 export function trickName(landing: TrickLanding): string {
+  if (landing.slideSec > 0) return 'Boardslide';
   const parts: string[] = [];
+  const flips = Math.abs(landing.flipDeg) / 360;
+  if (flips > 0) {
+    const kind = landing.flipDeg > 0 ? 'Backflip' : 'Frontflip';
+    parts.push(flips > 1 ? `Double ${kind}` : kind);
+  }
   if (landing.spinDeg > 0) parts.push(`${landing.spinDeg}`);
-  if (landing.grabSec >= 0.3) parts.push(landing.spinDeg > 0 ? 'Indy' : 'Indy Grab');
+  const grabbed = landing.grabSec >= MIN_GRAB_SEC && landing.grab !== 'none';
+  if (grabbed) parts.push(GRAB_NAME[landing.grab as Exclude<TrickLanding['grab'], 'none'>]);
   if (parts.length === 0) return landing.airtimeSec >= 1.4 ? 'Big Air' : 'Air';
   return parts.join(' ');
 }
 
 export function trickPoints(landing: TrickLanding): number {
+  if (landing.slideSec > 0) return 200 + Math.round(landing.slideSec * 600);
   let points = Math.round(landing.airtimeSec * 120);
   if (landing.spinDeg > 0)
     points += SPIN_POINTS[landing.spinDeg] ?? 3500 + (landing.spinDeg - 1440) * 3;
-  if (landing.grabSec >= 0.3) points += 250 + Math.round(landing.grabSec * 200);
+  points += (Math.abs(landing.flipDeg) / 360) * FLIP_POINTS;
+  if (landing.grabSec >= MIN_GRAB_SEC && landing.grab !== 'none') {
+    points += GRAB_POINTS[landing.grab] + Math.round(landing.grabSec * 200);
+  }
+  if (landing.perfect) points = Math.round(points * PERFECT_MULTIPLIER);
   return points;
 }
 
@@ -127,12 +158,20 @@ export class GameSession {
       this.comboTimer = 0;
       return;
     }
-    if (landing.airtimeSec < 0.6 && landing.spinDeg === 0 && landing.grabSec < 0.3) return;
+    if (
+      landing.slideSec === 0 &&
+      landing.airtimeSec < 0.6 &&
+      landing.spinDeg === 0 &&
+      landing.flipDeg === 0 &&
+      landing.grabSec < MIN_GRAB_SEC
+    ) {
+      return;
+    }
     const base = trickPoints(landing);
     const points = base * this.combo;
     this.score += points;
     this.toast(
-      trickName(landing),
+      landing.perfect ? `${trickName(landing)} · Pouso perfeito` : trickName(landing),
       `+${points}${this.combo > 1 ? `  ·  x${this.combo}` : ''}`,
       'trick',
     );

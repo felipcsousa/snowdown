@@ -145,6 +145,11 @@ export interface SnowboardTuning {
   fallRecoverSec: number;
   /** Extra longitudinal μ while down (tumble/slide decay). */
   fallSlideFriction: number;
+  /** Fraction of horizontal speed kept at the moment of a fall (impact). */
+  fallImpactSpeedKeep: number;
+  /** Exponential bleed of horizontal speed while down (1/s): the slide
+   *  comes to rest within fallDownSec, whatever the slope. */
+  fallSlideDampingPerSec: number;
 
   // --- skating (P8: propulsion on flats) ---
   /** Forward impulse per push (m/s) at rest, along boardForward. */
@@ -250,8 +255,15 @@ export const DEFAULT_TUNING: SnowboardTuning = {
   fallSkidRatioMin: 0.85,
   fallSkidMinSec: 0.25,
   fallDownSec: 0.9,
-  fallRecoverSec: 1.2,
-  fallSlideFriction: 0.12,
+  // P16: get up (≈1.2 s) + shake the snow off (≈1.2 s), held in place.
+  fallRecoverSec: 2.4,
+  // P14: a crash costs real speed — the impact eats 45% at once and the
+  // sliding body brakes at μ 0.3 while down (was 0.12, barely felt).
+  // Swept against the medal autopilot: harder settings strand the Pine
+  // Traverse bot on its flat traverse after a fall.
+  fallSlideFriction: 0.3,
+  fallImpactSpeedKeep: 0.55,
+  fallSlideDampingPerSec: 3.2,
 
   skateImpulseMs: 2,
   skateMaxSpeedMs: 8,

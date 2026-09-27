@@ -38,12 +38,27 @@ npm run dev        # http://localhost:5173
   Ridge Lift). Cada pista tem metas de 🥇/🥈/🥉 e o melhor tempo fica salvo
   no navegador.
 - **Truques:** kickers (rampas com linha azul) espalhados pelas pistas. No
-  ar, `A`/`D` gira (360/720/1080) e `C` faz grab. Pousar torto derruba.
-  Truques limpos em sequência sobem o **combo** (até x5).
-- **Flocos:** 110 flocos ❄ nas pistas (os dourados ficam no ar, sobre os
+  ar, `A`/`D` gira (360/720/1080), `S`/`W` fazem backflip/frontflip e `C`
+  faz grab — o grab muda com a direção na hora de agarrar: neutro = Indy,
+  `W` = Nose, `S` = Tail, `Shift` = Method. Pousar torto derruba; pousar
+  reto vale **Pouso perfeito** (×1,5). Truques limpos em sequência sobem o
+  **combo** (até x5).
+- **Terrain park:** a Village Descent tem uma linha de kickers S/M e jib
+  boxes — deslizar em cima de uma box vale **Boardslide** (pontos por tempo).
+- **Flocos:** 111 flocos ❄ nas pistas (os dourados ficam no ar, sobre os
   kickers).
 - **Teleféricos:** pare na área de embarque (freie com `Shift`) e aperte
-  `F`. No lift: `G` acelera, `H` pula para o topo.
+  `F`. No lift: `G` acelera, `H` pula para o topo. Os lifts são
+  destacáveis: a cadeira solta do cabo e anda devagar nas estações (30% da
+  velocidade), depois segue a 6 m/s (Summit Express) ou 5 m/s (Pine/Ridge).
+- **Pé da frente:** no menu, escolha Regular (esquerdo à frente) ou Goofy
+  (clique ou `G`); fica salvo. Descendo de costas (cauda à frente) o rider
+  vira o corpo e anda em switch.
+- **A pé:** parado ou devagar, **segure `V`** para soltar a prancha e andar
+  com ela na mão. `WASD` é relativo à câmera (`W` se afasta dela, `S` vem
+  na direção dela, `A`/`D` para os lados): o rider vira para onde você
+  aponta e anda sempre de frente; a câmera fica parada e só se ajeita atrás
+  de você quando você anda para longe. Segure `V` de novo para encaixar. Um toque em `V` continua sendo remada.
 - **Mapa de pistas:** `M` mostra o mapa do resort com sua posição, recordes e
   medalhas.
 - Árvores, rochas, casas e redes são sólidas — bater em alta velocidade
@@ -61,23 +76,26 @@ npm run dev        # http://localhost:5173
 
 Dois controladores, **a mesma física** (docs/GAMEPLAY.md, ADR-013).
 
-| Ação                                | Simple                   | Pro                | Gamepad |
-| ----------------------------------- | ------------------------ | ------------------ | ------- |
-| Steering / lean                     | `A`/`D`                  | `A`/`D` (reduzido) | stick X |
-| Giro no ar                          | `A`/`D`                  | `A`/`D`            | stick X |
-| Peso nariz/cauda                    | sugestão ao assist       | `W`/`S`            | stick Y |
-| Heel / toe edge                     | sugestão (`Q`/`E`)       | `Q` / `E` direto   | LT / RT |
-| Pop                                 | `Espaço`                 | `Espaço`           | A       |
-| Brake / skid                        | `Shift`                  | `Shift`            | B       |
-| Tuck / grab no ar                   | `C`/`Ctrl`               | `C`/`Ctrl`         | X       |
-| Remar (plano)                       | `V`                      | `V`                | RB      |
-| Embarcar no lift                    | `F`                      | `F`                | Y       |
-| Mapa de pistas                      | `M`                      | `M`                | —       |
-| Debug overlay / gizmos / telemetria | `F3` / `F4`+`1–8` / `F9` | idem               | —       |
+| Ação                                 | Simple                   | Pro                | Gamepad |
+| ------------------------------------ | ------------------------ | ------------------ | ------- |
+| Steering / lean                      | `A`/`D`                  | `A`/`D` (reduzido) | stick X |
+| Giro no ar                           | `A`/`D`                  | `A`/`D`            | stick X |
+| Peso nariz/cauda                     | sugestão ao assist       | `W`/`S`            | stick Y |
+| Heel / toe edge                      | sugestão (`Q`/`E`)       | `Q` / `E` direto   | LT / RT |
+| Pop                                  | `Espaço`                 | `Espaço`           | A       |
+| Brake / skid                         | `Shift`                  | `Shift`            | B       |
+| Tuck / grab no ar                    | `C`/`Ctrl`               | `C`/`Ctrl`         | X       |
+| Remar (plano)                        | `V`                      | `V`                | RB      |
+| Soltar/encaixar prancha (segurar)    | `V` (0,5 s)              | `V` (0,5 s)        | RB      |
+| Embarcar no lift                     | `F`                      | `F`                | Y       |
+| Mapa de pistas                       | `M`                      | `M`                | —       |
+| Hora do dia (dia/fim de tarde/manhã) | `T`                      | `T`                | —       |
+| Debug overlay / gizmos / telemetria  | `F3` / `F4`+`1–8` / `F9` | idem               | —       |
 
 Hashes úteis: `#simple`/`#pro` pulam o menu · `#low` qualidade reduzida
 (sombras 2048, pixel ratio 1, sem floresta distante) · `#debug` HUD técnico ·
-`#dream` / `#graybox` mapas antigos de regressão · `F5` câmera aérea.
+`#dream` / `#graybox` mapas antigos de regressão · `F5` câmera aérea ·
+`#golden` / `#morning` começam no fim de tarde / de manhã.
 
 ## Mundo procedural (PinePeak)
 

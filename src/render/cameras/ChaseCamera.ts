@@ -17,6 +17,8 @@ export interface CameraFrameInput {
   edgeAngleDeg: number;
   /** Riding a chairlift: wider, higher framing, no landing anticipation. */
   onLift?: boolean;
+  /** Walking with the board in hand: the lens keeps its own heading. */
+  onFoot?: boolean;
 }
 
 /**
@@ -27,6 +29,11 @@ export type CollisionProbe = (origin: Vec3, dir: Vec3, maxDist: number) => numbe
 
 /** Target jumps beyond this snap the lens instead of springing (m). */
 const SNAP_DISTANCE_M = 40;
+/** On foot the heading drifts toward the walking direction at this rate
+ *  (1/s), weighted by how much the rider walks AWAY from the lens. */
+const FOOT_FOLLOW_RATE = 0.6;
+/** Hand-over rate between the on-foot and riding headings (1/s). */
+const FOOT_BLEND_RATE = 2.5;
 
 function smoothstep(x: number, a: number, b: number): number {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -59,6 +66,7 @@ export class ChaseCamera {
   /** Per-map chase framing (set once via setFraming by the map attach);
    *  defaults are the audited dream values from CAMERA_TUNING. */
   private behindDistM: number = CAMERA_TUNING.behindDist;
+  private buzzTime = 0;
   private upDistM: number = CAMERA_TUNING.upDist;
   private fovFramingScale: number = FOV_FRAMING_SCALE;
 
@@ -75,6 +83,16 @@ export class ChaseCamera {
   /** Eased 0..1 blend into the chairlift framing. */
   private liftBlend = 0;
   private snapped = false;
+  /** On-foot heading (NaN when not walking) and its blend weight. */
+  private footHeading = Number.NaN;
+  private footBlend = 0;
+  private heading = 0;
+
+  /** Heading the lens follows (rad, PlayerState.yaw convention): the frame
+   *  camera-relative walking controls are expressed in. */
+  get headingYaw(): number {
+    return this.heading;
+  }
 
   constructor(aspect: number) {
     // Far 9000: the El Colorado world spans ~4 km (P9); the summit must stay
@@ -84,6 +102,12 @@ export class ChaseCamera {
   }
 
   /** Applies a mountain's chase framing (Renderer.applyPresentation). */
+  /** Far clip (m): nothing past the fog wall is worth drawing. */
+  setFar(meters: number): void {
+    this.camera.far = meters;
+    this.camera.updateProjectionMatrix();
+  }
+
   setFraming(framing: CameraFraming): void {
     this.behindDistM = framing.behindDistM;
     this.upDistM = framing.upDistM;
@@ -116,7 +140,29 @@ export class ChaseCamera {
       horizSpeed > 0.5 ? Math.atan2(input.velocity.x, -input.velocity.z) : input.yaw;
     const blendW =
       smoothstep(speed, t.velocityBlendStart, t.velocityBlendFull) * t.velocityBlendAmount;
-    const heading = lerpAngle(input.yaw, velHeading, blendW);
+    let heading = lerpAngle(input.yaw, velHeading, blendW);
+    // On foot the lens does NOT turn with the rider (the controls are
+    // camera-relative — a lens glued to the facing would spin the world
+    // instead of the rider). It only eases in behind a rider walking away.
+    const onFoot = input.onFoot === true;
+    if (onFoot && Number.isNaN(this.footHeading)) this.footHeading = this.heading;
+    this.footBlend = onFoot
+      ? Math.min(1, this.footBlend + dt * FOOT_BLEND_RATE)
+      : Math.max(0, this.footBlend - dt * FOOT_BLEND_RATE);
+    if (onFoot && horizSpeed > 0.3) {
+      const walkHeading = Math.atan2(input.velocity.x, -input.velocity.z);
+      const diff = Math.atan2(
+        Math.sin(walkHeading - this.footHeading),
+        Math.cos(walkHeading - this.footHeading),
+      );
+      const away = Math.max(0, Math.cos(diff));
+      this.footHeading += diff * Math.min(1, dt * FOOT_FOLLOW_RATE * away * Math.min(1, horizSpeed / 1.7));
+    }
+    if (!Number.isNaN(this.footHeading)) {
+      heading = lerpAngle(heading, this.footHeading, this.footBlend);
+      if (!onFoot && this.footBlend === 0) this.footHeading = Number.NaN;
+    }
+    this.heading = heading;
     // Cancel the spring's steady-state follow lag where it lives. The r36
     // approach shortened the desired offset, but minFollowDist floors that
     // shortening above ~5.5 m/s, so the lens actually trailed the rider by
@@ -278,12 +324,17 @@ export class ChaseCamera {
     // Two out-of-phase sines on fixed diagonal axes: fully deterministic (no
     // per-frame RNG resample) and 0.5-scaled so the peak matches the old
     // ±amp/2 uniform jitter the tuning was calibrated against.
-    const shakeX = Math.sin(this.shakeTime * 220) * this.shakeAmp * 0.5;
-    const shakeZ = Math.sin(this.shakeTime * 187 + 1.3) * this.shakeAmp * 0.5;
+    // Snow buzz: a faint continuous tremor on the ground at speed (the board
+    // chattering over corduroy) — deterministic sines on the frame clock.
+    this.buzzTime += dt;
+    const buzz = input.grounded && !onLift ? smoothstep(speed, 14, 30) * 0.014 : 0;
+    const shakeX = Math.sin(this.shakeTime * 220) * this.shakeAmp * 0.5 + Math.sin(this.buzzTime * 71) * buzz;
+    const shakeZ =
+      Math.sin(this.shakeTime * 187 + 1.3) * this.shakeAmp * 0.5 + Math.sin(this.buzzTime * 53 + 0.7) * buzz;
     // Rendered position = spring state + lead (output-only lag cancel).
     this.camera.position.set(
       this.pos.x + leadX + shakeX,
-      this.pos.y - Math.max(-0.5, this.dip),
+      this.pos.y - Math.max(-0.5, this.dip) + Math.sin(this.buzzTime * 63 + 2.1) * buzz * 0.7,
       this.pos.z + leadZ + shakeZ,
     );
     this.camera.lookAt(this.look);

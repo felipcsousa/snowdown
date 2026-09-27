@@ -12,6 +12,7 @@ import { createPinePeakWorld } from '../src/app/pinepeakBundle';
 import { placePinePeakScenery } from '../src/render/mountain/pinepeak/pinepeakWorld';
 import { regionById, spawnById } from '../src/simulation/mountain/MountainDefinition';
 import type { TrimeshDesc } from '../src/physics/PhysicsWorld';
+import { detachProfile } from '../src/simulation/mountain/detachProfile';
 import { LiftPath } from '../src/simulation/mountain/LiftPath';
 
 /**
@@ -72,7 +73,10 @@ describe('PinePeak chairlifts', () => {
         step(true);
         let rode = false;
         const cable = new LiftPath(lift.path).totalLength;
-        const maxTicks = Math.ceil(cable / lift.speedMetersPerSecond / FIXED_DT) + 600;
+        // Detachable terminals: both stations are crawled at a fraction of
+        // line speed — the ride lasts the profile's phase length.
+        const phase = detachProfile(cable).phaseLength;
+        const maxTicks = Math.ceil(phase / lift.speedMetersPerSecond / FIXED_DT) + 600;
         for (let i = 0; i < maxTicks; i++) {
           step();
           if (sim.state.transport.status === 'ON_LIFT') rode = true;

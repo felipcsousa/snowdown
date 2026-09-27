@@ -57,3 +57,38 @@
 - FPS: 75 constante (summit, face, base, overview F5, corredor de lift).
 - Draw calls: dezenas (terreno 1, skirt 1, ~12 lifts instanciados, placas, F2).
 - Budget de 16,6 ms mantido; sem streaming/LOD (não exigido na medição).
+
+## P16 (PinePeak) — carregamento progressivo e FPS alto
+
+Medido no Apple Silicon (2048×1536, DPR 2), câmera de jogo, `gl.finish()`
+incluso; marcas `stg:*` no DevTools (Performance → Timings).
+
+**Carregamento (tecla do modo → jogo pronto):** 3,54 s → **1,59 s**.
+
+| Etapa                  | Antes       | Depois     | Como                                   |
+| ---------------------- | ----------- | ---------- | -------------------------------------- |
+| Bake terreno + cenário | 2.080 ms    | ~40 ms     | Web Worker (`pinepeakBake`) já no menu |
+| Colliders (Rapier)     | 770 ms      | 740 ms     | troncos pentagonais (−17% tris)        |
+| GLB do personagem      | bloqueava   | 0 ms       | avatar primitivo → troca ao chegar     |
+| Shaders                | no 1º frame | antes dele | `compileAsync` (limite 2,5 s)          |
+
+**Frame (4 pontos fixos):**
+
+| Ponto    | Draw calls | Triângulos    | Frame         |
+| -------- | ---------- | ------------- | ------------- |
+| Cume     | 539 → 419  | 2,39 → 2,03 M | 5,7 → 2,2 ms  |
+| Floresta | 509 → 410  | 4,36 → 2,94 M | 5,0 → 2,4 ms  |
+| Lago     | 443 → 367  | 3,57 → 2,61 M | 11,2 → 3,6 ms |
+| Vila     | 428 → 336  | 3,38 → 2,27 M | 2,6 → 3,6 ms* |
+
+\* vila: variação de medição (multidão animada perto da câmera).
+
+- Floresta em 3 LODs por distância à caixa do tile (150 m): completo < 180 m,
+  médio (72 tris) < 650 m, impostor além; impostores agregados em blocos de
+  600 m (um draw por bloco longe do rider); culling a 4,2 km (núcleo) e
+  5,2 km (cordilheiras). Só próximo/médio projetam sombra.
+- Neblina 1,1–7,8 km e câmera com far em 8,3 km: o que a neblina já apagou
+  não é desenhado.
+- Resolução adaptativa (piso 55% do DPR nativo) segura a taxa do monitor;
+  MSAA 2× em telas retina (4× em 1×). `#low` segue sem pós-processamento.
+- Multidão: sombra só < 120 m, animação a meia taxa > 70 m.

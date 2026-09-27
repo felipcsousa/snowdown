@@ -2,6 +2,7 @@ import type { TrimeshDesc } from '../../../physics/PhysicsWorld';
 import type { Vec3 } from '../../state/Vec3';
 import { wrapPi } from '../../math';
 import type { PinePeakTerrain, PisteProfile } from './pinepeakTerrain';
+import type { JibDefinition } from '../MountainDefinition';
 
 /**
  * Riding features placed on the groomed pistes: kickers (solid snow ramps —
@@ -33,9 +34,117 @@ const KICKER_LAYOUT: KickerLayout[] = [
   { pisteId: 'pine-traverse', at: 0.62, size: 'M', side: -0.3 },
   { pisteId: 'ridge-run', at: 0.72, size: 'L', side: 0.25 },
   { pisteId: 'lake-route', at: 0.45, size: 'S', side: 0.3 },
+  // Village Descent = the terrain park: S → M → M line between jib boxes.
   { pisteId: 'village-descent', at: 0.32, size: 'S', side: -0.3 },
+  { pisteId: 'village-descent', at: 0.47, size: 'M', side: -0.3 },
   { pisteId: 'village-descent', at: 0.62, size: 'M', side: 0.3 },
 ];
+
+/** Jib boxes (terrain park): top length, half width, height over the snow. */
+const JIB_LENGTH_M = 9;
+const JIB_HALF_WIDTH_M = 0.55;
+const JIB_HEIGHT_M = 0.65;
+/** Entry ramp length (m) — the exit is a clean drop-off. */
+const JIB_RAMP_M = 1.8;
+
+const JIB_LAYOUT: Array<{ pisteId: string; at: number; side: number }> = [
+  { pisteId: 'village-descent', at: 0.39, side: 0.32 },
+  { pisteId: 'village-descent', at: 0.54, side: 0.3 },
+  { pisteId: 'village-descent', at: 0.7, side: -0.32 },
+];
+
+export function placeJibs(terrain: PinePeakTerrain): JibDefinition[] {
+  const jibs: JibDefinition[] = [];
+  for (const layout of JIB_LAYOUT) {
+    const profile = terrain.pisteProfiles.find((p) => p.id === layout.pisteId);
+    if (!profile) continue;
+    const { i } = sampleAtFraction(profile, layout.at);
+    const a0 = profile.samples[i - 2]!;
+    const b0 = profile.samples[Math.min(profile.samples.length - 1, i + 2)]!;
+    const len = Math.hypot(b0.x - a0.x, b0.z - a0.z) || 1;
+    const dirX = (b0.x - a0.x) / len;
+    const dirZ = (b0.z - a0.z) / len;
+    const p = profile.samples[i]!;
+    const off = layout.side * profile.halfWidth;
+    const ax = p.x - dirZ * off + dirX * JIB_RAMP_M;
+    const az = p.z + dirX * off + dirZ * JIB_RAMP_M;
+    const bx = ax + dirX * JIB_LENGTH_M;
+    const bz = az + dirZ * JIB_LENGTH_M;
+    jibs.push({
+      a: { x: ax, y: terrain.heightAt(ax, az) + JIB_HEIGHT_M, z: az },
+      b: { x: bx, y: terrain.heightAt(bx, bz) + JIB_HEIGHT_M, z: bz },
+      halfWidth: JIB_HALF_WIDTH_M,
+    });
+  }
+  return jibs;
+}
+
+/**
+ * Jib box solid (world space): entry ramp from the snow up to the top, the
+ * sliding top, both sides and the drop-off end, all skirted 0.3 m into the
+ * snow. `top` indices = the ridable surface (ramp + top), `body` the rest.
+ */
+export function jibMesh(
+  jib: JibDefinition,
+  heightAt: (x: number, z: number) => number,
+): { positions: number[]; top: number[]; body: number[] } {
+  const dx = jib.b.x - jib.a.x;
+  const dz = jib.b.z - jib.a.z;
+  const len = Math.hypot(dx, dz) || 1;
+  const ux = dx / len;
+  const uz = dz / len;
+  const nx = -uz;
+  const nz = ux;
+  const hw = jib.halfWidth;
+  const positions: number[] = [];
+  const v = (x: number, y: number, z: number): number => {
+    positions.push(x, y, z);
+    return positions.length / 3 - 1;
+  };
+  const rx = jib.a.x - ux * JIB_RAMP_M;
+  const rz = jib.a.z - uz * JIB_RAMP_M;
+  const ry = heightAt(rx, rz) - 0.02;
+  // cross-sections: ramp foot (r), top start (a), top end (b); L/R edges
+  const rL = v(rx + nx * hw, ry, rz + nz * hw);
+  const rR = v(rx - nx * hw, ry, rz - nz * hw);
+  const aL = v(jib.a.x + nx * hw, jib.a.y, jib.a.z + nz * hw);
+  const aR = v(jib.a.x - nx * hw, jib.a.y, jib.a.z - nz * hw);
+  const bL = v(jib.b.x + nx * hw, jib.b.y, jib.b.z + nz * hw);
+  const bR = v(jib.b.x - nx * hw, jib.b.y, jib.b.z - nz * hw);
+  const g = (x: number, z: number): number => heightAt(x, z) - 0.3;
+  const aLg = v(jib.a.x + nx * hw, g(jib.a.x + nx * hw, jib.a.z + nz * hw), jib.a.z + nz * hw);
+  const aRg = v(jib.a.x - nx * hw, g(jib.a.x - nx * hw, jib.a.z - nz * hw), jib.a.z - nz * hw);
+  const bLg = v(jib.b.x + nx * hw, g(jib.b.x + nx * hw, jib.b.z + nz * hw), jib.b.z + nz * hw);
+  const bRg = v(jib.b.x - nx * hw, g(jib.b.x - nx * hw, jib.b.z - nz * hw), jib.b.z - nz * hw);
+  const quad = (out: number[], p: number, q: number, r: number, s: number): void => {
+    out.push(p, q, r, p, r, s);
+  };
+  const top: number[] = [];
+  const body: number[] = [];
+  quad(top, rL, rR, aR, aL); // entry ramp
+  quad(top, aL, aR, bR, bL); // slide top
+  quad(body, rL, aL, aLg, aLg); // ramp side wedges (degenerate 4th = tri)
+  body.push(rR, aRg, aR);
+  quad(body, aL, bL, bLg, aLg); // left side
+  quad(body, aR, aRg, bRg, bR); // right side
+  quad(body, bL, bR, bRg, bLg); // drop-off end
+  return { positions, top, body };
+}
+
+export function jibColliders(
+  jibs: readonly JibDefinition[],
+  heightAt: (x: number, z: number) => number,
+): TrimeshDesc {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (const j of jibs) {
+    const mesh = jibMesh(j, heightAt);
+    const base = positions.length / 3;
+    positions.push(...mesh.positions);
+    for (const i of [...mesh.top, ...mesh.body]) indices.push(base + i);
+  }
+  return { positions: new Float32Array(positions), indices: new Uint32Array(indices) };
+}
 
 export interface Kicker {
   pisteId: string;

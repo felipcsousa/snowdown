@@ -77,7 +77,9 @@ export function addTreeColliders(
   builder: ObstacleColliderBuilder,
   trees: readonly TreeInstance[],
 ): void {
-  for (const t of trees) builder.addPrism(t.x, t.y - 0.5, t.z, 0.95 * t.scale, 7 * t.scale, 6);
+  // Pentagonal trunks: 5 sides cut the collider trimesh ~17% vs hexagons
+  // (31k trees) for a negligible change in the hit shape.
+  for (const t of trees) builder.addPrism(t.x, t.y - 0.5, t.z, 0.95 * t.scale, 7 * t.scale, 5);
 }
 
 export function addRockColliders(

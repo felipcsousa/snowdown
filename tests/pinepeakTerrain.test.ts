@@ -116,3 +116,21 @@ describe('PinePeak terrain', () => {
     }
   });
 });
+
+describe('berms', () => {
+  it('a bend raises its OUTSIDE edge; straights stay flat across', async () => {
+    const { bermSlopes } = await import('../src/simulation/mountain/pinepeak/pinepeakTerrain');
+    // Heading +z, then bending toward +x = the rider's LEFT (right = −x).
+    const pts = [];
+    for (let i = 0; i < 40; i++) pts.push({ x: 0, z: i * 4 });
+    for (let i = 1; i <= 40; i++) {
+      const a = (i / 40) * (Math.PI / 2);
+      pts.push({ x: 40 - 40 * Math.cos(a), z: 156 + 40 * Math.sin(a) });
+    }
+    const bank = bermSlopes(pts);
+    expect(Math.abs(bank[10]!)).toBeLessThan(0.01); // straight
+    // left bend: bank < 0 → height += bank × lateral is > 0 on the right
+    // (negative lateral) — the outside of the turn.
+    expect(bank[60]!).toBeLessThan(-0.05);
+  });
+});

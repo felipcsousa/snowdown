@@ -30,7 +30,10 @@ export const DREAM_PRESENTATION: PresentationProfile = {
   camera: { behindDistM: 3.6, upDistM: 2.0, fovFramingScale: 0.9 },
 };
 
-/** PinePeak — brighter ambient for the resort bowl, wider chase framing. */
+/** PinePeak — brighter ambient for the resort bowl. P14 framing matches the
+ *  key-art reference: low and close behind the rider (who reads ~30% of the
+ *  frame, lower third), horizon high, lens slightly wide so the speed-driven
+ *  FOV kick sells velocity. */
 export const PINEPEAK_PRESENTATION: PresentationProfile = {
   lighting: {
     exposure: 1.12,
@@ -39,5 +42,5 @@ export const PINEPEAK_PRESENTATION: PresentationProfile = {
     sun: { intensity: 4.0, shadowIntensity: 0.82, shadowFarM: 1600 },
     sunDistanceM: 700,
   },
-  camera: { behindDistM: 5.4, upDistM: 2.7, fovFramingScale: 1.0 },
+  camera: { behindDistM: 3.4, upDistM: 1.75, fovFramingScale: 1.06 },
 };

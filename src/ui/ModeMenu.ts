@@ -1,4 +1,5 @@
 import type { ControlMode } from '../simulation/controls/ControlTypes';
+import { loadStance, saveStance, type Stance } from '../render/stance';
 
 /**
  * Title screen + pre-run mode selection. Owns its DOM and key handling;
@@ -9,6 +10,7 @@ export class ModeMenu {
   private readonly element: HTMLDivElement;
   private readonly onKeyDown: (e: KeyboardEvent) => void;
   private chosen = false;
+  private stance: Stance = 'regular';
 
   constructor(
     parent: HTMLElement,
@@ -42,13 +44,24 @@ export class ModeMenu {
             <em>Para experientes · tecla 2</em>
           </button>
         </div>
+        <div class="stance-picker" role="radiogroup" aria-label="Pé da frente">
+          <span class="stance-label">Pé da frente <kbd>G</kbd></span>
+          <button type="button" data-stance="regular" role="radio">
+            ${stanceBoard('regular')}
+            <strong>Regular</strong><em>esquerdo à frente</em>
+          </button>
+          <button type="button" data-stance="goofy" role="radio">
+            ${stanceBoard('goofy')}
+            <strong>Goofy</strong><em>direito à frente</em>
+          </button>
+        </div>
         <div class="menu-controls">
           <div><kbd>A</kbd><kbd>D</kbd> curvas</div>
           <div><kbd>Espaço</kbd> pular</div>
           <div><kbd>A</kbd><kbd>D</kbd> no ar: girar</div>
           <div><kbd>C</kbd> agachar · grab</div>
           <div><kbd>Shift</kbd> frear</div>
-          <div><kbd>V</kbd> remar</div>
+          <div><kbd>V</kbd> remar · segure: a pé</div>
           <div><kbd>F</kbd> pegar o lift</div>
           <div><kbd>M</kbd> mapa de pistas</div>
         </div>
@@ -60,9 +73,15 @@ export class ModeMenu {
       button.addEventListener('click', () => this.emit(button.dataset.mode as ControlMode));
     });
 
+    this.element.querySelectorAll<HTMLButtonElement>('button[data-stance]').forEach((button) => {
+      button.addEventListener('click', () => this.setStance(button.dataset.stance as Stance));
+    });
+    this.setStance(loadStance());
+
     this.onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Digit1') this.emit('simple');
       if (e.code === 'Digit2') this.emit('pro');
+      if (e.code === 'KeyG') this.setStance(this.stance === 'regular' ? 'goofy' : 'regular');
     };
     window.addEventListener('keydown', this.onKeyDown);
 
@@ -75,6 +94,17 @@ export class ModeMenu {
     window.setTimeout(() => this.element.remove(), 450);
   }
 
+  private setStance(stance: Stance): void {
+    if (this.chosen) return;
+    this.stance = stance;
+    saveStance(stance);
+    this.element.querySelectorAll<HTMLButtonElement>('button[data-stance]').forEach((button) => {
+      const on = button.dataset.stance === stance;
+      button.classList.toggle('is-selected', on);
+      button.setAttribute('aria-checked', String(on));
+    });
+  }
+
   private emit(mode: ControlMode): void {
     if (this.chosen) return;
     this.chosen = true;
@@ -82,4 +112,19 @@ export class ModeMenu {
     // Let the loading state paint before the (synchronous) world bake.
     window.requestAnimationFrame(() => window.setTimeout(() => this.onSelect(mode), 30));
   }
+}
+
+/** Top view of the board: nose to the right, front binding highlighted. */
+function stanceBoard(stance: Stance): string {
+  // Riding toward the nose (right): the front foot sits on the nose side.
+  const front = stance === 'regular' ? 'E' : 'D';
+  const back = stance === 'regular' ? 'D' : 'E';
+  return `<svg class="stance-board" viewBox="0 0 120 34" aria-hidden="true">
+    <rect x="4" y="7" width="112" height="20" rx="10" class="deck"/>
+    <path d="M110 17 l8 0 m-4 -4 l4 4 l-4 4" class="arrow"/>
+    <rect x="26" y="9" width="14" height="16" rx="3" class="binding"/>
+    <rect x="76" y="9" width="14" height="16" rx="3" class="binding front"/>
+    <text x="33" y="21" class="foot">${back}</text>
+    <text x="83" y="21" class="foot">${front}</text>
+  </svg>`;
 }

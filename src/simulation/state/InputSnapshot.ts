@@ -49,6 +49,12 @@ export interface InputSnapshot {
   liftSpeedPressed: boolean;
   /** Edge-detected dev press of skip-to-top for the current lift ride. */
   liftSkipPressed: boolean;
+  /**
+   * Camera heading (rad, same convention as PlayerState.yaw) when the
+   * sample was taken. On foot the move axes are camera-relative (W = away
+   * from the camera); absent = relative to the rider's own facing.
+   */
+  viewYaw?: number;
 }
 
 export function createInputSnapshot(seq = 0): InputSnapshot {

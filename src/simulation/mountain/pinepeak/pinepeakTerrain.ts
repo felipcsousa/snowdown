@@ -205,8 +205,24 @@ const SHOULDER_M = 46;
 /** Minimum groomed fall-line drop (m per m) — no flats that trap a rider. */
 const MIN_GRADE = 0.045;
 /** Summit roll-off: minimum grade over the first metres of summit runs. */
-const SUMMIT_KICK_GRADE = Math.tan((9 * Math.PI) / 180);
+const SUMMIT_KICK_GRADE = Math.tan((11 * Math.PI) / 180);
 const SUMMIT_KICK_M = 90;
+/** Every other start gate rolls off a shorter cut ramp. */
+const START_KICK_GRADE = Math.tan((9 * Math.PI) / 180);
+const START_KICK_M = 50;
+/**
+ * Flow floor per difficulty (deg): below ~4–6° a board bleeds speed and a
+ * run turns into a push (P14 flow audit — tools/pinepeak/flow.ts). Capped
+ * per piste at FLOW_FLOOR_OF_MEAN × its mean grade so both pads stay pinned.
+ */
+const FLOW_GRADE_DEG: Record<PisteDifficulty, number> = {
+  green: 4,
+  orange: 4.5,
+  blue: 5,
+  red: 6,
+  black: 6,
+};
+const FLOW_FLOOR_OF_MEAN = 0.75;
 /** Steepest groomed pitch per difficulty (deg) — the challenge ladder. */
 const MAX_GRADE_DEG: Record<PisteDifficulty, number> = {
   green: 15,
@@ -221,6 +237,43 @@ interface Corridor {
   samples: XZ[];
   profile: Float64Array;
   halfWidth: number;
+  /** Cross-slope per sample (+ = left edge higher): berms on the bends. */
+  bank?: Float64Array;
+}
+
+/** Berm design speed (m/s): banks sized so a carve at this speed sits in them. */
+const BERM_SPEED_MS = 14;
+/** Steepest berm cross-slope (tan ≈ 11°). */
+const BERM_MAX_SLOPE = 0.2;
+
+/**
+ * Signed berm cross-slope along a centerline: tan φ = v²·κ/g, where κ is the
+ * (smoothed) signed curvature — a left-hand bend raises the RIGHT (outside)
+ * edge. Zero on straights; the centreline height is never touched.
+ */
+export function bermSlopes(samples: readonly XZ[]): Float64Array {
+  const n = samples.length;
+  const out = new Float64Array(n);
+  const heading = (a: XZ, b: XZ): number => Math.atan2(b.x - a.x, b.z - a.z);
+  for (let i = 0; i < n; i++) {
+    const a = samples[Math.max(0, i - 3)]!;
+    const m = samples[i]!;
+    const b = samples[Math.min(n - 1, i + 3)]!;
+    let turn = heading(m, b) - heading(a, m);
+    while (turn > Math.PI) turn -= Math.PI * 2;
+    while (turn < -Math.PI) turn += Math.PI * 2;
+    const arc = Math.hypot(m.x - a.x, m.z - a.z) + Math.hypot(b.x - m.x, b.z - m.z);
+    const kappa = arc > 1e-6 ? turn / arc : 0;
+    // heading = atan2(x, z): a positive turn swings toward +x, which is the
+    // rider's LEFT (right = forward × up = −x when facing +z) — a left bend,
+    // so the RIGHT edge (negative lateral) rises: negative cross-slope.
+    out[i] = -Math.max(
+      -BERM_MAX_SLOPE,
+      Math.min(BERM_MAX_SLOPE, (BERM_SPEED_MS ** 2 * kappa) / 9.81),
+    );
+  }
+  smoothArray(out, 5, 3);
+  return out;
 }
 
 export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
@@ -272,15 +325,36 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
     // Start on the pad's own (falloff) surface where the piste leaves it —
     // pinning to the plaza CENTER height would flatten the first 50 m.
     const startY = Math.min(anchorY[piste.from], sample(samples[0]!.x, samples[0]!.z));
+    const endY = anchorY[piste.to];
+    let length = 0;
+    for (let i = 1; i < samples.length; i++) {
+      length += Math.hypot(samples[i]!.x - samples[i - 1]!.x, samples[i]!.z - samples[i - 1]!.z);
+    }
+    const flowGrade = Math.max(
+      MIN_GRADE,
+      Math.min(
+        Math.tan((FLOW_GRADE_DEG[piste.difficulty] * Math.PI) / 180),
+        ((startY - endY) / length) * FLOW_FLOOR_OF_MEAN,
+      ),
+    );
+    const summit = piste.from === 'summit';
     const profile = groomedProfile(
       samples,
       sample,
       startY,
-      anchorY[piste.to],
+      endY,
       maxGrade,
-      piste.from === 'summit' ? SUMMIT_KICK_GRADE : 0,
+      summit ? SUMMIT_KICK_GRADE : START_KICK_GRADE,
+      flowGrade,
+      summit ? SUMMIT_KICK_M : START_KICK_M,
     );
-    corridors.push({ pisteIndex: index, samples, profile, halfWidth: piste.width / 2 });
+    corridors.push({
+      pisteIndex: index,
+      samples,
+      profile,
+      halfWidth: piste.width / 2,
+      bank: bermSlopes(samples),
+    });
     let s = 0;
     pisteProfiles.push({
       id: piste.id,
@@ -351,7 +425,20 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
       if (w <= 0) continue;
       const cx = grid.originX + (k % cols) * cellSize;
       const cz = grid.originZ + Math.floor(k / cols) * cellSize;
-      const target = profileAt(corridor, i, cx, cz);
+      let target = profileAt(corridor, i, cx, cz);
+      if (corridor.bank) {
+        // Berm: lateral offset (+ = left of travel) × cross-slope, faded to
+        // nothing across the shoulder so the bank never walls the forest.
+        const a = corridor.samples[Math.max(0, i - 1)]!;
+        const b = corridor.samples[Math.min(n - 1, i + 1)]!;
+        const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        const lateral =
+          ((cx - corridor.samples[i]!.x) * (b.z - a.z) -
+            (cz - corridor.samples[i]!.z) * (b.x - a.x)) /
+          len;
+        const inside = 1 - smoothstep(corridor.halfWidth * 0.8, corridor.halfWidth + 8, d);
+        target += corridor.bank[i]! * lateral * inside;
+      }
       sumWT[k] = sumWT[k]! + w * target;
       sumW[k] = sumW[k]! + w;
       if (w > maxW[k]!) maxW[k] = w;
@@ -448,6 +535,8 @@ function groomedProfile(
   endY: number,
   maxGrade: number,
   kickGrade = 0,
+  minGrade = MIN_GRADE,
+  kickM = SUMMIT_KICK_M,
 ): Float64Array {
   const n = samples.length;
   const profile = new Float64Array(n);
@@ -469,7 +558,7 @@ function groomedProfile(
   // Pin both ends onto their pads: a short ease at the start (the rider
   // leaves the pad moving), a long one into the arrival pad.
   const easeIn = Math.min(n - 1, Math.round(16 / SAMPLE_STEP_M));
-  const easeOut = Math.min(n - 1, Math.round(50 / SAMPLE_STEP_M));
+  const easeOut = Math.min(n - 1, Math.round(30 / SAMPLE_STEP_M));
   for (let i = 0; i <= easeIn; i++)
     profile[i] = mix(profile[i]!, startY, 1 - smoothstep(0, easeIn, i));
   for (let i = 0; i <= easeOut; i++) {
@@ -486,12 +575,12 @@ function groomedProfile(
     profile[0] = startY;
     for (let i = 1; i < n; i++) {
       const lo = profile[i - 1]! - maxGrade * ds[i]!;
-      const hi = profile[i - 1]! - MIN_GRADE * ds[i]!;
+      const hi = profile[i - 1]! - minGrade * ds[i]!;
       profile[i] = Math.min(hi, Math.max(lo, profile[i]!));
     }
     profile[n - 1] = endY;
     for (let i = n - 2; i >= 0; i--) {
-      const lo = profile[i + 1]! + MIN_GRADE * ds[i + 1]!;
+      const lo = profile[i + 1]! + minGrade * ds[i + 1]!;
       const hi = profile[i + 1]! + maxGrade * ds[i + 1]!;
       profile[i] = Math.min(hi, Math.max(lo, profile[i]!));
     }
@@ -501,7 +590,7 @@ function groomedProfile(
     // Leaving the summit plaza the run drops away at once (a cut ramp), so
     // riders roll off the lift into speed instead of pushing across a flat.
     let s = 0;
-    for (let i = 1; i < n && s < SUMMIT_KICK_M; i++) {
+    for (let i = 1; i < n && s < kickM; i++) {
       s += ds[i]!;
       profile[i] = Math.min(profile[i]!, startY - kickGrade * s);
     }
