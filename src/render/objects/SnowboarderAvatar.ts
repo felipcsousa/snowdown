@@ -23,6 +23,12 @@ const FEET_Y = -0.7125;
  * reads backpack-first like the target imagery.
  */
 const MODEL_YAW = Math.PI / 2 + 0.35;
+/** Chairlift seat pose (skinned rider): faces −Z (travel), legs folded. */
+const SEAT_YAW = Math.PI;
+const SEAT_DROP = 0.42;
+const SEAT_BACK = 0.12;
+const SEAT_THIGH_RAD = -1.35;
+const SEAT_CALF_RAD = 1.45;
 
 /**
  * T-pose → stance warp (model space, height = 1): vertices beyond the shoulder
@@ -69,6 +75,18 @@ export class SnowboarderAvatar {
   // GLB ships the pose library).
   private readonly carveInfluences = [0, 0];
   private readonly poseIndices: Partial<Record<'carve' | 'brake' | 'skate', number>> = {};
+  /** Chairlift seat pose (0..1, eased) — skinned rider only. */
+  private seatedTarget = 0;
+  private seated = 0;
+  private skinnedWrapper: THREE.Group | null = null;
+  private readonly legBones: Partial<Record<'lThigh' | 'rThigh' | 'lCalf' | 'rCalf', THREE.Bone>> =
+    {};
+  /** Rest pose of the leg bones (the walk clip does not drive them): the
+   *  seat overlay is applied ABSOLUTELY on top — never accumulated. */
+  private readonly legBase = new Map<THREE.Bone, THREE.Quaternion>();
+  private seatApplied = false;
+  private readonly seatScratchQ = new THREE.Quaternion();
+  private readonly seatAxisX = new THREE.Vector3(1, 0, 0);
   private readonly poseValues = { carve: 0, brake: 0, skate: 0 };
   private lastPoseMs = 0;
   /**
@@ -361,6 +379,17 @@ export class SnowboarderAvatar {
     this.disposePrimitiveBody();
     this.disposeRigFootwear();
     this.rig.add(wrapper);
+    this.skinnedWrapper = wrapper;
+    gltfScene.traverse((child) => {
+      if (!(child instanceof THREE.Bone)) return;
+      if (child.name === 'L_Thigh') this.legBones.lThigh = child;
+      if (child.name === 'R_Thigh') this.legBones.rThigh = child;
+      if (child.name === 'L_Calf') this.legBones.lCalf = child;
+      if (child.name === 'R_Calf') this.legBones.rCalf = child;
+    });
+    for (const bone of Object.values(this.legBones)) {
+      if (bone) this.legBase.set(bone, bone.quaternion.clone());
+    }
 
     this.mixer = new THREE.AnimationMixer(gltfScene);
     const clip = gltfScene.animations?.find((a) => a.name.toLowerCase().includes('walk'))
@@ -405,6 +434,46 @@ export class SnowboarderAvatar {
       action.setEffectiveWeight(cur + (target - cur) * k);
     }
     this.mixer.update(dt);
+    this.applySeat(dt);
+  }
+
+  /** Chairlift: sit facing the travel direction, board hanging off the feet. */
+  setSeated(seated: boolean): void {
+    this.seatedTarget = seated ? 1 : 0;
+  }
+
+  /** Post-mixer seat overlay: wrapper faces forward, hips drop, legs fold. */
+  private applySeat(dt: number): void {
+    this.seated += (this.seatedTarget - this.seated) * Math.min(1, dt * 6);
+    const w = this.seated < 0.001 ? 0 : this.seated;
+    const wrapper = this.skinnedWrapper;
+    if (!wrapper) return;
+    wrapper.rotation.y = MODEL_YAW + (SEAT_YAW - MODEL_YAW) * w;
+    wrapper.position.y = FEET_Y - SEAT_DROP * w;
+    wrapper.position.z = SEAT_BACK * w;
+    this.rig.children.forEach((child) => {
+      if (child === wrapper) return;
+      child.visible = w < 0.5;
+    });
+    if (w === 0) {
+      if (this.seatApplied) {
+        for (const [bone, base] of this.legBase) bone.quaternion.copy(base);
+        this.seatApplied = false;
+      }
+      return;
+    }
+    this.seatApplied = true;
+    const bend = (bone: THREE.Bone | undefined, angle: number): void => {
+      if (!bone) return;
+      const base = this.legBase.get(bone);
+      if (!base) return;
+      this.seatScratchQ.setFromAxisAngle(this.seatAxisX, angle * w);
+      bone.quaternion.copy(base).multiply(this.seatScratchQ);
+    };
+    bend(this.legBones.lThigh, SEAT_THIGH_RAD);
+    bend(this.legBones.rThigh, SEAT_THIGH_RAD);
+    bend(this.legBones.lCalf, SEAT_CALF_RAD);
+    bend(this.legBones.rCalf, SEAT_CALF_RAD);
   }
 
   /** Speed (m/s) that scales the skinned walk cycle; 0 = march in place. */

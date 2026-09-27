@@ -14,19 +14,57 @@ import { SnowboarderAvatar } from './objects/SnowboarderAvatar';
 import { ChaseCamera, type CollisionProbe } from './cameras/ChaseCamera';
 import { DebugGizmos, type DebugGizmoData, type DebugGizmoToggles } from './debug/DebugGizmos';
 import { addSky, type Sky } from './SkyDome';
-import { setupLighting, sunOffset } from './LightingSetup';
+import {
+  applyLightingProfile,
+  setupLighting,
+  sunOffset,
+  type LightingRig,
+} from './LightingSetup';
+import { DREAM_PRESENTATION, type PresentationProfile } from './presentation';
 import { FogRestore } from './fogRestore';
 import { updateHorizonMaterials } from './mountain/HorizonMaterial';
 import { buildPisteMarkers } from './mountain/PisteMarkers';
 import { addCumulusField, type CumulusField } from './mountain/CloudSea';
 import { SnowSpray } from './objects/SnowSpray';
 import { disposeObject3D } from './disposeObject3D';
+import { renderQuality } from './quality';
 
 /** Optional debug visualization payload (gizmos read sim + input state). */
 export type DebugFrameData = Omit<DebugGizmoData, 'position'>;
 
 export interface FrameVisuals {
   debug?: DebugFrameData;
+}
+
+/** Chair sink of one lift (procedural worlds own their lift visuals).
+ *  syncRadiusM: chair poses freeze beyond this distance from the player —
+ *  each lift owns its gate (the renderer stays map-agnostic). */
+export interface LiftChairView {
+  readonly centroid: THREE.Vector3;
+  readonly syncRadiusM: number;
+  update(poses: readonly ChairPose[]): void;
+}
+
+/**
+ * A fully-assembled procedural world (PinePeak): the bundle builds every
+ * object; the renderer only mounts it, feeds chair poses and calls the
+ * per-frame hook (LOD / culling toggles against the active camera).
+ */
+export interface WorldVisuals {
+  readonly root: THREE.Object3D;
+  readonly lifts: ReadonlyMap<string, LiftChairView>;
+  readonly bounds: {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    minZ: number;
+    maxZ: number;
+  };
+  update?(camera: THREE.Camera): void;
+  /** Hides collected pickups (game layer owns the collected set). */
+  setCollectedTokens?(ids: ReadonlySet<number>): void;
+  dispose(): void;
 }
 
 /** Presentation-only bank; board frame itself follows the ground normal. */
@@ -51,12 +89,16 @@ export class Renderer {
   private readonly camera: ChaseCamera;
   private readonly debugGizmos = new DebugGizmos();
   private readonly interpolated: Vec3 = { x: 0, y: 0, z: 0 };
+  private readonly seatForward: Vec3 = { x: 0, y: 0, z: -1 };
+  private readonly seatRight: Vec3 = { x: 1, y: 0, z: 0 };
+  private readonly seatUp: Vec3 = { x: 0, y: 1, z: 0 };
   private readonly resizeObserver: ResizeObserver;
   private containerSize = { width: 1, height: 1 };
 
   // --- cena ---
   readonly scene = new THREE.Scene();
   private readonly avatar: SnowboarderAvatar;
+  private readonly rig: LightingRig;
   private readonly sun: THREE.DirectionalLight;
   private readonly sunOffset = new THREE.Vector3(25, 40, 15);
   private sky: Sky | null = null;
@@ -72,6 +114,7 @@ export class Renderer {
   private readonly fogRestore: FogRestore;
   private pisteMarkers: THREE.Group | null = null;
   private cloudSea: CumulusField | null = null;
+  private world: WorldVisuals | null = null;
   private readonly spray = new SnowSpray();
   private readonly sprayOrigin = new THREE.Vector3();
   private readonly sprayVelocity = new THREE.Vector3();
@@ -99,14 +142,15 @@ export class Renderer {
 
     // Cena: céu alpino (domo + env map gerado do gradiente), névoa casada com
     // o horizonte, luzes e exposição vivem em LightingSetup (P12.4) — o
-    // renderer só guarda o sol para o follow por quadro.
-    const rig = setupLighting(this.scene, this.gl);
-    this.sun = rig.sun;
-    this.fogRestore = new FogRestore(rig.fog);
+    // renderer só guarda o sol para o follow por quadro. O perfil é o look
+    // auditado do dream; o mapa escolhido reaplica o seu no attach.
+    this.rig = setupLighting(this.scene, this.gl, DREAM_PRESENTATION.lighting);
+    this.sun = this.rig.sun;
+    this.fogRestore = new FogRestore(this.rig.fog);
 
     // Sol no céu NORTE (hemisfério sul — El Colorado/Chile): sombras caem
     // para o sul, legíveis na descida da câmera chase.
-    this.sunOffset.copy(sunOffset());
+    this.sunOffset.copy(sunOffset(DREAM_PRESENTATION.lighting));
 
     this.sky = addSky(this.scene, this.gl);
     this.scene.add(this.spray.points);
@@ -139,11 +183,22 @@ export class Renderer {
     lerpVec3(previous.player.position, current.player.position, alpha, this.interpolated);
 
     const player = current.player;
+    // On the chair the board frame is stale (no snowboard physics): pose the
+    // rider from the chair heading and sit them down.
+    const seated = current.transport.status === 'ON_LIFT';
+    if (seated) {
+      const yaw = player.yaw;
+      this.seatForward.x = Math.sin(yaw);
+      this.seatForward.z = -Math.cos(yaw);
+      this.seatRight.x = Math.cos(yaw);
+      this.seatRight.z = Math.sin(yaw);
+    }
+    this.avatar.setSeated(seated);
     this.avatar.setPose(
       this.interpolated,
-      player.boardLateral,
-      player.boardUp,
-      player.boardForward,
+      seated ? this.seatRight : player.boardLateral,
+      seated ? this.seatUp : player.boardUp,
+      seated ? this.seatForward : player.boardForward,
       // P8: a fallen rider loses banking — the board flattens onto the snow
       // (controlAuthority is 0 while FALLEN, ramps back in RECOVERING).
       bankingFromEdge(player.board.edgeAngleDeg * player.controlAuthority, player.grounded),
@@ -153,6 +208,9 @@ export class Renderer {
       player.controlAuthority,
       input,
     );
+    // Trick spin (presentation of the TrickSystem state): rotate about the
+    // board-up axis; the physical board yaw is untouched.
+    if (player.trickSpinRad !== 0) this.avatar.object.rotateY(-player.trickSpinRad);
     this.avatar.setSkinnedMotion(Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z));
     this.avatar.updateSkinned(frameDeltaSec);
     this.updateSun(this.interpolated);
@@ -166,6 +224,7 @@ export class Renderer {
         airtimeSec: player.airtimeSec,
         groundPoint: player.groundPoint,
         edgeAngleDeg: player.board.edgeAngleDeg,
+        onLift: current.transport.status === 'ON_LIFT',
       },
       this.collisionProbe ?? undefined,
     );
@@ -197,7 +256,34 @@ export class Renderer {
     const elapsed = performance.now() / 1000;
     this.sky?.follow(camera, elapsed);
     updateHorizonMaterials(this.horizonMaterials, camera);
+    this.world?.update?.(camera);
     this.gl.render(this.scene, camera);
+  }
+
+  /** Forwards the collected-token set to the world visuals (if any). */
+  setCollectedTokens(ids: ReadonlySet<number>): void {
+    this.world?.setCollectedTokens?.(ids);
+  }
+
+  /** Applies a mountain's presentation profile (lighting + chase framing).
+   *  Called by the chosen bundle on attach; the default rig is the audited
+   *  dream look — a map that needs its own carries its profile instead of
+   *  overriding the shared tuning. */
+  applyPresentation(profile: PresentationProfile): void {
+    applyLightingProfile(this.gl, this.scene, this.rig, profile.lighting);
+    this.sunOffset.copy(sunOffset(profile.lighting));
+    this.camera.setFraming(profile.camera);
+  }
+
+  /** Camera currently rendering the frame (chase or F5 overview) — diagnostics
+   *  only (P12.5 motion audit; the HUD camera row reads cameraInfo). */
+  get activeCamera(): THREE.PerspectiveCamera {
+    return this.overviewEnabled && this.overviewCamera ? this.overviewCamera : this.camera.camera;
+  }
+
+  /** Backing canvas — diagnostics capture (P12.5 motion audit video). */
+  get canvas(): HTMLCanvasElement {
+    return this.gl.domElement;
   }
 
   /** Swaps the primitive rider for the loaded GLB character (low-poly pass). */
@@ -260,6 +346,31 @@ export class Renderer {
     );
 
     this.overviewCamera = this.buildOverviewCamera(terrain.bounds);
+  }
+
+  /**
+   * Procedural world (PinePeak): mounts the prebuilt visuals, trail signs,
+   * debug view, cumulus field and the F5 overview framing.
+   */
+  addWorldVisuals(
+    world: WorldVisuals,
+    definition: MountainDefinition,
+    groundY: (x: number, z: number) => number,
+  ): void {
+    this.world = world;
+    this.scene.add(world.root);
+    this.signsGroup = buildSigns(definition.signs, groundY);
+    this.scene.add(this.signsGroup);
+    this.debugView = new MountainDebugView(definition);
+    this.scene.add(this.debugView.group);
+    const b = world.bounds;
+    this.cloudSea = addCumulusField(
+      this.scene,
+      b.maxY,
+      (b.minX + b.maxX) / 2,
+      (b.minZ + b.maxZ) / 2,
+    );
+    this.overviewCamera = this.buildOverviewCamera(b);
   }
 
   /** Shared world tail: lift visuals, signs, piste markers, debug view. */
@@ -333,6 +444,14 @@ export class Renderer {
    *  against the last interpolated player position (one frame stale — fine at
    *  the 600 m gate scale): far lifts freeze with zero instances drawn. */
   updateLiftChairs(liftId: string, poses: readonly ChairPose[]): void {
+    const worldLift = this.world?.lifts.get(liftId);
+    if (worldLift) {
+      const c = worldLift.centroid;
+      const r = worldLift.syncRadiusM;
+      const d2 = (c.x - this.interpolated.x) ** 2 + (c.z - this.interpolated.z) ** 2;
+      if (d2 < r * r) worldLift.update(poses);
+      return;
+    }
     const visuals = this.liftVisuals.get(liftId);
     if (!visuals) return;
     const c = visuals.chairCentroid;
@@ -421,6 +540,10 @@ export class Renderer {
       this.scene.remove(this.terrainMesh);
       this.terrainMesh = null;
     }
+    if (this.world) {
+      this.world.dispose();
+      this.world = null;
+    }
     if (this.meshTerrain) {
       this.meshTerrain.dispose();
       this.meshTerrain = null;
@@ -443,7 +566,7 @@ export class Renderer {
   }
 
   private applySize(): void {
-    this.gl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.gl.setPixelRatio(Math.min(window.devicePixelRatio, renderQuality() === 'low' ? 1 : 2));
     this.gl.setSize(this.containerSize.width, this.containerSize.height, false);
     this.camera.setAspect(this.containerSize.width / this.containerSize.height);
   }

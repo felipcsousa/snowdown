@@ -34,8 +34,19 @@ export const FOV_CURVE: readonly (readonly [number, number])[] = [
  * the reference shot uses a tighter, mildly telephoto framing — the rider
  * reads large against compressed background peaks. Keeps the curve's speed
  * response intact. 0.9 → effective sweep ≈ 13.5° across the curve.
+ * Per-map overrides live in PresentationProfile (render/presentation.ts).
  */
 export const FOV_FRAMING_SCALE = 0.9;
+
+/** Per-map chase framing overrides (dream values below are the default). */
+export interface CameraFraming {
+  /** Chase distance behind the rider (m). */
+  behindDistM: number;
+  /** Chase height above the rider (m). */
+  upDistM: number;
+  /** Multiplier on the FOV curve (telephoto < 1 < wide). */
+  fovFramingScale: number;
+}
 
 export function fovCurveKmh(speedKmh: number): number {
   return curveAt(FOV_CURVE, speedKmh);
@@ -103,16 +114,19 @@ export const CAMERA_TUNING = {
   fovRate: 2.5,
   rollRate: 6,
 
-  // r36 target-parity framing: rider large in frame like the reference.
-  // The spring's steady-state lag (~2v/ω) stretches the follow at speed, so
-  // speedFollowCompensation cancels it in the desired offset (soft spring
-  // kept) — cruise holds ~behindDist, high speed lets it stretch again.
-  behindDist: 3.5,
-  upDist: 1.95,
-  /** Fraction of the follow lag cancelled in the desired offset (0..1). */
-  speedFollowCompensation: 0.8,
-  /** Floor for the lag-compensated follow distance (m) — never this close. */
-  minFollowDist: 2.3,
+  // r36 target-parity framing, retuned P12.5 against the reference shot:
+  // rider reads ~42% of frame height at cruise (lente ~3,3 m atrás com 90% do
+  // lag cancelado por feed-forward), horizonte alto com a pista preenchendo a
+  // base do quadro. P12.5: the lag is cancelled by feed-forward in
+  // ChaseCamera (the spring state advances by a low-passed posVel × 2/ω ×
+  // this fraction) — the r36 trick of shortening the desired offset was
+  // inert above ~5.5 m/s once minFollowDist floored it.
+  behindDist: 3.6,
+  upDist: 2.0,
+  /** Fraction of the spring follow lag cancelled by feed-forward (0..1). */
+  speedFollowCompensation: 1.0,
+  /** 1/s — low-pass rate of the feed-forward velocity (lens-shake guard). */
+  ffSmoothingRate: 12,
   /** Yaw/velocity blend: above this speed the camera trusts the velocity. */
   velocityBlendStart: 3, // m/s
   velocityBlendFull: 12, // m/s

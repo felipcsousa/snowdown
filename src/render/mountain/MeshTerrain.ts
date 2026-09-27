@@ -280,6 +280,7 @@ const DIFFICULTY_TINT: Record<PisteDifficulty, THREE.Color> = {
   blue: new THREE.Color(0x6f9fd8),
   red: new THREE.Color(0xd88a76),
   black: new THREE.Color(0x55565e),
+  orange: new THREE.Color(0xf0a45a),
 };
 const TINT_STRENGTH = 0.3;
 const TINT_FADE_M = 14;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Vec3 } from '../../simulation/state/Vec3';
 import { lerpAngle } from '../../simulation/state/interpolation';
-import { CAMERA_TUNING, FOV_FRAMING_SCALE, fovCurveKmh, rollTargetDeg, springStep } from './cameraTuning';
+import { CAMERA_TUNING, FOV_FRAMING_SCALE, fovCurveKmh, rollTargetDeg, springStep, type CameraFraming } from './cameraTuning';
 
 /** Per-frame camera inputs, all read from the current simulation state. */
 export interface CameraFrameInput {
@@ -15,6 +15,8 @@ export interface CameraFrameInput {
   groundPoint: Vec3;
   /** Signed edge angle (deg) — drives the camera roll. */
   edgeAngleDeg: number;
+  /** Riding a chairlift: wider, higher framing, no landing anticipation. */
+  onLift?: boolean;
 }
 
 /**
@@ -22,6 +24,9 @@ export interface CameraFrameInput {
  * Returns the hit distance or null.
  */
 export type CollisionProbe = (origin: Vec3, dir: Vec3, maxDist: number) => number | null;
+
+/** Target jumps beyond this snap the lens instead of springing (m). */
+const SNAP_DISTANCE_M = 40;
 
 function smoothstep(x: number, a: number, b: number): number {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -39,13 +44,25 @@ export class ChaseCamera {
 
   private readonly pos = new THREE.Vector3(0, 6, 11);
   private readonly posVel = new THREE.Vector3();
+  /** Low-passed PLAYER velocity driving the render lead (open loop). The lag
+   *  cancel must NOT touch the spring state: adding posVel×lagSec to pos
+   *  every frame inflates the integration step (ω·dt_eff → 1.7, on the edge
+   *  of semi-implicit stability — marginal ringing, and a low-passed loop
+   *  term goes outright unstable). Lead is output-only. */
+  private readonly ffVel = new THREE.Vector3();
   private readonly look = new THREE.Vector3(0, 1, -10);
   private readonly lookVel = new THREE.Vector3();
   private readonly tmpA = new THREE.Vector3();
   private readonly tmpB = new THREE.Vector3();
   private readonly tmpC = new THREE.Vector3();
 
-  private fov = fovCurveKmh(0) * FOV_FRAMING_SCALE;
+  /** Per-map chase framing (set once via setFraming by the map attach);
+   *  defaults are the audited dream values from CAMERA_TUNING. */
+  private behindDistM: number = CAMERA_TUNING.behindDist;
+  private upDistM: number = CAMERA_TUNING.upDist;
+  private fovFramingScale: number = FOV_FRAMING_SCALE;
+
+  private fov = fovCurveKmh(0) * this.fovFramingScale;
   private rollDeg = 0;
   private shakeAmp = 0;
   /** Clock for the deterministic shake oscillation (advances while shaking). */
@@ -55,12 +72,22 @@ export class ChaseCamera {
   /** Parity flag: the terrain probe runs every 2nd frame, reusing the hit. */
   private probeFrame = 0;
   private lastProbeHit: number | null = null;
+  /** Eased 0..1 blend into the chairlift framing. */
+  private liftBlend = 0;
+  private snapped = false;
 
   constructor(aspect: number) {
     // Far 9000: the El Colorado world spans ~4 km (P9); the summit must stay
     // visible from the base valley.
     this.camera = new THREE.PerspectiveCamera(this.fov, aspect, 0.1, 9000);
     this.camera.position.copy(this.pos);
+  }
+
+  /** Applies a mountain's chase framing (Renderer.applyPresentation). */
+  setFraming(framing: CameraFraming): void {
+    this.behindDistM = framing.behindDistM;
+    this.upDistM = framing.upDistM;
+    this.fovFramingScale = framing.fovFramingScale;
   }
 
   /** Impact shake, scaled by vertical impact speed (no dip — see addLandingDip). */
@@ -90,24 +117,62 @@ export class ChaseCamera {
     const blendW =
       smoothstep(speed, t.velocityBlendStart, t.velocityBlendFull) * t.velocityBlendAmount;
     const heading = lerpAngle(input.yaw, velHeading, blendW);
-    // Cancel the spring's steady-state follow lag (~2v/ω for critical
-    // damping): without this the lens trails the desired offset by several
-    // metres at cruise speed and the rider shrinks in frame.
-    const followDist = Math.max(
-      t.minFollowDist,
-      t.behindDist - horizSpeed * (2 / Math.sqrt(t.stiffnessH)) * t.speedFollowCompensation,
-    );
+    // Cancel the spring's steady-state follow lag where it lives. The r36
+    // approach shortened the desired offset, but minFollowDist floors that
+    // shortening above ~5.5 m/s, so the lens actually trailed the rider by
+    // the FULL lag (~2v/ω) and the framing shrank with speed (P12.5 audit:
+    // camera held 2.3 + 0.27·v m — 10 m at 90 km/h). The lag is cancelled by
+    // FEED-FORWARD: a render-only lead of the low-passed player velocity ×
+    // lag fraction (never written into the spring state — see ffVel note).
+    const onLift = input.onLift === true;
+    this.liftBlend += ((onLift ? 1 : 0) - this.liftBlend) * Math.min(1, dt * 1.5);
+    const followDist = this.behindDistM + this.liftBlend * 3.2;
+    const lagSec = (2 / Math.sqrt(t.stiffnessH)) * t.speedFollowCompensation;
     const behindX = -Math.sin(heading) * followDist;
     const behindZ = Math.cos(heading) * followDist;
 
     const desired = this.tmpA.set(
       input.position.x + behindX,
-      input.position.y + t.upDist,
+      input.position.y + this.upDistM + this.liftBlend * 1.6,
       input.position.z + behindZ,
     );
 
+    // First frame — or the rider was relocated (lift exit, respawn): start
+    // ON the framing point instead of flying across the mountain.
+    if (!this.snapped || this.pos.distanceToSquared(desired) > SNAP_DISTANCE_M * SNAP_DISTANCE_M) {
+      this.posVel.set(0, 0, 0);
+      this.lookVel.set(0, 0, 0);
+      this.snapped = true;
+      this.pos.copy(desired);
+      this.look.set(input.position.x, input.position.y + 1.1, input.position.z);
+    }
     // --- critically damped spring; Y uses a softer stiffness (vertical smoothing) ---
     this.integrateAxis(this.pos, this.posVel, desired, t.stiffnessH, t.stiffnessV, dt);
+    // Lead term (render output only): low-pass strips per-tick contact noise
+    // so the lens doesn't shake; X/Z only — the softer Y keeps its own
+    // smoothing untouched.
+    const ffBlend = Math.min(1, dt * t.ffSmoothingRate);
+    this.ffVel.x += (input.velocity.x - this.ffVel.x) * ffBlend;
+    this.ffVel.y += (input.velocity.y - this.ffVel.y) * ffBlend;
+    this.ffVel.z += (input.velocity.z - this.ffVel.z) * ffBlend;
+    // Cap the lead at the spring's CURRENT lag (desired − pos): the lead
+    // exists to cancel that lag, so it must never overshoot the target —
+    // otherwise transients render the lens past the framing point and the
+    // rider leaves the view axis (aim-error test).
+    const lagX = desired.x - this.pos.x;
+    const lagZ = desired.z - this.pos.z;
+    let leadX = this.ffVel.x * lagSec;
+    let leadZ = this.ffVel.z * lagSec;
+    const leadDotLag = leadX * lagX + leadZ * lagZ;
+    const lagLen2 = lagX * lagX + lagZ * lagZ;
+    if (leadDotLag < 0) {
+      leadX = 0;
+      leadZ = 0;
+    } else if (lagLen2 > 1e-6 && leadDotLag > lagLen2) {
+      const s = Math.sqrt(lagLen2 / leadDotLag);
+      leadX *= s;
+      leadZ *= s;
+    }
 
     // --- collision avoidance along player→camera ---
     // Probe cost parity: the raycast runs every 2nd frame; the alternate frame
@@ -131,21 +196,33 @@ export class ChaseCamera {
         }
       }
     }
-    // Ground clearance over the last contact point.
+    // Ground clearance over the last contact point. While clamped, the Y
+    // spring's downward recovery is killed — otherwise spring and clamp fight
+    // at frame frequency and the lens bounces.
     const minY = input.groundPoint.y + t.groundClearance;
-    if (this.pos.y < minY) this.pos.y = minY;
+    if (!onLift && this.pos.y < minY) {
+      this.pos.y = minY;
+      if (this.posVel.y < 0) this.posVel.y = 0;
+    }
 
     // Terrain clearance AT the camera's own footprint: on concave slopes the
     // up-slope terrain behind the rider rises above the spring position and
     // the camera ends up inside the hill (whiteout of backfaces). A downward
-    // probe at the camera's XZ clamps it above the local ground.
-    if (probe && this.probeFrame % 2 === 0) {
+    // probe at the camera's XZ clamps it above the local ground. Runs EVERY
+    // frame: the r41 alternate-frame gating made the clamp toggle on/off
+    // between frames (visible vertical bounce once the feed-forward brought
+    // the lens closer to the slope), and while clamped the spring's downward
+    // recovery is killed so the two stops fighting.
+    if (probe) {
       const down: Vec3 = { x: 0, y: -1, z: 0 };
       const above = 60;
       const camGround = probe({ x: this.pos.x, y: this.pos.y + above, z: this.pos.z }, down, above + 40);
       if (camGround !== null) {
         const camGroundY = this.pos.y + above - camGround + t.groundClearance;
-        if (this.pos.y < camGroundY) this.pos.y = camGroundY;
+        if (this.pos.y < camGroundY) {
+          this.pos.y = camGroundY;
+          if (this.posVel.y < 0) this.posVel.y = 0;
+        }
       }
     }
 
@@ -158,7 +235,7 @@ export class ChaseCamera {
     // the player sinks to the bottom of the frame — at speed, aim along the
     // velocity instead so the view pitches with the slope.
     if (speed > 1.5) {
-      const aimDist = t.behindDist * 0.8 + la;
+      const aimDist = this.behindDistM * 0.8 + la;
       this.tmpC.set(
         input.position.x + (input.velocity.x / speed) * aimDist,
         input.position.y + (input.velocity.y / speed) * aimDist,
@@ -166,7 +243,15 @@ export class ChaseCamera {
       );
       this.tmpB.lerp(this.tmpC, blendW);
     }
-    if (!input.grounded && input.airtimeSec > t.anticipationStartAir) {
+    if (onLift) {
+      // Look up the line: the mountain and the pistes you're about to ride.
+      this.tmpC.set(
+        input.position.x + Math.sin(input.yaw) * 30,
+        input.position.y + 6,
+        input.position.z - Math.cos(input.yaw) * 30,
+      );
+      this.tmpB.lerp(this.tmpC, this.liftBlend);
+    } else if (!input.grounded && input.airtimeSec > t.anticipationStartAir) {
       const w =
         smoothstep(input.airtimeSec, t.anticipationStartAir, t.anticipationFullAir) *
         t.anticipationWeight;
@@ -195,15 +280,16 @@ export class ChaseCamera {
     // ±amp/2 uniform jitter the tuning was calibrated against.
     const shakeX = Math.sin(this.shakeTime * 220) * this.shakeAmp * 0.5;
     const shakeZ = Math.sin(this.shakeTime * 187 + 1.3) * this.shakeAmp * 0.5;
+    // Rendered position = spring state + lead (output-only lag cancel).
     this.camera.position.set(
-      this.pos.x + shakeX,
+      this.pos.x + leadX + shakeX,
       this.pos.y - Math.max(-0.5, this.dip),
-      this.pos.z + shakeZ,
+      this.pos.z + leadZ + shakeZ,
     );
     this.camera.lookAt(this.look);
 
     // --- dynamic FOV and camera roll ---
-    const fovTarget = fovCurveKmh(speed * 3.6) * FOV_FRAMING_SCALE;
+    const fovTarget = fovCurveKmh(speed * 3.6) * this.fovFramingScale;
     this.fov += (fovTarget - this.fov) * Math.min(1, t.fovRate * dt);
     if (Math.abs(this.camera.fov - this.fov) > 0.01) {
       this.camera.fov = this.fov;

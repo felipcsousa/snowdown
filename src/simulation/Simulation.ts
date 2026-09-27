@@ -10,6 +10,7 @@ import { SnowboardPhysicsSystem } from './systems/SnowboardPhysicsSystem';
 import { GroundProbeSystem } from './systems/GroundProbeSystem';
 import { SurfaceFollowSystem } from './systems/SurfaceFollowSystem';
 import { RiderConditionSystem } from './systems/RiderConditionSystem';
+import { TrickSystem, type TrickLanding } from './systems/TrickSystem';
 import { DEFAULT_TUNING, type SnowboardTuning } from './tuning/SnowboardTuning';
 import {
   ASSIST_BY_MODE,
@@ -95,6 +96,7 @@ export class Simulation {
   private readonly probe: GroundProbeSystem;
   private readonly surfaceFollow: SurfaceFollowSystem;
   private readonly riderCondition: RiderConditionSystem;
+  private readonly tricks = new TrickSystem();
   private readonly resolver = new ControlIntentResolver();
   private readonly tuning: SnowboardTuning;
   readonly controlMode: ControlMode;
@@ -170,6 +172,8 @@ export class Simulation {
 
     this.curr = createSimulationState(arena.spawn);
     this.prev = createSimulationState(arena.spawn);
+    this.curr.player.yaw = arena.spawnYaw ?? 0;
+    this.prev.player.yaw = arena.spawnYaw ?? 0;
   }
 
   /** The authoritative current state. Read-only for consumers. */
@@ -204,6 +208,11 @@ export class Simulation {
     if (input.interactPressed) this.pendingEvents.push({ kind: 'interact', seq: input.seq });
     if (input.liftSpeedPressed) this.pendingEvents.push({ kind: 'liftSpeed', seq: input.seq });
     if (input.liftSkipPressed) this.pendingEvents.push({ kind: 'liftSkip', seq: input.seq });
+  }
+
+  /** Landed/botched jumps since the last drain (game layer scoring). */
+  get trickLandings(): TrickLanding[] {
+    return this.tricks.landings;
   }
 
   /** Last intent mapped from the input (debug/tests view; do not mutate). */
@@ -313,7 +322,16 @@ export class Simulation {
     // before the mountain systems so RunStats observes final tick state.
     if (riding) {
       this.surfaceFollow.retain(prev.player, curr.player, this.fixedDt);
-      this.riderCondition.update(prev.player, curr.player, this.fixedDt);
+      const botched = this.tricks.update(
+        prev.player,
+        curr.player,
+        this.intent,
+        this.fixedDt,
+        curr.tick + 1,
+      );
+      this.riderCondition.update(prev.player, curr.player, this.fixedDt, botched);
+    } else {
+      this.tricks.reset(curr.player);
     }
 
     curr.tick = prev.tick + 1;

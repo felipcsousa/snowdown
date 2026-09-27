@@ -1,0 +1,531 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
+import { LAKE, VILLAGE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+
+/**
+ * Base Village: alpine chalets (stone plinth, timber walls, balconies, deep
+ * snow-loaded gable roofs, warm lit windows), the big central lodge and the
+ * clock-tower chapel. The plaza's north half stays open — every piste
+ * finishes there and the Summit Express loads at its north-east corner.
+ * One merged mesh per material; each building also yields a collider box.
+ */
+
+export interface BuildingFootprint {
+  x: number;
+  z: number;
+  /** Ground height under the footprint (lowest corner). */
+  y: number;
+  width: number;
+  depth: number;
+  height: number;
+  yaw: number;
+}
+
+interface ChaletSpec {
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  floors: number;
+  yaw: number;
+  wood: number;
+  kind?: 'chalet' | 'lodge' | 'chapel';
+}
+
+const WOODS = [0x7b4a2b, 0x8c5a35, 0x6a3f27, 0x94643d];
+const STONE = new THREE.Color(0x8d8f96);
+const SNOW = new THREE.Color(0xf3f7fc);
+const FASCIA = new THREE.Color(0x3c2a1f);
+const TRIM = new THREE.Color(0xe9dcc6);
+
+function colored(geo: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeometry {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  g.deleteAttribute('uv');
+  const n = g.attributes.position!.count;
+  const colors = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    colors[i * 3] = color.r;
+    colors[i * 3 + 1] = color.g;
+    colors[i * 3 + 2] = color.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return g;
+}
+
+function box(
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  color: THREE.Color,
+): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(w, h, d);
+  g.translate(x, y, z);
+  return colored(g, color);
+}
+
+/** Gable prism (ridge along local Z) filling the wall's triangle. */
+function gable(
+  w: number,
+  rise: number,
+  d: number,
+  y: number,
+  color: THREE.Color,
+): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-w / 2, 0);
+  shape.lineTo(w / 2, 0);
+  shape.lineTo(0, rise);
+  shape.closePath();
+  const g = new THREE.ExtrudeGeometry(shape, { depth: d, bevelEnabled: false });
+  g.translate(0, y, -d / 2);
+  return colored(g, color);
+}
+
+/** Two snow slabs + dark fascia under them. */
+function roof(
+  w: number,
+  rise: number,
+  d: number,
+  y: number,
+  overhang: number,
+): THREE.BufferGeometry[] {
+  const half = w / 2 + overhang;
+  const angle = Math.atan2(rise, w / 2);
+  const slabLen = half / Math.cos(angle);
+  const parts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    for (const [thick, color, lift] of [
+      [0.7, SNOW, 0.25],
+      [0.25, FASCIA, -0.2],
+    ] as const) {
+      const slab = new THREE.BoxGeometry(slabLen, thick, d + overhang * 2);
+      slab.translate((side * slabLen) / 2, 0, 0);
+      slab.rotateZ(side * -angle);
+      slab.translate(0, y + rise + lift, 0);
+      parts.push(colored(slab, color));
+    }
+  }
+  return parts;
+}
+
+/** One home for the storey height (buildChalet geometry + collider height). */
+export function chaletFloorH(spec: Pick<ChaletSpec, 'kind'>): number {
+  return spec.kind === 'lodge' ? 3.4 : 3.1;
+}
+
+function buildChalet(
+  spec: ChaletSpec,
+  groundY: number,
+): { body: THREE.BufferGeometry; windows: THREE.BufferGeometry; height: number } {
+  const wood = new THREE.Color(spec.wood);
+  const { width: w, depth: d } = spec;
+  const floorH = chaletFloorH(spec);
+  const wallH = spec.floors * floorH;
+  const rise = w * (spec.kind === 'lodge' ? 0.36 : 0.42);
+  const parts: THREE.BufferGeometry[] = [];
+  const win: THREE.BufferGeometry[] = [];
+  parts.push(box(w + 0.4, 1.4, d + 0.4, 0, 0.3, 0, STONE));
+  parts.push(box(w, wallH, d, 0, 1 + wallH / 2, 0, wood));
+  parts.push(gable(w, rise, d - 0.1, 1 + wallH, wood));
+  parts.push(...roof(w, rise, d, 1 + wallH, 1.3));
+  // Balcony across the front at the top floor.
+  if (spec.floors >= 2) {
+    const by = 1 + floorH * (spec.floors - 1);
+    parts.push(box(w * 0.9, 0.25, 1.4, 0, by, d / 2 + 0.7, FASCIA));
+    parts.push(box(w * 0.9, 0.9, 0.12, 0, by + 0.55, d / 2 + 1.35, FASCIA));
+  }
+  // Chimney.
+  parts.push(box(0.9, 2.4, 0.9, w * 0.22, 1 + wallH + rise * 0.7, -d * 0.2, STONE));
+  // Lit windows: front + back rows per floor, side pairs.
+  const cols = Math.max(2, Math.round(w / 3));
+  for (let f = 0; f < spec.floors; f++) {
+    const wy = 1 + floorH * f + floorH * 0.55;
+    for (let c = 0; c < cols; c++) {
+      const wx = -w / 2 + (w / cols) * (c + 0.5);
+      for (const side of [-1, 1]) {
+        const g = new THREE.BoxGeometry(1.1, 1.3, 0.12);
+        g.translate(wx, wy, side * (d / 2 + 0.03));
+        win.push(g);
+        parts.push(box(1.35, 0.14, 0.2, wx, wy - 0.72, side * (d / 2 + 0.06), TRIM));
+      }
+    }
+    for (const side of [-1, 1]) {
+      for (const oz of [-d * 0.22, d * 0.22]) {
+        const g = new THREE.BoxGeometry(0.12, 1.3, 1.1);
+        g.translate(side * (w / 2 + 0.03), wy, oz);
+        win.push(g);
+      }
+    }
+  }
+  // Gable window.
+  const gw = new THREE.BoxGeometry(1.2, 1.2, 0.12);
+  gw.translate(0, 1 + wallH + rise * 0.35, d / 2 + 0.03);
+  win.push(gw);
+
+  if (spec.kind === 'chapel') {
+    const towerH = wallH + rise + 11;
+    parts.push(box(3.6, towerH, 3.6, 0, towerH / 2, -d / 2 - 1.2, new THREE.Color(0xe8e2d6)));
+    parts.push(box(3.9, 0.4, 3.9, 0, towerH - 3.5, -d / 2 - 1.2, FASCIA));
+    const spire = new THREE.ConeGeometry(2.8, 7, 4);
+    spire.rotateY(Math.PI / 4);
+    spire.translate(0, towerH + 3.5, -d / 2 - 1.2);
+    parts.push(colored(spire, new THREE.Color(0x4a3a30)));
+    const spireSnow = new THREE.ConeGeometry(1.4, 3.2, 4);
+    spireSnow.rotateY(Math.PI / 4);
+    spireSnow.translate(0, towerH + 5.4, -d / 2 - 1.2);
+    parts.push(colored(spireSnow, SNOW));
+    const clock = new THREE.CylinderGeometry(0.9, 0.9, 0.15, 12);
+    clock.rotateX(Math.PI / 2);
+    clock.translate(0, towerH - 2, -d / 2 - 1.2 + 1.85);
+    parts.push(colored(clock, new THREE.Color(0xf6f1e4)));
+  }
+
+  const body = mergeGeometries(parts)!;
+  const windows = mergeGeometries(win.map((g) => colored(g, new THREE.Color(0xffffff))))!;
+  for (const g of [...parts, ...win]) g.dispose();
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(spec.x, groundY, spec.z),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(0, spec.yaw, 0)),
+    new THREE.Vector3(1, 1, 1),
+  );
+  body.applyMatrix4(m);
+  windows.applyMatrix4(m);
+  return { body, windows, height: 1 + wallH + rise };
+}
+
+/** Village layout: chalets ring the southern half of the plaza. */
+/** Rejects a building footprint (center + radius) — piste corridors. */
+export type BuildingFilter = (x: number, z: number, radius: number) => boolean;
+
+function villageSpecs(blocked: BuildingFilter): ChaletSpec[] {
+  const specs: ChaletSpec[] = [];
+  const cx = VILLAGE.x;
+  const cz = VILLAGE.z;
+  // Central lodge facing the plaza (north).
+  specs.push({
+    x: cx,
+    z: cz - 95,
+    width: 30,
+    depth: 16,
+    floors: 3,
+    yaw: 0,
+    wood: 0x7b4a2b,
+    kind: 'lodge',
+  });
+  specs.push({
+    x: cx - 150,
+    z: cz - 70,
+    width: 11,
+    depth: 10,
+    floors: 2,
+    yaw: 0.5,
+    wood: 0xe0d6c4,
+    kind: 'chapel',
+  });
+  // Rings of chalets packed around the plaza. The north half stays open:
+  // every piste finishes there and the Summit Express loads north-east.
+  // Sectors are in degrees (0 = +x/east, 90 = +z/north).
+  const rings: Array<{ radius: number; sectors: Array<[number, number]>; gap: number }> = [
+    { radius: 78, sectors: [[200, 340]], gap: 16 },
+    { radius: 108, sectors: [[192, 348]], gap: 17 },
+    {
+      radius: 138,
+      sectors: [
+        [180, 360],
+        [-12, 4],
+      ],
+      gap: 18,
+    },
+    { radius: 168, sectors: [[176, 362]], gap: 19 },
+    { radius: 198, sectors: [[180, 366]], gap: 20 },
+  ];
+  const taken: Array<{ x: number; z: number; r: number }> = specs.map((sp) => ({
+    x: sp.x,
+    z: sp.z,
+    r: Math.hypot(sp.width, sp.depth) / 2,
+  }));
+  let seed = 1;
+  for (const ring of rings) {
+    for (const [a0, a1] of ring.sectors) {
+      const arc = (((a1 - a0) * Math.PI) / 180) * ring.radius;
+      const count = Math.max(1, Math.floor(arc / ring.gap));
+      for (let i = 0; i < count; i++) {
+        seed++;
+        const deg = a0 + ((a1 - a0) * (i + 0.5)) / count + (hash01(seed, 3, 11) - 0.5) * 5;
+        const a = (deg * Math.PI) / 180;
+        const r = ring.radius + (hash01(seed, 5, 11) - 0.5) * 8;
+        const x = cx + Math.cos(a) * r;
+        const z = cz + Math.sin(a) * r;
+        const width = 8.5 + hash01(seed, 9, 11) * 5;
+        const depth = 7.5 + hash01(seed, 13, 11) * 4;
+        const radius = Math.hypot(width, depth) / 2;
+        if (taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + radius + 2.5)) continue;
+        if (blocked(x, z, radius)) continue;
+        taken.push({ x, z, r: radius });
+        specs.push({
+          x,
+          z,
+          width,
+          depth,
+          floors: 2 + Math.floor(hash01(seed, 17, 11) * 2),
+          yaw: Math.atan2(cx - x, cz - z) + (hash01(seed, 7, 11) - 0.5) * 0.25,
+          wood: WOODS[Math.floor(hash01(seed, 19, 11) * WOODS.length)]!,
+        });
+      }
+    }
+  }
+  // Hamlet by Crystal Lake.
+  for (let i = 0; i < 4; i++) {
+    const a = 0.2 + i * 0.35;
+    specs.push({
+      x: LAKE.x + Math.cos(a) * (LAKE.rx + 40) + 30,
+      z: LAKE.z - Math.sin(a) * (LAKE.rz + 35) - 20,
+      width: 9,
+      depth: 8,
+      floors: 2,
+      yaw: a + Math.PI,
+      wood: WOODS[i % WOODS.length]!,
+    });
+  }
+  return specs.filter((sp) => !blocked(sp.x, sp.z, Math.hypot(sp.width, sp.depth) / 2));
+}
+
+export interface VillageVisuals {
+  group: THREE.Group;
+  dispose(): void;
+}
+
+/** One chalet as ONE datum: geometry spec + collider box, computed together
+ *  so what you see is what you hit (no second generation pass to diverge). */
+export interface VillageBuilding {
+  spec: ChaletSpec;
+  /** Ground under the lowest corner — the body's base. */
+  baseY: number;
+  /** Collider box (slightly wider, sunk 0.4 m into the snow). */
+  footprint: BuildingFootprint;
+}
+
+export function villageBuildings(
+  groundY: (x: number, z: number) => number,
+  blocked: BuildingFilter,
+): VillageBuilding[] {
+  return villageSpecs(blocked).map((spec) => {
+    const baseY = minCornerY(spec, groundY);
+    return {
+      spec,
+      baseY,
+      footprint: {
+        x: spec.x,
+        z: spec.z,
+        y: baseY - 0.4,
+        width: spec.width + 0.4,
+        depth: spec.depth + 0.4,
+        height: 1 + spec.floors * chaletFloorH(spec),
+        yaw: spec.yaw,
+      },
+    };
+  });
+}
+
+function minCornerY(s: ChaletSpec, groundY: (x: number, z: number) => number): number {
+  let y = Infinity;
+  for (const [dx, dz] of [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+    [0, 0],
+  ] as const) {
+    const lx = (dx * s.width) / 2;
+    const lz = (dz * s.depth) / 2;
+    const x = s.x + Math.cos(s.yaw) * lx + Math.sin(s.yaw) * lz;
+    const z = s.z - Math.sin(s.yaw) * lx + Math.cos(s.yaw) * lz;
+    y = Math.min(y, groundY(x, z));
+  }
+  return y - 0.4;
+}
+
+export function buildVillage(village: readonly VillageBuilding[]): VillageVisuals {
+  const group = new THREE.Group();
+  group.name = 'pinepeak-village';
+  const bodies: THREE.BufferGeometry[] = [];
+  const windows: THREE.BufferGeometry[] = [];
+  for (const b of village) {
+    const built = buildChalet(b.spec, b.baseY);
+    bodies.push(built.body);
+    windows.push(built.windows);
+  }
+  const bodyGeo = mergeGeometries(bodies)!;
+  const windowGeo = mergeGeometries(windows)!;
+  for (const g of [...bodies, ...windows]) g.dispose();
+  const bodyMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    flatShading: true,
+    roughness: 0.85,
+  });
+  const windowMat = new THREE.MeshStandardMaterial({
+    color: 0xffd79a,
+    emissive: 0xffa640,
+    emissiveIntensity: 0.9,
+    roughness: 0.4,
+  });
+  const body = new THREE.Mesh(bodyGeo, bodyMat);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  const win = new THREE.Mesh(windowGeo, windowMat);
+  group.add(body, win);
+  return {
+    group,
+    dispose() {
+      bodyGeo.dispose();
+      windowGeo.dispose();
+      bodyMat.dispose();
+      windowMat.dispose();
+      group.removeFromParent();
+    },
+  };
+}
+
+const JACKETS = [0xe8412c, 0x2f6fe0, 0xf2b705, 0x2fae4e, 0x8e44ad, 0xff7a1a, 0x1abc9c, 0xf5f5f5];
+
+/**
+ * Plaza life: warm street lamps around the square and small groups of
+ * low-poly skiers (lift queue, lodge terrace, finish area). Static, two
+ * instanced meshes for people (fixed-color body + tinted jacket).
+ */
+export function buildPlazaLife(
+  groundY: (x: number, z: number) => number,
+  liftQueue: { x: number; z: number },
+): { group: THREE.Group; dispose(): void } {
+  const group = new THREE.Group();
+  group.name = 'pinepeak-plaza-life';
+  const disposables: Array<{ dispose(): void }> = [];
+  const cx = VILLAGE.x;
+  const cz = VILLAGE.z;
+
+  // --- lamps ---
+  const lampParts: THREE.BufferGeometry[] = [];
+  const bulbParts: THREE.BufferGeometry[] = [];
+  const lampAt = (x: number, z: number): void => {
+    const y = groundY(x, z);
+    const post = new THREE.CylinderGeometry(0.09, 0.12, 4.2, 6);
+    post.translate(x, y + 2.1, z);
+    lampParts.push(colored(post, new THREE.Color(0x2a2d33)));
+    const cap = new THREE.ConeGeometry(0.42, 0.35, 6);
+    cap.translate(x, y + 4.55, z);
+    lampParts.push(colored(cap, new THREE.Color(0x2a2d33)));
+    const bulb = new THREE.BoxGeometry(0.4, 0.45, 0.4);
+    bulb.translate(x, y + 4.15, z);
+    bulbParts.push(colored(bulb, new THREE.Color(0xffffff)));
+  };
+  for (let deg = 195; deg <= 345; deg += 15) {
+    const a = (deg * Math.PI) / 180;
+    lampAt(cx + Math.cos(a) * 58, cz + Math.sin(a) * 58);
+  }
+  for (let deg = 35; deg <= 150; deg += 23) {
+    const a = (deg * Math.PI) / 180;
+    lampAt(cx + Math.cos(a) * 128, cz + Math.sin(a) * 128);
+  }
+  const lampGeo = mergeGeometries(lampParts)!;
+  const bulbGeo = mergeGeometries(bulbParts)!;
+  for (const g of [...lampParts, ...bulbParts]) g.dispose();
+  const lampMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.6,
+    flatShading: true,
+  });
+  const bulbMat = new THREE.MeshStandardMaterial({
+    color: 0xffe2a8,
+    emissive: 0xffb347,
+    emissiveIntensity: 1.1,
+  });
+  const lamps = new THREE.Mesh(lampGeo, lampMat);
+  lamps.castShadow = true;
+  group.add(lamps, new THREE.Mesh(bulbGeo, bulbMat));
+  disposables.push(lampGeo, bulbGeo, lampMat, bulbMat);
+
+  // --- people ---
+  const body: THREE.BufferGeometry[] = [];
+  const legs = new THREE.BoxGeometry(0.34, 0.8, 0.22);
+  legs.translate(0, 0.4, 0);
+  body.push(colored(legs, new THREE.Color(0x2c3038)));
+  const head = new THREE.IcosahedronGeometry(0.15, 0);
+  head.translate(0, 1.55, 0);
+  body.push(colored(head, new THREE.Color(0xc99169)));
+  const helmet = new THREE.IcosahedronGeometry(0.17, 0);
+  helmet.scale(1, 0.75, 1);
+  helmet.translate(0, 1.64, 0);
+  body.push(colored(helmet, new THREE.Color(0x1e2126)));
+  const boots = new THREE.BoxGeometry(0.38, 0.14, 0.34);
+  boots.translate(0, 0.07, 0.04);
+  body.push(colored(boots, new THREE.Color(0x1e2126)));
+  const bodyGeo = mergeGeometries(body)!;
+  for (const g of body) g.dispose();
+  const jacketGeo = new THREE.BoxGeometry(0.44, 0.62, 0.28);
+  jacketGeo.translate(0, 1.1, 0);
+  jacketGeo.deleteAttribute('uv');
+  const people: Array<{ x: number; z: number; yaw: number; color: number }> = [];
+  const cluster = (x0: number, z0: number, n: number, spread: number, seed: number): void => {
+    for (let i = 0; i < n; i++) {
+      const a = hash01(seed, i, 71) * Math.PI * 2;
+      const r = Math.sqrt(hash01(seed, i, 73)) * spread;
+      people.push({
+        x: x0 + Math.cos(a) * r,
+        z: z0 + Math.sin(a) * r,
+        yaw: hash01(seed, i, 79) * Math.PI * 2,
+        color: JACKETS[Math.floor(hash01(seed, i, 83) * JACKETS.length)]!,
+      });
+    }
+  };
+  // Lift queue (a loose line toward the loading point), lodge terrace,
+  // finish area and a few strollers around the square.
+  for (let i = 0; i < 9; i++) {
+    people.push({
+      x: liftQueue.x - 6 - i * 1.4 + (hash01(i, 1, 89) - 0.5),
+      z: liftQueue.z - 8 - i * 1.1,
+      yaw: Math.PI * 0.2,
+      color: JACKETS[i % JACKETS.length]!,
+    });
+  }
+  cluster(cx, cz - 70, 12, 12, 3);
+  cluster(cx - 40, cz + 30, 6, 10, 5);
+  cluster(cx + 50, cz + 20, 6, 10, 7);
+  cluster(cx - 90, cz - 60, 5, 8, 9);
+  cluster(cx + 95, cz - 55, 5, 8, 11);
+  const bodyMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.7,
+    flatShading: true,
+  });
+  const jacketMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
+  const bodies = new THREE.InstancedMesh(bodyGeo, bodyMat, people.length);
+  const jackets = new THREE.InstancedMesh(jacketGeo, jacketMat, people.length);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const c = new THREE.Color();
+  people.forEach((p, i) => {
+    q.setFromEuler(new THREE.Euler(0, p.yaw, 0));
+    m.compose(new THREE.Vector3(p.x, groundY(p.x, p.z) - 0.05, p.z), q, new THREE.Vector3(1, 1, 1));
+    bodies.setMatrixAt(i, m);
+    jackets.setMatrixAt(i, m);
+    jackets.setColorAt(i, c.setHex(p.color));
+  });
+  for (const mesh of [bodies, jackets]) {
+    mesh.castShadow = true;
+    mesh.computeBoundingSphere();
+    group.add(mesh);
+  }
+  disposables.push(bodyGeo, jacketGeo, bodyMat, jacketMat, bodies, jackets);
+
+  return {
+    group,
+    dispose() {
+      for (const d of disposables) d.dispose();
+      group.removeFromParent();
+    },
+  };
+}

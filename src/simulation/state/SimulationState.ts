@@ -43,6 +43,7 @@ export function copySimulationState(dst: SimulationState, src: SimulationState):
   copyPlayerState(dst.player, src.player);
   dst.run.status = src.run.status;
   dst.run.index = src.run.index;
+  dst.run.startRegionId = src.run.startRegionId;
   dst.run.startTick = src.run.startTick;
   dst.run.finishTick = src.run.finishTick;
   dst.run.elapsedTicks = src.run.elapsedTicks;
@@ -53,6 +54,7 @@ export function copySimulationState(dst: SimulationState, src: SimulationState):
   dst.piste.offPiste = src.piste.offPiste;
   dst.transport.status = src.transport.status;
   dst.transport.liftId = src.transport.liftId;
+  dst.transport.rideProgress = src.transport.rideProgress;
   dst.transport.speedScale = src.transport.speedScale;
   dst.transport.speedScaleTarget = src.transport.speedScaleTarget;
 }

@@ -9,6 +9,8 @@ import { createRunStats, CARVE_SKID_MAX, SKID_MIN, type RunStats } from './RunSt
 /** A finished (frozen) run, ready for the result overlay and the session. */
 export interface CompletedRun {
   index: number;
+  /** Start gate that opened the run (identifies the piste raced). */
+  startRegionId: string;
   startTick: number;
   finishTick: number;
   elapsedTicks: number;
@@ -123,6 +125,7 @@ export class RunSystem {
   ): void {
     run.status = 'RUNNING';
     run.index += 1;
+    run.startRegionId = startRegion.id;
     run.startTick = tick;
     run.finishTick = 0;
     run.elapsedTicks = 0;
@@ -145,6 +148,7 @@ export class RunSystem {
    */
   private abortRun(run: RunState): void {
     run.status = 'ABORTED';
+    run.startRegionId = null;
     this.activeFinishRegions = [];
   }
 
@@ -188,6 +192,7 @@ export class RunSystem {
     this.stats.avgSpeedMs = this.stats.timeSec > 0 ? this.stats.distanceM / this.stats.timeSec : 0;
     this.completed.push({
       index: run.index,
+      startRegionId: run.startRegionId ?? '',
       startTick: run.startTick,
       finishTick: tick,
       elapsedTicks: run.elapsedTicks,

@@ -6,7 +6,7 @@ import { classifyEdgeState, type EdgeStateLabel } from '../simulation/tuning/Sno
 import { regionContains, type RegionDefinition } from '../simulation/mountain/MountainDefinition';
 import { FIXED_DT, SIMULATION_HZ } from '../simulation/config';
 import type { HudData } from './Hud';
-import { formatRunTime } from './format';
+import { formatRunTime } from '../simulation/format';
 
 /**
  * Pure HUD/debug presentation mapping (P12.1 arch review C2): every rule that

@@ -395,6 +395,17 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
 - [x] Handoff P12.3 no relatório: facetas de meio-alcance (normais suaves = wash uniforme do sol rasante — provado por isolamento de pixel), tint azul da sombra, env ~0, filtro de sombra.
 - Relatório: `docs/P12_4_LIGHTING_ATMOSPHERE_REPORT.md`. Sem merge/push.
 
+### P12.5 — Auditoria de velocidade e percepção de movimento ✅ (main local, sem merge)
+
+- [x] Auditoria completa do pipeline de movimento (unidades SI, interpolação, relógio, escala GLB↔colisor: Δ 6×10⁻⁵ m). Movimento REAL comprovado correto: deslocamento = ∫|v|dt dentro de 2% (headless determinístico) e derivada da posição = física no navegador (17,40 vs 17,39 m/s).
+- [x] `simulationTimeRatio` medido por série de FPS (cruise 60): 1,000 a 30/20/15 FPS e **0,833 a 10 FPS** (cap de 5 substeps = slow-motion documentado; usuário roda a 60 — sem alteração de limites).
+- [x] Causa raiz (Caso C): a compensação de lag da câmera r36 era anulada pelo piso `minFollowDist` acima de ~5,5 m/s → lente a **2,3 + 0,27·v m** do rider (10 m a 90 km/h), encolhendo o rider com a velocidade. Corrigida com **feed-forward** (`pos += posVel·2/ω·0,8`, XZ, pós-mola/pré-sondas): 4,57/5,20/5,87 m @ 30/60/90 km/h.
+- [x] Aproximação de objeto estático medida: taxa = velocidade plena do jogador (ref a 60 m, on-axis e lateral 24,5 m, com projeção em tela). Escala rider visual 2,23 m vs cápsula 1,6 m (nota menor).
+- [x] Hipótese visual (ripple transversal no SnowMaterial) implementada e **revertida por falta de evidência**: A/B pareado por uniform deu +1,7% de fluxo inter-frame (ruído). Sem mudança de arte sem medição.
+- [x] Instrumentação `src/diagnostics/MotionAuditor.ts` gated por `#motionAudit` (amostrador, cruise control diagnóstico, série FPS, objeto de referência, painel + vídeo composto); testes novos `tests/motionAudit.test.ts`; suíte 53/312 ✅ typecheck/lint/build ✅.
+- [x] Judge visual independente do A/B (strips + stills pareados): **SHIP** (9/9/9/10/9) — rider ~1,45× maior, paralaxe clara, zero regressão de material, sem jitter.
+- Relatório: `docs/P12_5_SPEED_MOTION_AUDIT.md`; evidências `.dream-loop/p125-audit/`. Sem merge/push.
+
 ### P12.3 — Snow & Surface Materials ✅ (branch p12.3-snow-materials, sem merge)
 
 - [x] Look dev Blender first sobre o GLB real do DREAM (`tools/blender/dream_materials_lookdev.py` → `assets/mountains/dream/source/dream_materials.blend`): 5 materiais (groomed/natural/compact/rocha/transição), UV `piste_dir` + `matmask`, renders `.dream-loop/materials-r0..r2/`.
@@ -404,3 +415,28 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
 - [x] Performance (método comparável P12.4): pior caso 2,11 ms/render descida (base 1,48; budget 16,7 — folga >7×); boot +0,3 s pelo bake (2,60→2,92 s wall A/B contra main). FPS visível não medido (rAF suspenso em background — limitação documentada).
 - [x] Testes de regressão `tests/meshTerrainPisteDir.test.ts` (4); suíte final 52 arquivos/309 testes ✅ typecheck/lint/build ✅.
 - Relatório: `docs/P12_3_SNOW_MATERIALS_REPORT.md`. Branch `p12.3-snow-materials`, sem merge/push.
+
+### P13 — PinePeak Mountain Resort (mundo procedural + gameplay) ✅ (2026-09-26)
+
+- [x] Mundo novo, procedural e determinístico, traçado do trail map de
+      referência: 5 pistas (Summit Line 🔴, Pine Traverse 🔵, Ridge Run ⚫,
+      Lake Route 🟢, Village Descent 🟠), 3 lifts (Summit Express, Pine Lift,
+      Ridge Lift), vila na base, Crystal Lake, cordilheiras em anel. O mapa
+      DREAM continua em `#dream` (e o graybox em `#graybox`).
+- [x] Pistas groomadas: perfil interpolado (fim da "escada" de 1 m a cada
+      4 m), faixa de inclinação por dificuldade, limite de curvatura convexa,
+      rampa de saída no cume; contenção garantida em todas as bordas.
+- [x] Visual: terreno facetado com corduroy, ~50 mil pinheiros low-poly com
+      LOD e colisores de tronco, rochas com neve, vila densa com praça viva,
+      lifts de dois cabos com cadeiras nas duas linhas, redes/postes/arcos,
+      luz ambiente azulada; 75 fps (1,8 M tris) em Apple Silicon; `#low`.
+- [x] Gameplay: largada/chegada com medalhas calibradas por piloto
+      automático, recordes locais, kickers sólidos, giros/grabs com combo,
+      110 flocos, quedas por colisão e por pouso torto, levantar alinhado.
+- [x] Lifts: embarque/subida/desembarque verificados de ponta a ponta nos 3
+      lifts; pose sentada, câmera de lift, saídas em declive.
+- [x] UI: tela inicial, HUD do jogador (PT-BR), resultado lateral,
+      minimapa e mapa de pistas (`M`) desenhados do mundo real.
+- [x] Testes novos: descida completa das 5 pistas e ciclo dos 3 lifts no
+      Rapier real, invariantes do terreno, GameSession, TrickSystem.
+

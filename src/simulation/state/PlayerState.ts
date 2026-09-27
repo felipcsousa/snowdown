@@ -43,6 +43,11 @@ export interface PlayerState {
   surfaceRoughness: number;
   /** Skate push cooldown countdown (s). */
   skateCooldownSec: number;
+  /** Airborne trick spin (rad, signed) — presentation + landing check only;
+   *  the physical board yaw is untouched (TrickSystem). */
+  trickSpinRad: number;
+  /** Seconds of grab held during the current air. */
+  trickGrabSec: number;
 }
 
 /**
@@ -80,6 +85,8 @@ export function createPlayerState(spawn: Vec3): PlayerState {
     controlAuthority: 1,
     surfaceRoughness: 0,
     skateCooldownSec: 0,
+    trickSpinRad: 0,
+    trickGrabSec: 0,
   };
 }
 
@@ -113,6 +120,8 @@ export function copyPlayerState(dst: PlayerState, src: PlayerState): void {
   dst.controlAuthority = src.controlAuthority;
   dst.surfaceRoughness = src.surfaceRoughness;
   dst.skateCooldownSec = src.skateCooldownSec;
+  dst.trickSpinRad = src.trickSpinRad;
+  dst.trickGrabSec = src.trickGrabSec;
 }
 
 function copyVec(dst: Vec3, src: Vec3): void {

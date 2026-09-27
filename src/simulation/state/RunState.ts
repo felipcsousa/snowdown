@@ -14,6 +14,8 @@ export interface RunState {
   status: RunStatus;
   /** 1-based count of runs STARTED this session (continues across runs). */
   index: number;
+  /** Start gate that opened the run in progress; null when none. */
+  startRegionId: string | null;
   startTick: number;
   finishTick: number;
   /** Simulation ticks accumulated while RUNNING; frozen at FINISHED/ABORTED. */
@@ -21,5 +23,12 @@ export interface RunState {
 }
 
 export function createRunState(): RunState {
-  return { status: 'IDLE', index: 0, startTick: 0, finishTick: 0, elapsedTicks: 0 };
+  return {
+    status: 'IDLE',
+    index: 0,
+    startRegionId: null,
+    startTick: 0,
+    finishTick: 0,
+    elapsedTicks: 0,
+  };
 }

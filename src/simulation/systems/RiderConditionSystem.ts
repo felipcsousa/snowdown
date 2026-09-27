@@ -1,6 +1,7 @@
 import { smoothstep01, type SnowboardTuning, DEFAULT_TUNING } from '../tuning/SnowboardTuning';
 import type { PlayerState } from '../state/PlayerState';
 import type { RiderCondition } from '../state/RiderCondition';
+import { wrapPi } from '../math';
 
 /**
  * Pure fall-trigger evaluation (P8). Extensible: future obstacle/collision
@@ -27,6 +28,14 @@ export function evaluateFallTriggers(
     );
     if (impact >= tuning.fallImpactMs) return true;
   }
+  // Obstacle crash (trees, rocks, buildings): horizontal speed wiped out in
+  // a single tick — no snowboard force can brake that hard.
+  // Landing ticks are judged by the impact clause above only.
+  if (prev.grounded) {
+    const prevH = Math.hypot(prev.velocity.x, prev.velocity.z);
+    const currH = Math.hypot(curr.velocity.x, curr.velocity.z);
+    if (prevH - currH >= tuning.crashSpeedDropMs) return true;
+  }
   return instabilitySec >= tuning.fallSkidMinSec;
 }
 
@@ -39,6 +48,29 @@ function skidInstability(curr: Readonly<PlayerState>, tuning: SnowboardTuning): 
     Math.abs(curr.board.slipAngleDeg) >= tuning.fallSkidSlipDeg &&
     curr.board.skidRatio >= tuning.fallSkidRatioMin
   );
+}
+
+const STAND_UP_REALIGN_RAD = (100 * Math.PI) / 180;
+
+/**
+ * Getting up after a wipeout, the rider squares the board to the line of
+ * travel (or the fall line when stopped) — never back up facing uphill or
+ * sideways, which the edge model would read as an instant skid-out.
+ */
+export function standUpAligned(player: PlayerState): void {
+  const vx = player.velocity.x;
+  const vz = player.velocity.z;
+  if (Math.hypot(vx, vz) > 1.5) {
+    const travel = Math.atan2(vx, -vz);
+    const off = wrapPi(travel - player.yaw);
+    // Only a board left facing backwards is squared up; sideways is kept
+    // (the rider steers out of it — the edge model handles recovery).
+    if (Math.abs(off) > STAND_UP_REALIGN_RAD) player.yaw = travel;
+    return;
+  }
+  const n = player.groundNormal;
+  // Fall line = horizontal part of the ground normal (downhill direction).
+  if (Math.hypot(n.x, n.z) > 0.02) player.yaw = Math.atan2(n.x, -n.z);
 }
 
 /** Control authority of a condition: full, none, or a smooth recovery ramp. */
@@ -63,19 +95,20 @@ export class RiderConditionSystem {
   constructor(private readonly tuning: SnowboardTuning = DEFAULT_TUNING) {}
 
   /** Called after surface follow, before mountain systems, while RIDING. */
-  update(prev: Readonly<PlayerState>, curr: PlayerState, dtSec: number): void {
+  update(prev: Readonly<PlayerState>, curr: PlayerState, dtSec: number, forcedFall = false): void {
     curr.conditionSec += dtSec;
 
     switch (curr.condition) {
       case 'RIDING':
         this.instabilitySec = skidInstability(curr, this.tuning) ? this.instabilitySec + dtSec : 0;
-        if (evaluateFallTriggers(prev, curr, this.instabilitySec, this.tuning)) {
+        if (forcedFall || evaluateFallTriggers(prev, curr, this.instabilitySec, this.tuning)) {
           this.transition(curr, 'FALLEN');
         }
         break;
       case 'FALLEN':
         if (curr.conditionSec >= this.tuning.fallDownSec) {
           this.transition(curr, 'RECOVERING');
+          standUpAligned(curr);
         }
         break;
       case 'RECOVERING':

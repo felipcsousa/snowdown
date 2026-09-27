@@ -183,6 +183,7 @@ export class LiftSystem {
         if (!lift) break;
         if (input.liftSkipToTop) this.skipToTop(lift);
         lift.cableDistance += lift.spec.speed * this.transport.speedScale * dt;
+        this.transport.rideProgress = Math.min(1, this.playerPathS(lift) / lift.path.totalLength);
         this.seatPlayer(lift, player);
         if (this.playerPathS(lift) >= lift.path.totalLength - TOP_TRIGGER_M) {
           this.disembark(lift, player, tick);
@@ -194,6 +195,7 @@ export class LiftSystem {
         // Um tick de transição; física da prancha volta no próximo.
         this.transport.status = 'RIDING';
         this.transport.liftId = null;
+        this.transport.rideProgress = null;
         break;
     }
   }
@@ -245,6 +247,7 @@ export class LiftSystem {
   private beginBoarding(lift: LiftRuntime, tick: number): void {
     this.transport.status = 'LIFT_BOARDING';
     this.transport.liftId = lift.spec.id;
+    this.transport.rideProgress = 0;
     lift.boardingTicksLeft = BOARDING_TICKS;
     lift.rideStartTick = tick;
     lift.playerChair = -1;

@@ -172,80 +172,185 @@ body {
   z-index: 5;
 }
 
-/* --- Mode menu (pre-run) --- */
+/* --- Title screen / mode menu --- */
 .mode-menu {
   position: absolute;
   inset: 0;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 18px;
-  background: radial-gradient(ellipse at center, rgba(12, 20, 32, 0.92), rgba(8, 13, 20, 0.98));
-  color: #dfe9f5;
+  overflow: hidden;
+  color: #0f2340;
   z-index: 30;
   user-select: none;
+  font-family: 'Inter', 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
+  transition: opacity 0.45s ease;
 }
-
-.mode-menu h1 {
-  margin: 0;
-  font-size: 44px;
-  letter-spacing: 10px;
-  font-weight: 800;
+.mode-menu.is-leaving {
+  opacity: 0;
+  pointer-events: none;
 }
-
-.mode-menu > p {
-  margin: 0;
-  color: #8fa8c2;
-  font-size: 14px;
+.menu-sky {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      circle at 18% 16%,
+      rgba(255, 250, 225, 0.95) 0 3%,
+      rgba(255, 244, 200, 0.35) 7%,
+      transparent 22%
+    ),
+    linear-gradient(180deg, #2f7fe0 0%, #5fa6ef 45%, #bfdcf7 78%, #eef6ff 100%);
 }
-
+.menu-peaks {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 46%;
+}
+.menu-peaks .far {
+  fill: #dbe8f6;
+}
+.menu-peaks .snowcap {
+  fill: #ffffff;
+}
+.menu-peaks .near {
+  fill: #f7fbff;
+}
+.menu-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 22px;
+  padding: 16px;
+  max-width: 100%;
+}
+.menu-brand {
+  text-align: center;
+  color: #ffffff;
+  text-shadow: 0 4px 24px rgba(10, 40, 90, 0.35);
+}
+.menu-logo {
+  font-size: 34px;
+  line-height: 1;
+}
+.menu-brand h1 {
+  margin: 4px 0 0;
+  font-size: clamp(40px, 8vw, 76px);
+  letter-spacing: 0.22em;
+  font-weight: 900;
+}
+.menu-tag {
+  margin: 4px 0 0;
+  font-size: 13px;
+  letter-spacing: 0.4em;
+  font-weight: 700;
+  opacity: 0.9;
+}
 .mode-options {
   display: flex;
-  gap: 20px;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 18px;
 }
-
 .mode-options button {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 260px;
-  padding: 20px 22px;
-  border-radius: 12px;
-  border: 1px solid rgba(160, 190, 220, 0.25);
-  background: rgba(20, 30, 44, 0.85);
-  color: #dfe9f5;
+  width: 270px;
+  padding: 18px 22px;
+  border-radius: 18px;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.82);
+  color: #16304f;
   font-family: inherit;
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 13px;
+  line-height: 1.45;
   text-align: left;
   cursor: pointer;
+  box-shadow: 0 14px 40px rgba(20, 60, 120, 0.25);
   transition:
-    border-color 120ms ease,
-    transform 120ms ease;
+    transform 140ms ease,
+    box-shadow 140ms ease,
+    border-color 140ms ease;
 }
-
 .mode-options button:hover {
-  border-color: #ffd43b;
-  transform: translateY(-2px);
+  transform: translateY(-3px);
+  border-color: #ff6a1a;
+  box-shadow: 0 18px 44px rgba(255, 106, 26, 0.3);
 }
-
 .mode-options strong {
-  font-size: 20px;
-  letter-spacing: 4px;
+  font-size: 22px;
+  letter-spacing: 0.18em;
+  font-weight: 900;
 }
-
-.mode-options button[data-mode='pro'] strong {
-  color: #ffd43b;
-}
-
 .mode-options button[data-mode='simple'] strong {
-  color: #8ce99a;
+  color: #1f6fe0;
 }
-
+.mode-options button[data-mode='pro'] strong {
+  color: #e0312b;
+}
+.mode-options em {
+  font-style: normal;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: #6a86a8;
+  text-transform: uppercase;
+}
+.menu-controls {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 8px 22px;
+  padding: 14px 20px;
+  border-radius: 16px;
+  background: rgba(12, 30, 56, 0.55);
+  color: #f2f7ff;
+  font-size: 13px;
+  font-weight: 600;
+}
+.menu-controls kbd {
+  display: inline-block;
+  min-width: 18px;
+  margin-right: 4px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #16304f;
+  font: 800 11px/1.5 inherit;
+  text-align: center;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.25);
+}
 .mode-hint {
-  color: #66809c;
-  font-size: 12px;
+  margin: 0;
+  color: #16304f;
+  font-weight: 700;
+  font-size: 13px;
+}
+.menu-loading {
+  display: none;
+  margin: 0;
+  font-weight: 800;
+  color: #16304f;
+  letter-spacing: 0.1em;
+  animation: ghud-pulse 0.8s ease-in-out infinite alternate;
+}
+.mode-menu.is-loading .menu-loading {
+  display: block;
+}
+.mode-menu.is-loading .mode-options,
+.mode-menu.is-loading .menu-controls,
+.mode-menu.is-loading .mode-hint {
+  opacity: 0.35;
+  pointer-events: none;
+}
+@media (max-width: 720px) {
+  .menu-controls {
+    grid-template-columns: repeat(2, auto);
+  }
 }
 
 /* --- P7: montanha contínua --- */
@@ -276,14 +381,15 @@ body {
   inset: 0;
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
+  padding-right: 24px;
   pointer-events: none; /* o mundo continua atrás; só o painel captura clique */
 }
 
 .result-panel {
   pointer-events: auto;
-  min-width: 340px;
-  max-width: 420px;
+  min-width: 300px;
+  max-width: 340px;
   padding: 22px 26px;
   border: 1px solid rgba(157, 197, 232, 0.35);
   border-radius: 12px;
@@ -369,4 +475,474 @@ body {
 
 .minimap canvas {
   display: block;
+}
+
+/* ======================================================================
+   Player HUD (GameHud) — debug readouts stay behind F3 / #debug
+   ====================================================================== */
+.hud {
+  display: none;
+}
+body.debug-hud .hud {
+  display: block;
+}
+
+.ghud {
+  --ghud-bg: rgba(12, 22, 38, 0.62);
+  --ghud-border: rgba(255, 255, 255, 0.16);
+  --ghud-ink: #f4f8ff;
+  --ghud-muted: #a9bdd6;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  z-index: 10;
+  color: var(--ghud-ink);
+  font-family: 'Inter', 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.ghud-card {
+  position: absolute;
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--ghud-border);
+  background: var(--ghud-bg);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 10px 30px rgba(4, 12, 24, 0.25);
+}
+
+.ghud-run {
+  top: 18px;
+  left: 18px;
+  min-width: 220px;
+  max-width: 320px;
+}
+.ghud-run-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ghud-run-name {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+/* Badge colors mirror the canonical trail palette (render/difficultyPalette.ts). */
+.ghud-badge {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.badge-green {
+  background: #2fae4e;
+  border-radius: 50%;
+}
+.badge-blue {
+  background: #1f6fe0;
+  border-radius: 50%;
+}
+.badge-red {
+  background: #e0312b;
+  transform: rotate(45deg) scale(0.85);
+}
+.badge-black {
+  background: #111418;
+  transform: rotate(45deg) scale(0.85);
+}
+.badge-orange {
+  background: #f28a12;
+  border-radius: 3px;
+}
+.ghud-run-time {
+  font-size: 38px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 1px;
+  line-height: 1.1;
+  margin-top: 6px;
+}
+.ghud-run:not(.is-running) .ghud-run-time {
+  display: none;
+}
+.ghud-targets {
+  display: flex;
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.ghud-target.is-missed {
+  opacity: 0.35;
+  text-decoration: line-through;
+}
+.ghud-hint {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--ghud-muted);
+}
+.ghud-run.is-running .ghud-hint {
+  display: none;
+}
+
+.ghud-score {
+  top: 18px;
+  right: 18px;
+  text-align: right;
+  min-width: 170px;
+}
+.ghud-score-value {
+  font-size: 30px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.ghud-score-meta {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 2px;
+  font-size: 13px;
+  color: #bfe6ff;
+}
+.ghud-combo {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff8a1f, #ff4d6d);
+  color: #fff;
+  font-weight: 800;
+  letter-spacing: 1px;
+  animation: ghud-pulse 0.9s ease-in-out infinite alternate;
+}
+@keyframes ghud-pulse {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.08);
+  }
+}
+
+.ghud-speed {
+  position: absolute;
+  left: 18px;
+  bottom: 18px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 16px 6px 14px;
+  border-radius: 14px;
+  background: var(--ghud-bg);
+  border: 1px solid var(--ghud-border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.ghud-speed-value {
+  font-size: 56px;
+  font-weight: 900;
+  font-style: italic;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -1px;
+  text-shadow: 0 2px 10px rgba(0, 20, 50, 0.45);
+}
+.ghud-speed-unit {
+  font-size: 15px;
+  font-weight: 700;
+  color: #dbe9fb;
+}
+
+.ghud-prompt {
+  position: absolute;
+  left: 50%;
+  top: 66px;
+  transform: translateX(-50%);
+  padding: 10px 22px;
+  border-radius: 999px;
+  background: rgba(12, 22, 38, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+}
+
+.ghud-toasts {
+  position: absolute;
+  top: 16%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.ghud-toast {
+  text-align: center;
+  animation: ghud-in 0.28s cubic-bezier(0.2, 1.4, 0.4, 1);
+  transition:
+    opacity 0.45s ease,
+    transform 0.45s ease;
+}
+.ghud-toast.is-leaving {
+  opacity: 0;
+  transform: translateY(-12px);
+}
+.ghud-toast-title {
+  font-size: 30px;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  -webkit-text-stroke: 1px rgba(0, 0, 0, 0.15);
+  text-shadow: 0 3px 12px rgba(0, 20, 50, 0.45);
+}
+.ghud-toast-detail {
+  font-size: 15px;
+  font-weight: 700;
+}
+.ghud-toast.tone-trick .ghud-toast-title {
+  color: #ffe066;
+}
+.ghud-toast.tone-pickup .ghud-toast-title {
+  font-size: 18px;
+  color: #a5e8ff;
+}
+.ghud-toast.tone-medal .ghud-toast-title {
+  color: #ffd43b;
+  font-size: 38px;
+}
+.ghud-toast.tone-fail .ghud-toast-title {
+  color: #ff8787;
+}
+.ghud-toast.tone-info .ghud-toast-title {
+  color: #ffffff;
+  font-size: 26px;
+}
+@keyframes ghud-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.ghud-lift {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: var(--ghud-bg);
+  border: 1px solid var(--ghud-border);
+  font-weight: 700;
+  font-size: 14px;
+}
+.ghud-lift-track {
+  width: 180px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+}
+.ghud-lift-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #ff6a1a, #ffd43b);
+}
+
+/* Minimap: trail-map card, bottom-right. */
+.minimap {
+  top: auto;
+  bottom: 18px;
+  right: 18px;
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(4, 12, 24, 0.3);
+}
+
+/* Result hero (medal / record / score). */
+.result-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(157, 197, 232, 0.2);
+}
+.result-time {
+  font-size: 44px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+.result-medal {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 3px;
+}
+.result-medal.medal-gold {
+  color: #ffd43b;
+}
+.result-medal.medal-silver {
+  color: #dee2e6;
+}
+.result-medal.medal-bronze {
+  color: #e8a26b;
+}
+.result-medal.medal-none {
+  color: #8fa8c2;
+}
+.result-best {
+  font-size: 13px;
+  color: #a9e3ff;
+}
+.result-score {
+  font-size: 14px;
+  color: #dfe9f5;
+}
+.result-panel {
+  font-family: 'Inter', 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
+}
+
+@media (max-width: 720px) {
+  .result-overlay {
+    justify-content: center;
+    padding-right: 0;
+  }
+}
+
+/* --- Trail map overlay (M) --- */
+.trailmap {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(8, 18, 34, 0.55);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  font-family: 'Inter', 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
+}
+.trailmap-card {
+  display: flex;
+  gap: 16px;
+  max-width: min(1280px, 100%);
+  max-height: 100%;
+  padding: 14px;
+  border-radius: 18px;
+  background: #f4f8fd;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
+}
+.trailmap-map {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.trailmap-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: calc(100vh - 60px);
+  object-fit: contain;
+  border-radius: 12px;
+}
+.trailmap-marker {
+  position: absolute;
+  width: 0;
+  height: 0;
+  border-left: 8px solid transparent;
+  border-right: 8px solid transparent;
+  border-bottom: 18px solid #ff4d14;
+  filter: drop-shadow(0 0 3px #fff) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.4));
+}
+.trailmap-legend {
+  flex: 0 0 290px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #13233b;
+  overflow-y: auto;
+}
+.tm-title {
+  font-size: 26px;
+  font-weight: 900;
+  letter-spacing: 0.18em;
+}
+.tm-sub {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.3em;
+  color: #53708f;
+  margin-bottom: 6px;
+}
+.tm-section {
+  margin-top: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #d3deeb;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #53708f;
+}
+.tm-row {
+  display: grid;
+  grid-template-columns: 20px 1fr auto;
+  grid-template-areas: 'badge name best' 'badge meta meta';
+  align-items: center;
+  column-gap: 8px;
+  padding: 3px 0;
+}
+.tm-row .ghud-badge {
+  grid-area: badge;
+  width: 14px;
+  height: 14px;
+}
+.tm-name {
+  grid-area: name;
+  font-weight: 800;
+  font-size: 14px;
+}
+.tm-meta {
+  grid-area: meta;
+  font-size: 12px;
+  color: #53708f;
+}
+.tm-best {
+  grid-area: best;
+  font-weight: 800;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.tm-lift-icon {
+  grid-area: badge;
+  color: #d7261e;
+}
+.tm-foot {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.tm-hint {
+  margin-top: auto;
+  font-size: 11px;
+  color: #7c93ad;
+}
+@media (max-width: 860px) {
+  .trailmap-card {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .trailmap-legend {
+    flex-basis: auto;
+  }
 }
