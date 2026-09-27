@@ -50,7 +50,7 @@ export class ModeMenu {
           <div><kbd>Shift</kbd> frear</div>
           <div><kbd>V</kbd> remar</div>
           <div><kbd>F</kbd> pegar o lift</div>
-          <div><kbd>R</kbd> reiniciar</div>
+          <div><kbd>M</kbd> mapa de pistas</div>
         </div>
         <p class="mode-hint">Desça as 5 pistas atrás de medalhas · acerte giros para pontuar · colete ❄</p>
         <p class="menu-loading">Preparando as pistas…</p>

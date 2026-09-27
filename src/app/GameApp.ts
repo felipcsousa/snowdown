@@ -45,6 +45,9 @@ import { buildPinePeakBundle } from './pinepeakBundle';
 import type { MountainBundle } from './mountainBundle';
 import { GameSession, type RecordStore } from '../simulation/game/GameSession';
 import { GameHud } from '../ui/GameHud';
+import { formatRunTime } from '../ui/format';
+import { TrailMapOverlay, type TrailMapLegend } from '../ui/TrailMapOverlay';
+import { medalFor } from '../simulation/game/GameSession';
 import { buildGameHudModel } from '../ui/gameHudModel';
 import { regionContains } from '../simulation/mountain/MountainDefinition';
 import { MountainSession } from '../simulation/session/MountainSession';
@@ -109,6 +112,7 @@ function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[
 export class GameApp {
   private readonly hud: Hud;
   private readonly gameHud: GameHud;
+  private trailMap: TrailMapOverlay | null = null;
   private game: GameSession | null = null;
   private gameContent: MountainBundle['game'] | null = null;
   private lastRunIndex = 0;
@@ -314,6 +318,14 @@ export class GameApp {
     this.input = new InputManager([new KeyboardInput(window), new GamepadInput(navigator)]);
     this.minimap = new Minimap(this.container);
     this.minimap.setLandmarks(bundle.game?.landmarks ?? []);
+    const game = bundle.game;
+    if (game) {
+      this.trailMap = new TrailMapOverlay(
+        this.container,
+        () => game.trailMap(),
+        () => this.trailMapLegend(),
+      );
+    }
     document.title = 'STG:input';
 
     // Hook de debug/validação (nunca usado pelo gameplay): inspeção do estado,
@@ -374,6 +386,7 @@ export class GameApp {
     this.renderer?.dispose();
     this.hud.dispose();
     this.gameHud.dispose();
+    this.trailMap?.dispose();
     this.debugOverlay.dispose();
     this.physics?.dispose();
   }
@@ -518,6 +531,41 @@ export class GameApp {
     );
     this.gameHud.pushToasts(game.toasts);
     game.toasts.length = 0;
+    const p = state.player;
+    this.trailMap?.update(p.position.x, p.position.z, Math.atan2(p.velocity.x, -p.velocity.z));
+  }
+
+  /** Legend rows for the trail map (records come from the same store). */
+  private trailMapLegend(): TrailMapLegend {
+    const definition = this.definition!;
+    const content = this.gameContent;
+    const records = localRecordStore();
+    return {
+      pistes: (content?.pistes ?? []).map((info) => {
+        const piste = definition.pistes.find((p) => p.id === info.id);
+        const best = records.best(info.id);
+        const stats = content?.pisteStats[info.id];
+        return {
+          name: info.name,
+          badge: piste?.difficulty ?? 'blue',
+          lengthKm: (stats?.lengthM ?? 0) / 1000,
+          avgDeg: stats?.avgDeg ?? 0,
+          best: best === null ? null : formatRunTime(best),
+          medal: best === null ? null : medalFor(best, info.medals),
+        };
+      }),
+      lifts: definition.lifts.map((lift) => {
+        let length = 0;
+        for (let i = 1; i < lift.path.length; i++) {
+          const a = lift.path[i - 1]!;
+          const b = lift.path[i]!;
+          length += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+        }
+        return { name: lift.name, lengthM: length, rideMin: length / lift.speedMetersPerSecond / 60 };
+      }),
+      score: this.game?.score ?? 0,
+      flakes: `❄ ${this.game?.collected.size ?? 0}/${this.game?.tokenTotal ?? 0}`,
+    };
   }
 
   /** Boarding zones of all lifts, resolved once at start (HUD prompt). */

@@ -3,6 +3,7 @@ import type { WorldSetup } from '../simulation/Simulation';
 import type { Renderer } from '../render/Renderer';
 import type { PisteInfo, TokenInfo } from '../simulation/game/GameSession';
 import type { MinimapLandmark } from '../ui/Minimap';
+import type { TrailMapSource } from '../ui/TrailMapOverlay';
 
 /**
  * One playable mountain behind a single interface (P12.1 arch review C1 /
@@ -31,5 +32,9 @@ export interface MountainBundle {
     landmarks: MinimapLandmark[];
     /** Trail-map altitude of world y = 0 and metres per world metre. */
     altitude: { baseM: number; scale: number };
+    /** Per-piste length / average pitch for the trail-map legend. */
+    pisteStats: Record<string, { lengthM: number; avgDeg: number }>;
+    /** Lazily drawn trail map (M key). */
+    trailMap(): TrailMapSource;
   };
 }

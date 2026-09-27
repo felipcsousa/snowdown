@@ -13,6 +13,7 @@ import {
   placePinePeakScenery,
 } from '../render/mountain/pinepeak/pinepeakWorld';
 import type { MountainBundle } from './mountainBundle';
+import { renderTrailMap } from '../render/mountain/pinepeak/pinepeakTrailMap';
 import { LAKE, PISTES, SUMMIT_Y, VILLAGE } from '../simulation/mountain/pinepeak/pinepeakLayout';
 
 /**
@@ -69,6 +70,19 @@ export function buildPinePeakBundle(): MountainBundle {
       ],
       // Trail map: Base Village 1,450 m, Summit 2,350 m.
       altitude: { baseM: 1450, scale: 900 / SUMMIT_Y },
+      pisteStats: Object.fromEntries(
+        mountain.terrain.pisteProfiles.map((p) => {
+          const first = p.samples[0]!;
+          const last = p.samples[p.samples.length - 1]!;
+          const lengthM = last.s;
+          return [
+            p.id,
+            { lengthM, avgDeg: (Math.atan((first.y - last.y) / lengthM) * 180) / Math.PI },
+          ];
+        }),
+      ),
+      trailMap: () =>
+        renderTrailMap(mountain, [...scenery.trees.core, ...scenery.trees.far], scenery.buildings),
     },
     attach(renderer, chairCountOf) {
       const world = buildPinePeakWorld(mountain, scenery, chairCountOf);

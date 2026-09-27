@@ -817,3 +817,131 @@ body.debug-hud .hud {
     padding-right: 0;
   }
 }
+
+/* --- Trail map overlay (M) --- */
+.trailmap {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(8, 18, 34, 0.55);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  font-family: 'Inter', 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
+}
+.trailmap-card {
+  display: flex;
+  gap: 16px;
+  max-width: min(1280px, 100%);
+  max-height: 100%;
+  padding: 14px;
+  border-radius: 18px;
+  background: #f4f8fd;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.4);
+}
+.trailmap-map {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.trailmap-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: calc(100vh - 60px);
+  object-fit: contain;
+  border-radius: 12px;
+}
+.trailmap-marker {
+  position: absolute;
+  width: 0;
+  height: 0;
+  border-left: 8px solid transparent;
+  border-right: 8px solid transparent;
+  border-bottom: 18px solid #ff4d14;
+  filter: drop-shadow(0 0 3px #fff) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.4));
+}
+.trailmap-legend {
+  flex: 0 0 290px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #13233b;
+  overflow-y: auto;
+}
+.tm-title {
+  font-size: 26px;
+  font-weight: 900;
+  letter-spacing: 0.18em;
+}
+.tm-sub {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.3em;
+  color: #53708f;
+  margin-bottom: 6px;
+}
+.tm-section {
+  margin-top: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #d3deeb;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #53708f;
+}
+.tm-row {
+  display: grid;
+  grid-template-columns: 20px 1fr auto;
+  grid-template-areas: 'badge name best' 'badge meta meta';
+  align-items: center;
+  column-gap: 8px;
+  padding: 3px 0;
+}
+.tm-row .ghud-badge {
+  grid-area: badge;
+  width: 14px;
+  height: 14px;
+}
+.tm-name {
+  grid-area: name;
+  font-weight: 800;
+  font-size: 14px;
+}
+.tm-meta {
+  grid-area: meta;
+  font-size: 12px;
+  color: #53708f;
+}
+.tm-best {
+  grid-area: best;
+  font-weight: 800;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.tm-lift-icon {
+  grid-area: badge;
+  color: #d7261e;
+}
+.tm-foot {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.tm-hint {
+  margin-top: auto;
+  font-size: 11px;
+  color: #7c93ad;
+}
+@media (max-width: 860px) {
+  .trailmap-card {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .trailmap-legend {
+    flex-basis: auto;
+  }
+}
