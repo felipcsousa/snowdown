@@ -388,10 +388,7 @@ describe('RunSystem — estado da run', () => {
     expect(system.completed[1]!.stats.distanceM).not.toBe(first.stats.distanceM);
     // a run 2 não herda nada da 1
     expect(system.completed[1]!.index).toBe(2);
-    expect(system.completed[1]!.stats.timeSec).toBeCloseTo(
-      system.completed[1]!.elapsedTicks * FIXED_DT,
-      10,
-    );
+    expect(system.completed[1]!.stats.timeSec).toBeCloseTo(system.completed[1]!.elapsedTicks * FIXED_DT, 10);
   });
 
   it('autoria: start sem finishRegionIds ou com id pendulado lança no construtor', () => {

@@ -38,9 +38,7 @@ export class TerrainHeightQuery {
 
   /** Topmost surface height at (x, z); NaN when the ray misses the surface. */
   heightAt(x: number, z: number): number {
-    const bucket = this.cells.get(
-      `${Math.floor(x / this.cellSize)},${Math.floor(z / this.cellSize)}`,
-    );
+    const bucket = this.cells.get(`${Math.floor(x / this.cellSize)},${Math.floor(z / this.cellSize)}`);
     if (!bucket) return Number.NaN;
     let best = Number.NaN;
     const p = this.positions;
@@ -48,15 +46,9 @@ export class TerrainHeightQuery {
       const ia = this.indices[t]! * 3;
       const ib = this.indices[t + 1]! * 3;
       const ic = this.indices[t + 2]! * 3;
-      const ax = p[ia]!,
-        ay = p[ia + 1]!,
-        az = p[ia + 2]!;
-      const bx = p[ib]!,
-        by = p[ib + 1]!,
-        bz = p[ib + 2]!;
-      const cx = p[ic]!,
-        cy = p[ic + 1]!,
-        cz = p[ic + 2]!;
+      const ax = p[ia]!, ay = p[ia + 1]!, az = p[ia + 2]!;
+      const bx = p[ib]!, by = p[ib + 1]!, bz = p[ib + 2]!;
+      const cx = p[ic]!, cy = p[ic + 1]!, cz = p[ic + 2]!;
       const det = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
       if (Math.abs(det) < 1e-9) continue;
       const l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / det;

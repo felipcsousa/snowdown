@@ -49,10 +49,7 @@ export function bakeObstacleCollider(root: THREE.Object3D): TrimeshDesc | null {
     if (obj instanceof THREE.InstancedMesh) {
       for (let k = 0; k < obj.count; k++) {
         obj.getMatrixAt(k, instanceMatrix);
-        bakeGeometry(
-          obj.geometry,
-          new THREE.Matrix4().multiplyMatrices(obj.matrixWorld, instanceMatrix),
-        );
+        bakeGeometry(obj.geometry, new THREE.Matrix4().multiplyMatrices(obj.matrixWorld, instanceMatrix));
       }
       return;
     }
@@ -114,10 +111,7 @@ export function buildTerrainProps(
 
   const { fences, netting } = buildPisteFences(definition, heightDeltaAt);
   if (fences) {
-    for (const child of fences.children)
-      child.traverse((o) => {
-        if (o instanceof THREE.Mesh) o.castShadow = true;
-      });
+    for (const child of fences.children) child.traverse((o) => { if (o instanceof THREE.Mesh) o.castShadow = true; });
     props.add(fences);
   }
   if (netting) props.add(netting);
@@ -269,12 +263,7 @@ function buildPisteFences(
   const scaleOne = new THREE.Vector3(1, 1, 1);
   const pos = new THREE.Vector3();
 
-  interface Station {
-    x: number;
-    z: number;
-    groundY: number;
-    yaw: number;
-  }
+  interface Station { x: number; z: number; groundY: number; yaw: number }
   const edges: Station[][] = [];
   const sorted = [...definition.pistes]
     .map((piste) => ({
@@ -329,8 +318,7 @@ function buildPisteFences(
           quaternion.setFromEuler(euler);
           matrix.compose(
             pos.set((a.x + b.x) / 2, (a.groundY + b.groundY) / 2 + railY, (a.z + b.z) / 2),
-            quaternion,
-            scaleOne,
+            quaternion, scaleOne,
           );
           geo.applyMatrix4(matrix);
           railGeos.push(geo);
@@ -347,12 +335,10 @@ function buildPisteFences(
       quaternion.setFromEuler(euler);
       matrix.compose(
         pos.set(station.x, station.groundY + 0.65 + heightDeltaAt(station.x, station.z), station.z),
-        quaternion,
-        scaleOne,
+        quaternion, scaleOne,
       );
       geo.applyMatrix4(matrix);
-      postGeos.push(geo);
-    }
+      postGeos.push(geo);    }
   }
 
   const fences = new THREE.Group();
@@ -396,16 +382,9 @@ function buildPisteFences(
     const merged = mergeGeometries(netPanels, false);
     for (const g of netPanels) g.dispose();
     if (merged) {
-      netting = new THREE.Mesh(
-        merged,
-        new THREE.MeshStandardMaterial({
-          color: 0x3a7bd5,
-          roughness: 0.8,
-          transparent: true,
-          opacity: 0.55,
-          side: THREE.DoubleSide,
-        }),
-      );
+      netting = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({
+        color: 0x3a7bd5, roughness: 0.8, transparent: true, opacity: 0.55, side: THREE.DoubleSide,
+      }));
       netting.name = 'lift-netting';
     }
   }
@@ -509,30 +488,22 @@ function buildLaneNetting(
   // so neither the net nor the posts bake into the obstacle collider.
   const group = new THREE.Group();
   group.name = 'lane-netting';
-  const net = new THREE.Mesh(
-    merged,
-    new THREE.MeshStandardMaterial({
-      color: 0xf06422,
-      roughness: 0.75,
-      wireframe: true,
-      side: THREE.DoubleSide,
-    }),
-  );
+  const net = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({
+    color: 0xf06422, roughness: 0.75, wireframe: true, side: THREE.DoubleSide,
+  }));
   net.name = 'lane-netting-mesh';
   group.add(net);
   if (postMerged) {
-    const posts = new THREE.Mesh(
-      postMerged,
-      new THREE.MeshStandardMaterial({
-        color: 0x4a3a2c,
-        roughness: 0.9,
-      }),
-    );
+    const posts = new THREE.Mesh(postMerged, new THREE.MeshStandardMaterial({
+      color: 0x4a3a2c, roughness: 0.9,
+    }));
     posts.name = 'lane-netting-posts';
     group.add(posts);
   }
   return group;
 }
+
+
 
 // --- scattered rock outcrops (steep shoulders, visual only) ------------------
 

@@ -32,7 +32,9 @@ const MOUNTAIN_NAMES: Record<string, string> = {
 /** "LIFT_la_liebre" -> "lift-la-liebre" (deterministic, order-independent). */
 export function normalizeObjectId(blenderName: string): string {
   if (!ID_PATTERN.test(blenderName)) {
-    throw new Error(`MountainLoader: id inválido "${blenderName}" (use letras, números e _)`);
+    throw new Error(
+      `MountainLoader: id inválido "${blenderName}" (use letras, números e _)`,
+    );
   }
   return blenderName.toLowerCase().replaceAll('_', '-');
 }
@@ -139,13 +141,7 @@ export function buildMountainDefinition(
       if (!ids || ids.length === 0) {
         throw new Error(`MountainLoader: run-start "${region.id}" sem finish_region_ids`);
       }
-      regions.push({
-        id,
-        kind: 'run-start',
-        position,
-        radius,
-        finishRegionIds: ids.map(normalizeObjectId),
-      });
+      regions.push({ id, kind: 'run-start', position, radius, finishRegionIds: ids.map(normalizeObjectId) });
     } else if (region.kind === 'run-finish') {
       regions.push({ id, kind: 'run-finish', position, radius });
     } else {

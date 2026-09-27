@@ -20,14 +20,8 @@ function villageSpots(): VillageSpot[] {
   const spots: VillageSpot[] = [];
   // Tier 1: lane-side row descending from the top; Tier 2: set further back.
   const tiers: ReadonlyArray<readonly [number, number]> = [
-    [-252, 500],
-    [-236, 548],
-    [-220, 596],
-    [-204, 644],
-    [-240, 692],
-    [-222, 740],
-    [-204, 788],
-    [-238, 836],
+    [-252, 500], [-236, 548], [-220, 596], [-204, 644], [-240, 692],
+    [-222, 740], [-204, 788], [-238, 836],
   ];
   for (const [bx, bz] of tiers) {
     for (const off of [-8, 8, 24]) {

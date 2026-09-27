@@ -99,21 +99,9 @@ export const DREAM_ASSET_DIR = 'assets/dream';
 /** El Colorado village enrichment: Tripo building models (geometry detail,
  *  single gray material — tinted warm at instantiate time). */
 export const elcoloradoVillageManifest: readonly AssetEntry[] = [
-  {
-    id: 'village-residential-small',
-    type: 'glb',
-    url: 'assets/elcolorado/village/BLD_Residential_Small_A_Brazil.glb',
-  },
-  {
-    id: 'village-residential-medium',
-    type: 'glb',
-    url: 'assets/elcolorado/village/BLD_Residential_Medium_A_Brazil.glb',
-  },
-  {
-    id: 'village-store-small',
-    type: 'glb',
-    url: 'assets/elcolorado/village/BLD_Store_Small_A_Brazil.glb',
-  },
+  { id: 'village-residential-small', type: 'glb', url: 'assets/elcolorado/village/BLD_Residential_Small_A_Brazil.glb' },
+  { id: 'village-residential-medium', type: 'glb', url: 'assets/elcolorado/village/BLD_Residential_Medium_A_Brazil.glb' },
+  { id: 'village-store-small', type: 'glb', url: 'assets/elcolorado/village/BLD_Store_Small_A_Brazil.glb' },
 ];
 
 /**

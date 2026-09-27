@@ -49,28 +49,32 @@ describe('MountainBundle — graybox fixture (P12.1 C1)', () => {
 });
 
 describe('MountainBundle — dream (a montanha do jogo)', () => {
-  it('definition íntegra + colliders de obstáculos assados (props + dressing + torres)', async () => {
-    const bundle = await buildDreamBundle({
-      terrain: Promise.resolve(buildDreamTerrain()), // síncrono; single-flight é do GameApp
-      library: loadDreamLibrary(),
-    });
+  it(
+    'definition íntegra + colliders de obstáculos assados (props + dressing + torres)',
+    async () => {
+      const bundle = await buildDreamBundle({
+        terrain: Promise.resolve(buildDreamTerrain()), // síncrono; single-flight é do GameApp
+        library: loadDreamLibrary(),
+      });
 
-    // 4 linhas, cada uma com associação explícita (contrato P12.1 B)
-    const starts = bundle.definition.regions.filter((r) => r.kind === 'run-start');
-    expect(starts).toHaveLength(4);
-    for (const start of starts) {
-      expect(start.finishRegionIds).toHaveLength(1);
-    }
-    expect(bundle.definition.lifts).toHaveLength(3);
+      // 4 linhas, cada uma com associação explícita (contrato P12.1 B)
+      const starts = bundle.definition.regions.filter((r) => r.kind === 'run-start');
+      expect(starts).toHaveLength(4);
+      for (const start of starts) {
+        expect(start.finishRegionIds).toHaveLength(1);
+      }
+      expect(bundle.definition.lifts).toHaveLength(3);
 
-    // worldSetup: trimesh do terreno + trimesh de obstáculos (o stub guarda
-    // o último criado — o de props, criado depois do terreno)
-    const physics = new StubPhysicsWorld();
-    const handles = bundle.worldSetup(physics);
-    expect(handles.player).toBeDefined();
-    expect(physics.trimesh).not.toBeNull();
-    expect(physics.trimesh!.indices.length).toBeGreaterThan(0);
-  }, 30000);
+      // worldSetup: trimesh do terreno + trimesh de obstáculos (o stub guarda
+      // o último criado — o de props, criado depois do terreno)
+      const physics = new StubPhysicsWorld();
+      const handles = bundle.worldSetup(physics);
+      expect(handles.player).toBeDefined();
+      expect(physics.trimesh).not.toBeNull();
+      expect(physics.trimesh!.indices.length).toBeGreaterThan(0);
+    },
+    30000,
+  );
 
   it('rejeição da library aborta o bundle (mesma superfície de falha do assembly antigo)', async () => {
     const bundle = await buildDreamBundle({

@@ -200,9 +200,7 @@ export class Renderer {
     // Trick spin (presentation of the TrickSystem state): rotate about the
     // board-up axis; the physical board yaw is untouched.
     if (player.trickSpinRad !== 0) this.avatar.object.rotateY(-player.trickSpinRad);
-    this.avatar.setSkinnedMotion(
-      Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z),
-    );
+    this.avatar.setSkinnedMotion(Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z));
     this.avatar.updateSkinned(frameDeltaSec);
     this.updateSun(this.interpolated);
     this.camera.update(
@@ -268,10 +266,7 @@ export class Renderer {
   }
 
   /** Swaps the primitive rider for the loaded GLB character (low-poly pass). */
-  setCharacterModel(
-    model: THREE.Object3D,
-    opts?: { preStanced?: boolean; skinned?: boolean },
-  ): void {
+  setCharacterModel(model: THREE.Object3D, opts?: { preStanced?: boolean; skinned?: boolean }): void {
     if (opts?.skinned) {
       this.avatar.attachSkinnedModel(model);
     } else {

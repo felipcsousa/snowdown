@@ -12,11 +12,7 @@ function grid(noise: boolean): { positions: Float32Array; indices: Uint32Array }
   const indices: number[] = [];
   for (let z = 0; z < 25; z++) {
     for (let x = 0; x < 25; x++) {
-      positions.push(
-        x * 4,
-        100 + x * 0.8 - z * 1.2 + (noise ? ((x + z) % 2 ? 0.5 : -0.5) : 0),
-        z * 4,
-      );
+      positions.push(x * 4, 100 + x * 0.8 - z * 1.2 + (noise ? ((x + z) % 2 ? 0.5 : -0.5) : 0), z * 4);
       if (x < 24 && z < 24) {
         const a = z * 25 + x;
         indices.push(a, a + 25, a + 1, a + 1, a + 25, a + 26);
@@ -66,9 +62,7 @@ describe('Runtime groom geometry', () => {
     for (let z = 0; z < 25; z++) for (let x = 0; x < 25; x++) mask[z * 25 + x] = x < 8 ? 1 : 0;
     const blend = smoothGroomedTerrain(positions, indices, mask);
     const plane = grid(false).positions;
-    expect(
-      Math.abs(positions[12 * 25 * 3 + 4 * 3 + 1]! - plane[12 * 25 * 3 + 4 * 3 + 1]!),
-    ).toBeLessThan(0.05);
+    expect(Math.abs(positions[12 * 25 * 3 + 4 * 3 + 1]! - plane[12 * 25 * 3 + 4 * 3 + 1]!)).toBeLessThan(0.05);
     expect(blend[12 * 25 + 9]).toBeGreaterThan(0);
     expect(blend[12 * 25 + 9]).toBeLessThan(1);
     for (let i = 0; i < 625; i++) {
@@ -78,99 +72,76 @@ describe('Runtime groom geometry', () => {
     }
   });
 
-  it(
-    'piste-04: reduces 4 m local roughness and shares the rendered/collision surface',
-    { timeout: 180000 },
-    async () => {
-      const { terrain, definition } = await loadElColoradoContent();
-      const file = readFileSync(
-        new URL('../public/assets/mountains/el-colorado/terrain.glb', import.meta.url),
-      );
-      const gltf = await new GLTFLoader().parseAsync(
-        file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength),
-        '',
-      );
-      const raw = gltf.scene.getObjectByName('TERRAIN_GAME') as THREE.Mesh;
-      raw.updateWorldMatrix(true, false);
-      const original = raw.geometry.clone().applyMatrix4(raw.matrixWorld);
-      const originalMesh = new THREE.Mesh(original, new THREE.MeshBasicMaterial());
-      const rawPositions = original.getAttribute('position');
-      const afterPositions = terrain.mesh.geometry.getAttribute('position');
-      expect(afterPositions.array).toBe(terrain.collider.positions);
-      expect(terrain.mesh.geometry.index!.array).toBe(terrain.collider.indices);
-      let maxDeltaM = 0;
-      for (let i = 0; i < rawPositions.count; i++) {
-        expect(afterPositions.getX(i)).toBe(rawPositions.getX(i));
-        expect(afterPositions.getZ(i)).toBe(rawPositions.getZ(i));
-        const delta = Math.abs(afterPositions.getY(i) - rawPositions.getY(i));
-        maxDeltaM = Math.max(maxDeltaM, delta);
-        if (terrain.mesh.geometry.getAttribute('groomBlend').getX(i) === 0) {
-          expect(afterPositions.getY(i)).toBe(rawPositions.getY(i));
+  it('piste-04: reduces 4 m local roughness and shares the rendered/collision surface', { timeout: 180000 }, async () => {
+    const { terrain, definition } = await loadElColoradoContent();
+    const file = readFileSync(new URL('../public/assets/mountains/el-colorado/terrain.glb', import.meta.url));
+    const gltf = await new GLTFLoader().parseAsync(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength), '');
+    const raw = gltf.scene.getObjectByName('TERRAIN_GAME') as THREE.Mesh;
+    raw.updateWorldMatrix(true, false);
+    const original = raw.geometry.clone().applyMatrix4(raw.matrixWorld);
+    const originalMesh = new THREE.Mesh(original, new THREE.MeshBasicMaterial());
+    const rawPositions = original.getAttribute('position');
+    const afterPositions = terrain.mesh.geometry.getAttribute('position');
+    expect(afterPositions.array).toBe(terrain.collider.positions);
+    expect(terrain.mesh.geometry.index!.array).toBe(terrain.collider.indices);
+    let maxDeltaM = 0;
+    for (let i = 0; i < rawPositions.count; i++) {
+      expect(afterPositions.getX(i)).toBe(rawPositions.getX(i));
+      expect(afterPositions.getZ(i)).toBe(rawPositions.getZ(i));
+      const delta = Math.abs(afterPositions.getY(i) - rawPositions.getY(i));
+      maxDeltaM = Math.max(maxDeltaM, delta);
+      if (terrain.mesh.geometry.getAttribute('groomBlend').getX(i) === 0) {
+        expect(afterPositions.getY(i)).toBe(rawPositions.getY(i));
+      }
+    }
+    const piste = definition.pistes.find((p) => p.id === 'piste-04')!;
+    const points: THREE.Vector3[] = [];
+    let carried = 0;
+    for (let i = 1; i < piste.centerline.length; i++) {
+      const a = piste.centerline[i - 1]!;
+      const b = piste.centerline[i]!;
+      const length = Math.hypot(b.x - a.x, b.z - a.z);
+      for (; carried < length; carried += 1) {
+        points.push(new THREE.Vector3(a.x + (b.x - a.x) * carried / length, 2000, a.z + (b.z - a.z) * carried / length));
+      }
+      carried -= length;
+    }
+    const ray = new THREE.Raycaster();
+    const down = new THREE.Vector3(0, -1, 0);
+    const before: number[] = [];
+    const after: number[] = [];
+    const physics = new RapierPhysicsAdapter(GRAVITY);
+    await physics.init();
+    physics.createTrimeshCollider(terrain.collider);
+    physics.step(1 / 60);
+    try {
+      for (const [i, point] of points.entries()) {
+        ray.set(point, down);
+        before.push(ray.intersectObject(originalMesh, false)[0]!.point.y);
+        after.push(terrain.groundYAt(point.x, point.z));
+        if (i % 100 === 0) {
+          const hit = physics.raycast(point, down, 3000);
+          expect(hit).not.toBeNull();
+          expect(2000 - hit!.distance).toBeCloseTo(after[i]!, 2);
         }
       }
-      const piste = definition.pistes.find((p) => p.id === 'piste-04')!;
-      const points: THREE.Vector3[] = [];
-      let carried = 0;
-      for (let i = 1; i < piste.centerline.length; i++) {
-        const a = piste.centerline[i - 1]!;
-        const b = piste.centerline[i]!;
-        const length = Math.hypot(b.x - a.x, b.z - a.z);
-        for (; carried < length; carried += 1) {
-          points.push(
-            new THREE.Vector3(
-              a.x + ((b.x - a.x) * carried) / length,
-              2000,
-              a.z + ((b.z - a.z) * carried) / length,
-            ),
-          );
+      const pre = roughness(before);
+      const post = roughness(after);
+      console.log('[piste-04 / 1 m sampling / 4 m windows]', { samples: points.length, before: pre, after: post, maxTerrainDeltaM: maxDeltaM });
+      expect(post.heightVarianceM2).toBeLessThan(pre.heightVarianceM2 * 0.7);
+      expect(post.gradeVariance).toBeLessThan(pre.gradeVariance * 0.7);
+      // Broad terrain shape stays at its original scale (over 900 m relief).
+      expect(maxDeltaM).toBeLessThan(2);
+    } finally {
+      physics.dispose();
+      original.dispose();
+      originalMesh.material.dispose();
+      gltf.scene.traverse((object) => {
+        if (object instanceof THREE.Mesh) {
+          object.geometry.dispose();
+          for (const material of Array.isArray(object.material) ? object.material : [object.material]) material.dispose();
         }
-        carried -= length;
-      }
-      const ray = new THREE.Raycaster();
-      const down = new THREE.Vector3(0, -1, 0);
-      const before: number[] = [];
-      const after: number[] = [];
-      const physics = new RapierPhysicsAdapter(GRAVITY);
-      await physics.init();
-      physics.createTrimeshCollider(terrain.collider);
-      physics.step(1 / 60);
-      try {
-        for (const [i, point] of points.entries()) {
-          ray.set(point, down);
-          before.push(ray.intersectObject(originalMesh, false)[0]!.point.y);
-          after.push(terrain.groundYAt(point.x, point.z));
-          if (i % 100 === 0) {
-            const hit = physics.raycast(point, down, 3000);
-            expect(hit).not.toBeNull();
-            expect(2000 - hit!.distance).toBeCloseTo(after[i]!, 2);
-          }
-        }
-        const pre = roughness(before);
-        const post = roughness(after);
-        console.log('[piste-04 / 1 m sampling / 4 m windows]', {
-          samples: points.length,
-          before: pre,
-          after: post,
-          maxTerrainDeltaM: maxDeltaM,
-        });
-        expect(post.heightVarianceM2).toBeLessThan(pre.heightVarianceM2 * 0.7);
-        expect(post.gradeVariance).toBeLessThan(pre.gradeVariance * 0.7);
-        // Broad terrain shape stays at its original scale (over 900 m relief).
-        expect(maxDeltaM).toBeLessThan(2);
-      } finally {
-        physics.dispose();
-        original.dispose();
-        originalMesh.material.dispose();
-        gltf.scene.traverse((object) => {
-          if (object instanceof THREE.Mesh) {
-            object.geometry.dispose();
-            for (const material of Array.isArray(object.material)
-              ? object.material
-              : [object.material])
-              material.dispose();
-          }
-        });
-      }
-    },
-  );
+      });
+    }
+  });
 });

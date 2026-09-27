@@ -55,9 +55,7 @@ export class Minimap {
 
   update(player: MinimapPlayer, pistes: MinimapPath[], lifts: MinimapPath[]): void {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const moved =
-      !this.lastDrawn ||
-      Math.hypot(player.x - this.lastDrawn.x, player.z - this.lastDrawn.z) > REDRAW_DISTANCE;
+    const moved = !this.lastDrawn || Math.hypot(player.x - this.lastDrawn.x, player.z - this.lastDrawn.z) > REDRAW_DISTANCE;
     if (!moved && now - this.lastDrawMs < REDRAW_INTERVAL_MS) return;
 
     this.player = player;
@@ -78,51 +76,27 @@ export class Minimap {
   }
 
   private recomputeBounds(): void {
-    const points = [
-      ...this.pistes.flatMap((path) => path.points),
-      ...this.lifts.flatMap((path) => path.points),
-    ];
+    const points = [...this.pistes.flatMap((path) => path.points), ...this.lifts.flatMap((path) => path.points)];
     if (points.length === 0) {
-      this.bounds = {
-        minX: this.player.x - 1,
-        maxX: this.player.x + 1,
-        minZ: this.player.z - 1,
-        maxZ: this.player.z + 1,
-      };
+      this.bounds = { minX: this.player.x - 1, maxX: this.player.x + 1, minZ: this.player.z - 1, maxZ: this.player.z + 1 };
       return;
     }
     let minX = Math.min(...points.map((point) => point.x));
     let maxX = Math.max(...points.map((point) => point.x));
     let minZ = Math.min(...points.map((point) => point.z));
     let maxZ = Math.max(...points.map((point) => point.z));
-    if (maxX === minX) {
-      minX -= 1;
-      maxX += 1;
-    }
-    if (maxZ === minZ) {
-      minZ -= 1;
-      maxZ += 1;
-    }
+    if (maxX === minX) { minX -= 1; maxX += 1; }
+    if (maxZ === minZ) { minZ -= 1; maxZ += 1; }
     this.bounds = { minX, maxX, minZ, maxZ };
   }
 
   private map(x: number, z: number): { x: number; y: number } {
     const width = WIDTH - MARGIN * 2;
     const height = HEIGHT - MARGIN * 2;
-    const scale = Math.min(
-      width / (this.bounds.maxX - this.bounds.minX),
-      height / (this.bounds.maxZ - this.bounds.minZ),
-    );
+    const scale = Math.min(width / (this.bounds.maxX - this.bounds.minX), height / (this.bounds.maxZ - this.bounds.minZ));
     return {
-      x:
-        MARGIN +
-        (x - this.bounds.minX) * scale +
-        (width - (this.bounds.maxX - this.bounds.minX) * scale) / 2,
-      y:
-        HEIGHT -
-        MARGIN -
-        (z - this.bounds.minZ) * scale -
-        (height - (this.bounds.maxZ - this.bounds.minZ) * scale) / 2,
+      x: MARGIN + (x - this.bounds.minX) * scale + (width - (this.bounds.maxX - this.bounds.minX) * scale) / 2,
+      y: HEIGHT - MARGIN - (z - this.bounds.minZ) * scale - (height - (this.bounds.maxZ - this.bounds.minZ) * scale) / 2,
     };
   }
 
@@ -172,12 +146,7 @@ export class Minimap {
     ctx.restore();
   }
 
-  private drawPath(
-    ctx: CanvasRenderingContext2D,
-    points: Array<{ x: number; z: number }>,
-    color: string,
-    width: number,
-  ): void {
+  private drawPath(ctx: CanvasRenderingContext2D, points: Array<{ x: number; z: number }>, color: string, width: number): void {
     if (points.length === 0) return;
     ctx.strokeStyle = color;
     ctx.lineWidth = width;

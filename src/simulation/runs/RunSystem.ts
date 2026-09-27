@@ -69,9 +69,7 @@ export class RunSystem {
       for (const id of ids) {
         const finish = finishById.get(id);
         if (!finish) {
-          throw new Error(
-            `RunSystem: start region "${region.id}" referencia chegada ausente "${id}"`,
-          );
+          throw new Error(`RunSystem: start region "${region.id}" referencia chegada ausente "${id}"`);
         }
         finishes.push(finish);
       }

@@ -136,12 +136,10 @@ function sampleAlongPolyline(
       const seg = Math.hypot(points[k + 1]!.x - points[k]!.x, points[k + 1]!.z - points[k]!.z);
       if (acc + seg >= target || k === points.length - 2) {
         const t = seg <= 1e-9 ? 0 : (target - acc) / seg;
-        ys.push(
-          sampler(
-            points[k]!.x + (points[k + 1]!.x - points[k]!.x) * t,
-            points[k]!.z + (points[k + 1]!.z - points[k]!.z) * t,
-          ),
-        );
+        ys.push(sampler(
+          points[k]!.x + (points[k + 1]!.x - points[k]!.x) * t,
+          points[k]!.z + (points[k + 1]!.z - points[k]!.z) * t,
+        ));
         break;
       }
       acc += seg;
@@ -163,10 +161,7 @@ function regionById(def: MountainDefinition, id: string) {
  * Start→start traverses model riding from one gate to another down shared
  * slopes (e.g. the Pinguino start flows into the Zorros start).
  */
-export function buildResortGraph(
-  def: MountainDefinition,
-  options: ConnectivityOptions,
-): ResortGraph {
+export function buildResortGraph(def: MountainDefinition, options: ConnectivityOptions): ResortGraph {
   const uphill = options.maxSustainedUphillDeg ?? DEFAULT_UPHILL;
   const carried = options.maxCarriedUphillDeg ?? DEFAULT_CARRIED;
   const step = options.sampleStep ?? DEFAULT_STEP;
@@ -191,10 +186,7 @@ export function buildResortGraph(
     if (!Number.isFinite(profile.maxUphillDeg)) return; // surface missing along leg
     if (!traverseAccepts(profile, uphill, carried)) return;
     push({
-      from: fromId,
-      to: toId,
-      kind,
-      via,
+      from: fromId, to: toId, kind, via,
       lengthM: profile.lengthM,
       maxUphillDeg: profile.maxUphillDeg,
       avgGradeDeg: Math.atan2(-profile.netRiseM, Math.max(profile.lengthM, 1)) * (180 / Math.PI),
@@ -210,9 +202,8 @@ export function buildResortGraph(
       const draining = def.pistes.filter((piste) => {
         if (piste.startRegionId !== region.id) return false;
         const tail = piste.centerline[piste.centerline.length - 1]!;
-        return (
-          Math.hypot(tail.x - finish.position.x, tail.z - finish.position.z) <= finish.radius + 160
-        );
+        return Math.hypot(tail.x - finish.position.x, tail.z - finish.position.z)
+          <= finish.radius + 160;
       });
       for (const piste of draining) {
         const profile = sampleAlongPolyline(sampler, piste.centerline, step);
@@ -221,14 +212,10 @@ export function buildResortGraph(
         // lane never requires sustained UPHILL beyond the skate limit.
         if (profile.maxUphillDeg > uphill) continue;
         push({
-          from: region.id,
-          to: finishId,
-          kind: 'run',
-          via: piste.id,
+          from: region.id, to: finishId, kind: 'run', via: piste.id,
           lengthM: profile.lengthM,
           maxUphillDeg: profile.maxUphillDeg,
-          avgGradeDeg:
-            Math.atan2(-profile.netRiseM, Math.max(profile.lengthM, 1)) * (180 / Math.PI),
+          avgGradeDeg: Math.atan2(-profile.netRiseM, Math.max(profile.lengthM, 1)) * (180 / Math.PI),
         });
       }
     }
@@ -259,16 +246,9 @@ export function buildResortGraph(
     const boarding = regionById(def, lift.boardingRegionId);
     if (!exit || !boarding) continue;
     push({
-      from: boarding.id,
-      to: exit.id,
-      kind: 'lift',
-      via: lift.id,
-      lengthM: Math.hypot(
-        exit.position.x - boarding.position.x,
-        exit.position.z - boarding.position.z,
-      ),
-      maxUphillDeg: 0,
-      avgGradeDeg: 0,
+      from: boarding.id, to: exit.id, kind: 'lift', via: lift.id,
+      lengthM: Math.hypot(exit.position.x - boarding.position.x, exit.position.z - boarding.position.z),
+      maxUphillDeg: 0, avgGradeDeg: 0,
     });
   }
 
@@ -323,21 +303,12 @@ export function pisteCircuit(
       );
       if (!exitEdge) continue;
       for (const toBoarding of g.edges) {
-        if (
-          toBoarding.kind !== 'traverse' ||
-          toBoarding.from !== run.to ||
-          toBoarding.to !== lift.boardingRegionId
-        )
-          continue;
+        if (toBoarding.kind !== 'traverse' || toBoarding.from !== run.to
+          || toBoarding.to !== lift.boardingRegionId) continue;
         const back = traversePath(exitEdge.to, startId, 4);
         if (back) return { pisteId, ok: true, hops: [run, toBoarding, exitEdge, ...back] };
       }
     }
   }
-  return {
-    pisteId,
-    ok: false,
-    hops: [],
-    problem: 'sem circuito start→finish→boarding→lift→exit→start',
-  };
+  return { pisteId, ok: false, hops: [], problem: 'sem circuito start→finish→boarding→lift→exit→start' };
 }

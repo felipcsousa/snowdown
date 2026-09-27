@@ -104,7 +104,12 @@ describe('RapierPhysicsAdapter (integração WASM)', () => {
     await adapter.init();
 
     // plano y=2 (dois triângulos +y-facing), como o TERRAIN_GAME do Blender
-    const positions = new Float32Array([-10, 2, -10, 10, 2, -10, -10, 2, 10, 10, 2, 10]);
+    const positions = new Float32Array([
+      -10, 2, -10,
+      10, 2, -10,
+      -10, 2, 10,
+      10, 2, 10,
+    ]);
     const indices = new Uint32Array([0, 2, 1, 1, 2, 3]);
     adapter.createTrimeshCollider({ positions, indices });
     adapter.step(1 / 60); // reconstrói o broad-phase

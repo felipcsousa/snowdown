@@ -51,13 +51,8 @@ export function smoothGroomedTerrain(
       found.faces++;
     } else {
       neighbors[a]!.set(b, {
-        index: b,
-        weight,
-        faces: 1,
-        distance: Math.hypot(
-          positions[a * 3]! - positions[b * 3]!,
-          positions[a * 3 + 2]! - positions[b * 3 + 2]!,
-        ),
+        index: b, weight, faces: 1,
+        distance: Math.hypot(positions[a * 3]! - positions[b * 3]!, positions[a * 3 + 2]! - positions[b * 3 + 2]!),
       });
     }
   };
@@ -94,9 +89,10 @@ export function smoothGroomedTerrain(
   }
   const blend = new Float32Array(count);
   for (let i = 0; i < count; i++) {
-    blend[i] = boundary[i]
-      ? 0
-      : Math.max(smoothstep(groomW[i]!), 1 - smoothstep(distance[i]! / GROOM_SMOOTHING.featherM));
+    blend[i] = boundary[i] ? 0 : Math.max(
+      smoothstep(groomW[i]!),
+      1 - smoothstep(distance[i]! / GROOM_SMOOTHING.featherM),
+    );
   }
   const lowPass = (input: Float64Array): Float64Array => {
     let current = input.slice();
@@ -112,10 +108,9 @@ export function smoothGroomedTerrain(
           laplacian += w * (current[e.index]! - current[i]!);
           total += w;
         }
-        const step =
-          total > 0 && areas[i]! > 0 && !boundary[i]
-            ? Math.min(GROOM_SMOOTHING.diffusionM2 / (2 * areas[i]!), 0.5 / total)
-            : 0;
+        const step = total > 0 && areas[i]! > 0 && !boundary[i]
+          ? Math.min(GROOM_SMOOTHING.diffusionM2 / (2 * areas[i]!), 0.5 / total)
+          : 0;
         next[i] = current[i]! + step * laplacian;
       }
       [current, next] = [next, current];
@@ -127,10 +122,8 @@ export function smoothGroomedTerrain(
   for (let i = 0; i < count; i++) {
     const macro = 2 * low[i]! - broad[i]!;
     const detail = original[i]! - macro;
-    const correction =
-      GROOM_SMOOTHING.maxCorrectionM * Math.tanh(detail / GROOM_SMOOTHING.maxCorrectionM);
-    positions[i * 3 + 1] =
-      original[i]! - correction * blend[i]! * (1 - GROOM_SMOOTHING.detailRetention);
+    const correction = GROOM_SMOOTHING.maxCorrectionM * Math.tanh(detail / GROOM_SMOOTHING.maxCorrectionM);
+    positions[i * 3 + 1] = original[i]! - correction * blend[i]! * (1 - GROOM_SMOOTHING.detailRetention);
   }
   return blend;
 }

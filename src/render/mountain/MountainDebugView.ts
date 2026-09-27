@@ -34,11 +34,9 @@ function pointsAlong(
   return out;
 }
 
-function midpoint(points: ReadonlyArray<{ x: number; y: number; z: number }>): {
-  x: number;
-  y: number;
-  z: number;
-} {
+function midpoint(
+  points: ReadonlyArray<{ x: number; y: number; z: number }>,
+): { x: number; y: number; z: number } {
   return points[Math.floor(points.length / 2)]!;
 }
 

@@ -1,13 +1,7 @@
 import * as THREE from 'three';
 import type { Vec3 } from '../../simulation/state/Vec3';
 import { lerpAngle } from '../../simulation/state/interpolation';
-import {
-  CAMERA_TUNING,
-  FOV_FRAMING_SCALE,
-  fovCurveKmh,
-  rollTargetDeg,
-  springStep,
-} from './cameraTuning';
+import { CAMERA_TUNING, FOV_FRAMING_SCALE, fovCurveKmh, rollTargetDeg, springStep } from './cameraTuning';
 
 /** Per-frame camera inputs, all read from the current simulation state. */
 export interface CameraFrameInput {
@@ -203,11 +197,7 @@ export class ChaseCamera {
     if (probe) {
       const down: Vec3 = { x: 0, y: -1, z: 0 };
       const above = 60;
-      const camGround = probe(
-        { x: this.pos.x, y: this.pos.y + above, z: this.pos.z },
-        down,
-        above + 40,
-      );
+      const camGround = probe({ x: this.pos.x, y: this.pos.y + above, z: this.pos.z }, down, above + 40);
       if (camGround !== null) {
         const camGroundY = this.pos.y + above - camGround + t.groundClearance;
         if (this.pos.y < camGroundY) {

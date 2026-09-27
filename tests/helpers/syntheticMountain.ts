@@ -78,12 +78,7 @@ export function syntheticMountain(): MountainDefinition {
         finishRegionIds: ['finish-test-red'],
       },
       { id: 'finish-test', kind: 'run-finish', position: { x: 0, y: 100, z: -900 }, radius: 25 },
-      {
-        id: 'finish-test-red',
-        kind: 'run-finish',
-        position: { x: 200, y: 100, z: -900 },
-        radius: 25,
-      },
+      { id: 'finish-test-red', kind: 'run-finish', position: { x: 200, y: 100, z: -900 }, radius: 25 },
       { id: 'board-main', kind: 'lift-boarding', position: { x: 30, y: 60, z: 0 }, radius: 12 },
     ],
     signs: [],

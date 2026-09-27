@@ -34,7 +34,11 @@ import {
   type MountainDefinition,
   type RegionDefinition,
 } from '../simulation/mountain/MountainDefinition';
-import { buildDebugRows, buildHudData, type HudViewContext } from '../ui/hudViewModel';
+import {
+  buildDebugRows,
+  buildHudData,
+  type HudViewContext,
+} from '../ui/hudViewModel';
 import { buildGrayboxBundle } from './grayboxBundle';
 import { buildDreamBundle, loadDreamMountainSource } from './dreamBundle';
 import { buildPinePeakBundle } from './pinepeakBundle';
@@ -47,7 +51,10 @@ import { MountainSession } from '../simulation/session/MountainSession';
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
 import { AssetManager } from '../assets/AssetManager';
 import { dreamLibraryManifest } from '../assets/AssetManifest';
-import { characterAssetManager, loadCharacterByPriority } from '../assets/characterFallback';
+import {
+  characterAssetManager,
+  loadCharacterByPriority,
+} from '../assets/characterFallback';
 import { createSingleFlightLoader } from '../assets/singleFlight';
 
 const DIFFICULTY_CSS: Record<string, string> = {
@@ -82,8 +89,7 @@ function localRecordStore(): RecordStore {
 }
 
 /** Boarding zones of ALL lifts (HUD prompt); empty when absent. */
-function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[] {
-  return definition.lifts
+function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[] {  return definition.lifts
     .map((lift) => regionById(definition, lift.boardingRegionId))
     .filter((region): region is RegionDefinition => region !== null);
 }
@@ -156,8 +162,8 @@ export class GameApp {
   private readonly dreamTerrainOnce = createSingleFlightLoader(
     async (): Promise<DreamMountainSource> => loadDreamMountainSource(),
   );
-  private readonly dreamLibraryOnce = createSingleFlightLoader((): Promise<ThreeGroup> =>
-    this.loadDreamLibrary(),
+  private readonly dreamLibraryOnce = createSingleFlightLoader(
+    (): Promise<ThreeGroup> => this.loadDreamLibrary(),
   );
   private readonly onRestartKey = (e: KeyboardEvent): void => {
     if (e.code === 'KeyR' && this.runStarted) {
@@ -215,8 +221,7 @@ export class GameApp {
       this.modeMenu?.dispose();
       this.modeMenu = null;
     } catch (error) {
-      document.title =
-        'STG-ERR: ' + String((error && (error as Error).message) || error).slice(0, 120);
+      document.title = 'STG-ERR: ' + String(error && (error as Error).message || error).slice(0, 120);
       throw error;
     }
   }
@@ -475,14 +480,7 @@ export class GameApp {
     if (this.debugOverlay.isVisible) {
       this.debugOverlay.update(buildDebugRows(hudCtx));
     }
-    this.motionAudit?.frame(
-      nowMs,
-      this.simulation,
-      this.clock,
-      this.renderer,
-      steps,
-      frameDeltaSec,
-    );
+    this.motionAudit?.frame(nowMs, this.simulation, this.clock, this.renderer, steps, frameDeltaSec);
   };
 
   /** Feeds the game session (scoring/pickups) and draws the player HUD. */

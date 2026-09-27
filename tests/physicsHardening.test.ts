@@ -135,11 +135,11 @@ describe('SurfaceFollowSystem — normal não finita aborta a retenção', () =>
     a.prev.grounded = true;
     a.curr.grounded = false;
     const nanHandle = testHandle(nanPhysics);
-    new SurfaceFollowSystem(
-      nanPhysics,
-      nanHandle,
-      new GroundProbeSystem(nanPhysics, nanHandle),
-    ).retain(a.prev, a.curr, FIXED_DT);
+    new SurfaceFollowSystem(nanPhysics, nanHandle, new GroundProbeSystem(nanPhysics, nanHandle)).retain(
+      a.prev,
+      a.curr,
+      FIXED_DT,
+    );
     expect(a.curr.grounded).toBe(false); // segurança: nada foi escrito
 
     const okPhysics = new FixedRaycastPhysics({ distance: 1.0, normal: { x: 0, y: 1, z: 0 } });
@@ -262,71 +262,66 @@ function groundYAt(physics: RapierPhysicsAdapter, handle: BodyHandle, p: Vec3): 
 }
 
 describe('R2 — montanha real (Rapier + GLB do El Colorado)', () => {
-  it(
-    'CCD: queda de 40 m a −30 m/s atravessa o trimesh? Não — pousa e fica acima do solo',
-    { timeout: 300000 },
-    async () => {
-      const { definition } = await loadElColoradoContent();
-      const start = definition.pistes.find((p) => p.id === 'piste-06')!.centerline[0]!;
-      const { physics, simulation } = await makeRapierSimulation({
-        x: start.x,
-        y: start.y + 40,
-        z: start.z,
-      });
-      try {
-        physics.setLinvel(simulation.playerBody, { x: 0, y: -30, z: 0 });
+  it('CCD: queda de 40 m a −30 m/s atravessa o trimesh? Não — pousa e fica acima do solo', { timeout: 300000 }, async () => {
+    const { definition } = await loadElColoradoContent();
+    const start = definition.pistes.find((p) => p.id === 'piste-06')!.centerline[0]!;
+    const { physics, simulation } = await makeRapierSimulation({
+      x: start.x,
+      y: start.y + 40,
+      z: start.z,
+    });
+    try {
+      physics.setLinvel(simulation.playerBody, { x: 0, y: -30, z: 0 });
 
-        let worst = Number.POSITIVE_INFINITY;
-        let groundedTail = false;
-        for (let tick = 0; tick < 180; tick++) {
-          simulation.applyInput(createInputSnapshot(tick));
-          simulation.step();
-          const p = simulation.state.player;
-          const groundY = groundYAt(physics, simulation.playerBody, p.position);
-          if (groundY !== null) worst = Math.min(worst, p.position.y - groundY);
-          if (tick >= 150 && p.grounded) groundedTail = true;
-        }
-        // Nunca tunelou: o centro da cápsula nunca ficou > 0.5 m ABAIXO do solo.
-        expect(worst).toBeGreaterThan(-0.5);
-        expect(groundedTail).toBe(true);
-        // e realmente caiu os 40 m (atingiu o chão, não congelou no céu)
+      let worst = Number.POSITIVE_INFINITY;
+      let groundedTail = false;
+      for (let tick = 0; tick < 180; tick++) {
+        simulation.applyInput(createInputSnapshot(tick));
+        simulation.step();
         const p = simulation.state.player;
-        const groundY = groundYAt(physics, simulation.playerBody, p.position)!;
-        expect(p.position.y - groundY).toBeLessThan(PLAYER_HALF_EXTENT + 1);
-      } finally {
-        physics.dispose();
+        const groundY = groundYAt(physics, simulation.playerBody, p.position);
+        if (groundY !== null) worst = Math.min(worst, p.position.y - groundY);
+        if (tick >= 150 && p.grounded) groundedTail = true;
       }
-    },
-  );
+      // Nunca tunelou: o centro da cápsula nunca ficou > 0.5 m ABAIXO do solo.
+      expect(worst).toBeGreaterThan(-0.5);
+      expect(groundedTail).toBe(true);
+      // e realmente caiu os 40 m (atingiu o chão, não congelou no céu)
+      const p = simulation.state.player;
+      const groundY = groundYAt(physics, simulation.playerBody, p.position)!;
+      expect(p.position.y - groundY).toBeLessThan(PLAYER_HALF_EXTENT + 1);
+    } finally {
+      physics.dispose();
+    }
+  });
 
-  it(
-    'velocidade terminal: tuck total na linha de queda satura ≤ 34 + 0.5 m/s',
-    { timeout: 300000 },
-    async () => {
-      const { definition } = await loadElColoradoContent();
-      const start = definition.pistes.find((p) => p.id === 'piste-06')!.centerline[0]!;
-      const { physics, simulation } = await makeRapierSimulation({
-        x: start.x,
-        y: start.y + 1.2,
-        z: start.z,
-      });
-      try {
-        let maxSpeed = 0;
-        for (let tick = 0; tick < 600; tick++) {
-          const input = createInputSnapshot(tick);
-          input.tuck = 1;
-          simulation.applyInput(input);
-          simulation.step();
-          const p = simulation.state.player;
-          maxSpeed = Math.max(maxSpeed, Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z));
-        }
-        // sanity: a descida foi real (mesmo gate de sanidade do ride test)
-        expect(maxSpeed).toBeGreaterThan(15);
-        // cap total (drag sozinho satura ~32.5; o clamp é a rede de segurança)
-        expect(maxSpeed).toBeLessThanOrEqual(DEFAULT_TUNING.terminalVelocityMs + 0.5);
-      } finally {
-        physics.dispose();
+  it('velocidade terminal: tuck total na linha de queda satura ≤ 34 + 0.5 m/s', { timeout: 300000 }, async () => {
+    const { definition } = await loadElColoradoContent();
+    const start = definition.pistes.find((p) => p.id === 'piste-06')!.centerline[0]!;
+    const { physics, simulation } = await makeRapierSimulation({
+      x: start.x,
+      y: start.y + 1.2,
+      z: start.z,
+    });
+    try {
+      let maxSpeed = 0;
+      for (let tick = 0; tick < 600; tick++) {
+        const input = createInputSnapshot(tick);
+        input.tuck = 1;
+        simulation.applyInput(input);
+        simulation.step();
+        const p = simulation.state.player;
+        maxSpeed = Math.max(
+          maxSpeed,
+          Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z),
+        );
       }
-    },
-  );
+      // sanity: a descida foi real (mesmo gate de sanidade do ride test)
+      expect(maxSpeed).toBeGreaterThan(15);
+      // cap total (drag sozinho satura ~32.5; o clamp é a rede de segurança)
+      expect(maxSpeed).toBeLessThanOrEqual(DEFAULT_TUNING.terminalVelocityMs + 0.5);
+    } finally {
+      physics.dispose();
+    }
+  });
 });
