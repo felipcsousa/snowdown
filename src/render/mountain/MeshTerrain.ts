@@ -125,7 +125,14 @@ function extractGeometry(mesh: THREE.Mesh): ExtractedGeometry {
 class PisteSampleGrid {
   private readonly cells = new Map<
     string,
-    Array<{ x: number; z: number; difficulty: PisteDifficulty; halfWidth: number; dirX: number; dirZ: number }>
+    Array<{
+      x: number;
+      z: number;
+      difficulty: PisteDifficulty;
+      halfWidth: number;
+      dirX: number;
+      dirZ: number;
+    }>
   >();
 
   constructor(definition: MountainDefinition, stepM = 12) {
@@ -156,8 +163,12 @@ class PisteSampleGrid {
           const mz = d0.z + (d1.z - d0.z) * t;
           const ml = Math.hypot(mx, mz) || 1;
           this.add(
-            a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t,
-            piste.difficulty, halfWidth, mx / ml, mz / ml,
+            a.x + (b.x - a.x) * t,
+            a.z + (b.z - a.z) * t,
+            piste.difficulty,
+            halfWidth,
+            mx / ml,
+            mz / ml,
           );
         }
       }
@@ -165,8 +176,12 @@ class PisteSampleGrid {
   }
 
   private add(
-    x: number, z: number, difficulty: PisteDifficulty, halfWidth: number,
-    dirX: number, dirZ: number,
+    x: number,
+    z: number,
+    difficulty: PisteDifficulty,
+    halfWidth: number,
+    dirX: number,
+    dirZ: number,
   ): void {
     const key = `${Math.floor(x / 32)},${Math.floor(z / 32)}`;
     const bucket = this.cells.get(key);
@@ -180,14 +195,20 @@ class PisteSampleGrid {
     x: number,
     z: number,
   ): {
-    distance: number; difficulty: PisteDifficulty; halfWidth: number;
-    dirX: number; dirZ: number;
+    distance: number;
+    difficulty: PisteDifficulty;
+    halfWidth: number;
+    dirX: number;
+    dirZ: number;
   } | null {
     const cx = Math.floor(x / 32);
     const cz = Math.floor(z / 32);
     let best: {
-      distance: number; difficulty: PisteDifficulty; halfWidth: number;
-      dirX: number; dirZ: number;
+      distance: number;
+      difficulty: PisteDifficulty;
+      halfWidth: number;
+      dirX: number;
+      dirZ: number;
     } | null = null;
     for (let dx = -1; dx <= 1; dx++) {
       for (let dz = -1; dz <= 1; dz++) {
@@ -197,8 +218,11 @@ class PisteSampleGrid {
           const distance = Math.hypot(x - sample.x, z - sample.z);
           if (!best || distance < best.distance) {
             best = {
-              distance, difficulty: sample.difficulty, halfWidth: sample.halfWidth,
-              dirX: sample.dirX, dirZ: sample.dirZ,
+              distance,
+              difficulty: sample.difficulty,
+              halfWidth: sample.halfWidth,
+              dirX: sample.dirX,
+              dirZ: sample.dirZ,
             };
           }
         }
@@ -398,9 +422,10 @@ export function extractMeshTerrain(
     }
   }
   // Groom BEFORE normals, bounds, collider publication and any ground query.
-  const groomBlend = options.smoothGroom === false
-    ? groomW.slice()
-    : smoothGroomedTerrain(positions, indices, groomW);
+  const groomBlend =
+    options.smoothGroom === false
+      ? groomW.slice()
+      : smoothGroomedTerrain(positions, indices, groomW);
   bounds.minY = Infinity;
   bounds.maxY = -Infinity;
   for (let i = 0; i < vertexCount; i++) {
@@ -480,14 +505,19 @@ export function extractMeshTerrain(
       }
     : (): number => 0;
   const horizon = buildHorizon(gltfScene);
-  const props = buildTerrainProps(gltfScene, definition, {
-    positions,
-    vertexCount,
-    normals: normal,
-    groomW,
-    samples,
-    bounds,
-  }, heightDeltaAt);
+  const props = buildTerrainProps(
+    gltfScene,
+    definition,
+    {
+      positions,
+      vertexCount,
+      normals: normal,
+      groomW,
+      samples,
+      bounds,
+    },
+    heightDeltaAt,
+  );
   deltaGeometry?.dispose();
   const propsCollider = bakeObstacleCollider(props);
 

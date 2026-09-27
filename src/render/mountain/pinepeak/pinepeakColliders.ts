@@ -62,6 +62,12 @@ export class ObstacleColliderBuilder {
     }
   }
 
+  addTrimesh(desc: TrimeshDesc): void {
+    const base = this.positions.length / 3;
+    for (const v of desc.positions) this.positions.push(v);
+    for (const i of desc.indices) this.indices.push(base + i);
+  }
+
   build(): TrimeshDesc {
     return { positions: new Float32Array(this.positions), indices: new Uint32Array(this.indices) };
   }

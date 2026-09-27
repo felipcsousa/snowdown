@@ -42,7 +42,10 @@ export function loadDreamContent(): Promise<DreamContent> {
   return cached;
 }
 
-async function loadAuthoredBundle(): Promise<{ scene: THREE.Group; bundle: MountainSourceBundle } | null> {
+async function loadAuthoredBundle(): Promise<{
+  scene: THREE.Group;
+  bundle: MountainSourceBundle;
+} | null> {
   // Authored bundle lands with the Blender export (Phase D). Kept behind a
   // dynamic probe so the helper is the single switch point.
   try {

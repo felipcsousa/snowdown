@@ -49,6 +49,31 @@ function skidInstability(curr: Readonly<PlayerState>, tuning: SnowboardTuning): 
   );
 }
 
+const STAND_UP_REALIGN_RAD = (100 * Math.PI) / 180;
+
+/**
+ * Getting up after a wipeout, the rider squares the board to the line of
+ * travel (or the fall line when stopped) — never back up facing uphill or
+ * sideways, which the edge model would read as an instant skid-out.
+ */
+export function standUpAligned(player: PlayerState): void {
+  const vx = player.velocity.x;
+  const vz = player.velocity.z;
+  if (Math.hypot(vx, vz) > 1.5) {
+    const travel = Math.atan2(vx, -vz);
+    let off = travel - player.yaw;
+    while (off > Math.PI) off -= Math.PI * 2;
+    while (off < -Math.PI) off += Math.PI * 2;
+    // Only a board left facing backwards is squared up; sideways is kept
+    // (the rider steers out of it — the edge model handles recovery).
+    if (Math.abs(off) > STAND_UP_REALIGN_RAD) player.yaw = travel;
+    return;
+  }
+  const n = player.groundNormal;
+  // Fall line = horizontal part of the ground normal (downhill direction).
+  if (Math.hypot(n.x, n.z) > 0.02) player.yaw = Math.atan2(n.x, -n.z);
+}
+
 /** Control authority of a condition: full, none, or a smooth recovery ramp. */
 export function controlAuthorityOf(
   condition: RiderCondition,
@@ -84,6 +109,7 @@ export class RiderConditionSystem {
       case 'FALLEN':
         if (curr.conditionSec >= this.tuning.fallDownSec) {
           this.transition(curr, 'RECOVERING');
+          standUpAligned(curr);
         }
         break;
       case 'RECOVERING':

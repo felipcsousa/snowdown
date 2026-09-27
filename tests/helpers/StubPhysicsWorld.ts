@@ -49,12 +49,7 @@ function rayTriangle(
   return (e2x * qx + e2y * qy + e2z * qz) * inv;
 }
 
-function triangleNormal(
-  positions: Float32Array,
-  ia: number,
-  ib: number,
-  ic: number,
-): Vec3 {
+function triangleNormal(positions: Float32Array, ia: number, ib: number, ic: number): Vec3 {
   const e1x = positions[ib]! - positions[ia]!;
   const e1y = positions[ib + 1]! - positions[ia + 1]!;
   const e1z = positions[ib + 2]! - positions[ia + 2]!;
@@ -186,7 +181,8 @@ export class StubPhysicsWorld implements PhysicsWorld {
 
   raycast(origin: Vec3, dir: Vec3, maxDist: number, _exclude?: BodyHandle): RayHit | null {
     if (dir.y >= 0) return null;
-    let best: RayHit | null = null;    for (const body of this.bodies.values()) {
+    let best: RayHit | null = null;
+    for (const body of this.bodies.values()) {
       if (body.desc.bodyType !== 'fixed' || body.desc.shape.kind !== 'cuboid') continue;
       const topY = body.desc.position.y + body.desc.shape.halfExtents.y;
       if (origin.y <= topY) continue;

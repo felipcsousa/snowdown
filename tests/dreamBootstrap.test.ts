@@ -1,10 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import {
-  dreamGroomWeight,
-  dreamHeight,
-} from '../src/simulation/mountain/dream/dreamMountain';
+import { dreamGroomWeight, dreamHeight } from '../src/simulation/mountain/dream/dreamMountain';
 
 /**
  * P12.2 — extraction contract: `dream_layout.py` (the Blender-side bootstrap)
@@ -15,7 +12,13 @@ import {
  * (closed world) that the Blender mesh is built from.
  */
 
-interface Sample { x: number; z: number; legacy: number; authored: number; groom: number }
+interface Sample {
+  x: number;
+  z: number;
+  legacy: number;
+  authored: number;
+  groom: number;
+}
 
 const gridPath = resolve(
   dirname(new URL(import.meta.url).pathname),

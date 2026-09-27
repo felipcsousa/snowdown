@@ -172,6 +172,8 @@ export class Simulation {
 
     this.curr = createSimulationState(arena.spawn);
     this.prev = createSimulationState(arena.spawn);
+    this.curr.player.yaw = arena.spawnYaw ?? 0;
+    this.prev.player.yaw = arena.spawnYaw ?? 0;
   }
 
   /** The authoritative current state. Read-only for consumers. */
@@ -299,10 +301,7 @@ export class Simulation {
     // NaN guard (contagion containment): a single non-finite readback would
     // poison every later tick, so a bad pose keeps the previous tick's
     // position and the body velocity is force-zeroed.
-    const pos = sanitizeVec3(
-      this.physics.getTranslation(this.playerHandle),
-      curr.player.position,
-    );
+    const pos = sanitizeVec3(this.physics.getTranslation(this.playerHandle), curr.player.position);
     const rawVel = this.physics.getLinvel(this.playerHandle);
     const vel = sanitizeVec3(rawVel, { x: 0, y: 0, z: 0 });
     if (!isFiniteVec3(rawVel)) this.physics.setLinvel(this.playerHandle, vel);

@@ -46,9 +46,7 @@ describe('buildDreamBundle', () => {
     const definition: MountainDefinition = {
       id: 'dream-test',
       name: 'Dream bundle regression',
-      spawnPoints: [
-        { id: 'spawn-summit-plaza', position: { x: 0, y: 12, z: 0 }, yawDeg: 0 },
-      ],
+      spawnPoints: [{ id: 'spawn-summit-plaza', position: { x: 0, y: 12, z: 0 }, yawDeg: 0 }],
       pistes: [],
       lifts: [],
       regions: [],

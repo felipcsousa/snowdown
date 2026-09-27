@@ -38,7 +38,7 @@ export function setupLighting(scene: THREE.Scene, gl: THREE.WebGLRenderer): Ligh
   gl.toneMapping = THREE.ACESFilmicToneMapping;
   // Sunlit snow must land near-white (~#f0f5fa after ACES); the r4 judge
   // read 1.10 as a grey cast, r6 pushed to 1.25 to kill the beige cast.
-  gl.toneMappingExposure = 1.25;
+  gl.toneMappingExposure = 1.12;
 
   const fog = new THREE.Fog(HORIZON_COLOR.getHex(), CHASE_FOG_NEAR, CHASE_FOG_FAR);
   scene.fog = fog;

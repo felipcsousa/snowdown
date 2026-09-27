@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import type { Vec3 } from '../../simulation/state/Vec3';
 import { lerpAngle } from '../../simulation/state/interpolation';
-import { CAMERA_TUNING, FOV_FRAMING_SCALE, fovCurveKmh, rollTargetDeg, springStep } from './cameraTuning';
+import {
+  CAMERA_TUNING,
+  FOV_FRAMING_SCALE,
+  fovCurveKmh,
+  rollTargetDeg,
+  springStep,
+} from './cameraTuning';
 
 /** Per-frame camera inputs, all read from the current simulation state. */
 export interface CameraFrameInput {
@@ -65,6 +71,7 @@ export class ChaseCamera {
   private lastProbeHit: number | null = null;
   /** Eased 0..1 blend into the chairlift framing. */
   private liftBlend = 0;
+  private snapped = false;
 
   constructor(aspect: number) {
     // Far 9000: the El Colorado world spans ~4 km (P9); the summit must stay
@@ -120,6 +127,12 @@ export class ChaseCamera {
       input.position.z + behindZ,
     );
 
+    // First frame: start ON the framing point (no fly-in from the origin).
+    if (!this.snapped) {
+      this.snapped = true;
+      this.pos.copy(desired);
+      this.look.set(input.position.x, input.position.y + 1.1, input.position.z);
+    }
     // --- critically damped spring; Y uses a softer stiffness (vertical smoothing) ---
     this.integrateAxis(this.pos, this.posVel, desired, t.stiffnessH, t.stiffnessV, dt);
     // Lead term (render output only): low-pass strips per-tick contact noise
@@ -190,7 +203,11 @@ export class ChaseCamera {
     if (probe) {
       const down: Vec3 = { x: 0, y: -1, z: 0 };
       const above = 60;
-      const camGround = probe({ x: this.pos.x, y: this.pos.y + above, z: this.pos.z }, down, above + 40);
+      const camGround = probe(
+        { x: this.pos.x, y: this.pos.y + above, z: this.pos.z },
+        down,
+        above + 40,
+      );
       if (camGround !== null) {
         const camGroundY = this.pos.y + above - camGround + t.groundClearance;
         if (this.pos.y < camGroundY) {

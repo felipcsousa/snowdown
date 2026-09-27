@@ -8,6 +8,8 @@ export interface ArenaHandles {
   player: BodyHandle;
   /** Actual spawn used for the player's initial state. */
   spawn: Vec3;
+  /** Initial board heading (rad, 0 = −Z). Absent = 0. */
+  spawnYaw?: number;
 }
 
 export interface ArenaOptions {

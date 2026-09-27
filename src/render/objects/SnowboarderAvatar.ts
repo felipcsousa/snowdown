@@ -67,7 +67,9 @@ export class SnowboarderAvatar {
   private mixer: THREE.AnimationMixer | null = null;
   private skinnedSpeed = 0;
   private walkAction: THREE.AnimationAction | null = null;
-  private readonly poseActions: Partial<Record<'carve' | 'brake' | 'skate', THREE.AnimationAction>> = {};
+  private readonly poseActions: Partial<
+    Record<'carve' | 'brake' | 'skate', THREE.AnimationAction>
+  > = {};
   private readonly skinnedPoses = { carve: 0, brake: 0, skate: 0 };
   // All body meshes share two GPU morph weights: no vertex/mesh walk per frame.
   // GLB-authored pose targets (pose_carve/brake/skate) are appended after these
@@ -79,7 +81,8 @@ export class SnowboarderAvatar {
   private seatedTarget = 0;
   private seated = 0;
   private skinnedWrapper: THREE.Group | null = null;
-  private readonly legBones: Partial<Record<'lThigh' | 'rThigh' | 'lCalf' | 'rCalf', THREE.Bone>> = {};
+  private readonly legBones: Partial<Record<'lThigh' | 'rThigh' | 'lCalf' | 'rCalf', THREE.Bone>> =
+    {};
   private readonly seatScratchQ = new THREE.Quaternion();
   private readonly seatAxisX = new THREE.Vector3(1, 0, 0);
   private readonly poseValues = { carve: 0, brake: 0, skate: 0 };
@@ -91,7 +94,7 @@ export class SnowboarderAvatar {
    * the rider from the board.
    */
   // r38: 0.6 -> 0.9 — deep carve/brake pose reads at chase distance like the
-// reference rider's aggressive stance.
+  // reference rider's aggressive stance.
   private static readonly POSE_MORPH_STRENGTH = 0.9;
 
   constructor() {
@@ -285,7 +288,13 @@ export class SnowboarderAvatar {
     // Model +Z is chest-facing. Convert the board's +X rail to model space
     // for the independent, signed upper-body lean morph.
     this.prepareCarveMorphs(
-      gltfScene, box.min.y, size.y, 0, 1, Math.cos(MODEL_YAW), Math.sin(MODEL_YAW),
+      gltfScene,
+      box.min.y,
+      size.y,
+      0,
+      1,
+      Math.cos(MODEL_YAW),
+      Math.sin(MODEL_YAW),
     );
 
     // Low-poly pivot: facets on the character too. The GLB's baked jacket reads
@@ -384,8 +393,9 @@ export class SnowboarderAvatar {
     });
 
     this.mixer = new THREE.AnimationMixer(gltfScene);
-    const clip = gltfScene.animations?.find((a) => a.name.toLowerCase().includes('walk'))
-      ?? gltfScene.animations?.[0];
+    const clip =
+      gltfScene.animations?.find((a) => a.name.toLowerCase().includes('walk')) ??
+      gltfScene.animations?.[0];
     if (clip) {
       this.walkAction = this.mixer.clipAction(clip);
       this.walkAction.play();
@@ -418,7 +428,11 @@ export class SnowboarderAvatar {
     const dominant = Math.max(carve, brake, skate);
     const walkWeight = Math.max(0.15, 1 - dominant);
     this.walkAction?.setEffectiveWeight(walkWeight);
-    const pairs: Array<['carve' | 'brake' | 'skate', number]> = [['carve', carve], ['brake', brake], ['skate', skate]];
+    const pairs: Array<['carve' | 'brake' | 'skate', number]> = [
+      ['carve', carve],
+      ['brake', brake],
+      ['skate', skate],
+    ];
     for (const [pose, target] of pairs) {
       const action = this.poseActions[pose];
       if (!action) continue;
@@ -527,10 +541,10 @@ export class SnowboarderAvatar {
       for (let i = 0; i < position.count; i++) {
         v.fromBufferAttribute(position, i).applyMatrix4(toRoot);
         const h = Math.max(0, (v.y - feetY) / Math.max(height, 1e-4));
-        const lower = THREE.MathUtils.smoothstep(h, 0.12, 0.50);
-        const upper = THREE.MathUtils.smoothstep(h, 0.50, 0.88);
+        const lower = THREE.MathUtils.smoothstep(h, 0.12, 0.5);
+        const upper = THREE.MathUtils.smoothstep(h, 0.5, 0.88);
         // Knee goes forward, hip sits back, chest recovers over the board.
-        const knee = Math.sin(Math.PI * THREE.MathUtils.clamp((h - 0.12) / 0.40, 0, 1));
+        const knee = Math.sin(Math.PI * THREE.MathUtils.clamp((h - 0.12) / 0.4, 0, 1));
         const flex = height * (0.095 * knee - 0.055 * lower + 0.065 * upper);
         warped.copy(v);
         warped.x += chestX * flex;
@@ -557,17 +571,13 @@ export class SnowboarderAvatar {
       // list the same length (three.js requires 1:1 counts).
       const glbPoses = geometry.morphAttributes.position ?? [];
       const glbNormals = geometry.morphAttributes.normal ?? [];
-      const zeroNormal = new THREE.Float32BufferAttribute(
-        new Float32Array(position.count * 3), 3,
-      );
+      const zeroNormal = new THREE.Float32BufferAttribute(new Float32Array(position.count * 3), 3);
       geometry.morphAttributes.position = [
         new THREE.Float32BufferAttribute(crouch, 3),
         new THREE.Float32BufferAttribute(lean, 3),
         ...glbPoses,
       ];
-      geometry.morphAttributes.normal = [
-        zeroNormal.clone(), zeroNormal.clone(), ...glbNormals,
-      ];
+      geometry.morphAttributes.normal = [zeroNormal.clone(), zeroNormal.clone(), ...glbNormals];
       child.updateMorphTargets();
       if (child.morphTargetInfluences) {
         while (this.carveInfluences.length < child.morphTargetInfluences.length) {
@@ -578,7 +588,9 @@ export class SnowboarderAvatar {
       const dict = child.morphTargetDictionary;
       if (dict) {
         for (const [pose, key] of [
-          ['carve', 'pose_carve'], ['brake', 'pose_brake'], ['skate', 'pose_skate'],
+          ['carve', 'pose_carve'],
+          ['brake', 'pose_brake'],
+          ['skate', 'pose_skate'],
         ] as const) {
           if (dict[key] !== undefined) this.poseIndices[pose] = dict[key];
         }
@@ -665,8 +677,15 @@ export class SnowboarderAvatar {
   }
 
   setPose(
-    position: Vec3, right: Vec3, up: Vec3, forward: Vec3, leanRad: number,
-    edgePressure = 0, speed = 0, grounded = true, controlAuthority = 1,
+    position: Vec3,
+    right: Vec3,
+    up: Vec3,
+    forward: Vec3,
+    leanRad: number,
+    edgePressure = 0,
+    speed = 0,
+    grounded = true,
+    controlAuthority = 1,
     drive?: { brake?: number; skate?: number },
   ): void {
     this.tmpRight.set(right.x, right.y, right.z);
@@ -690,13 +709,16 @@ export class SnowboarderAvatar {
     const authority = grounded ? THREE.MathUtils.clamp(controlAuthority, 0, 1) : 0;
     // r42: deeper base tuck and faster edge ramp — the reference rider is
     // visibly crouched the whole descent, not only at peak edge.
-    this.carveInfluences[0] = authority * (0.22 + motion * (0.30 + edge * 0.55 + load * 0.30));
-    this.carveInfluences[1] = -Math.sign(leanRad) * edge * motion * authority * (0.65 + load * 0.35);
+    this.carveInfluences[0] = authority * (0.22 + motion * (0.3 + edge * 0.55 + load * 0.3));
+    this.carveInfluences[1] =
+      -Math.sign(leanRad) * edge * motion * authority * (0.65 + load * 0.35);
     this.sprayAnchor.position.x = -Math.sign(leanRad) * 0.16;
 
     // --- GLB-authored pose morphs (carve tuck / brake crouch / skate push) ---
-    const hasPoses = this.poseIndices.carve !== undefined
-      || this.poseIndices.brake !== undefined || this.poseIndices.skate !== undefined;
+    const hasPoses =
+      this.poseIndices.carve !== undefined ||
+      this.poseIndices.brake !== undefined ||
+      this.poseIndices.skate !== undefined;
     if (hasPoses) {
       const now = performance.now();
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastPoseMs) / 1000));
@@ -707,16 +729,25 @@ export class SnowboarderAvatar {
         this.poseValues.carve,
         authority * Math.min(1, Math.abs(leanRad) / 0.45) * Math.min(1, speed / 10),
       );
-      this.poseValues.brake = smooth(this.poseValues.brake, authority * Math.min(1, drive?.brake ?? 0));
-      this.poseValues.skate = smooth(this.poseValues.skate, authority * Math.min(1, drive?.skate ?? 0));
+      this.poseValues.brake = smooth(
+        this.poseValues.brake,
+        authority * Math.min(1, drive?.brake ?? 0),
+      );
+      this.poseValues.skate = smooth(
+        this.poseValues.skate,
+        authority * Math.min(1, drive?.skate ?? 0),
+      );
       if (this.poseIndices.carve !== undefined) {
-        this.carveInfluences[this.poseIndices.carve] = this.poseValues.carve * SnowboarderAvatar.POSE_MORPH_STRENGTH;
+        this.carveInfluences[this.poseIndices.carve] =
+          this.poseValues.carve * SnowboarderAvatar.POSE_MORPH_STRENGTH;
       }
       if (this.poseIndices.brake !== undefined) {
-        this.carveInfluences[this.poseIndices.brake] = this.poseValues.brake * SnowboarderAvatar.POSE_MORPH_STRENGTH;
+        this.carveInfluences[this.poseIndices.brake] =
+          this.poseValues.brake * SnowboarderAvatar.POSE_MORPH_STRENGTH;
       }
       if (this.poseIndices.skate !== undefined) {
-        this.carveInfluences[this.poseIndices.skate] = this.poseValues.skate * SnowboarderAvatar.POSE_MORPH_STRENGTH;
+        this.carveInfluences[this.poseIndices.skate] =
+          this.poseValues.skate * SnowboarderAvatar.POSE_MORPH_STRENGTH;
       }
     }
   }

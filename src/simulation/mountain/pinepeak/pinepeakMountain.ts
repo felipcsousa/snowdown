@@ -10,6 +10,14 @@ import { towerIndicesAlong } from '../LiftPath';
 import type { Vec3 } from '../../state/Vec3';
 import { bakePinePeakTerrain, type PinePeakTerrain, type PisteProfile } from './pinepeakTerrain';
 import { ANCHORS, LIFTS, PISTES, VILLAGE, type LiftLayout, type XZ } from './pinepeakLayout';
+import {
+  placeKickers,
+  placeSafetyNets,
+  placeTokens,
+  type Kicker,
+  type SafetyNet,
+  type Token,
+} from './pinepeakFeatures';
 
 /**
  * PinePeak MountainDefinition (the semantic layer every system consumes):
@@ -41,6 +49,9 @@ const MIN_SEAT_CLEARANCE_M = 3.5;
 export interface PinePeakMountain {
   definition: MountainDefinition;
   terrain: PinePeakTerrain;
+  kickers: Kicker[];
+  tokens: Token[];
+  nets: SafetyNet[];
 }
 
 function yawToward(from: XZ, to: XZ): number {
@@ -196,16 +207,14 @@ export function buildPinePeakMountain(
   }
 
   // --- spawns ---
-  const summit = anchor('summit');
-  const summitSpawn = { x: summit.x + 4, z: summit.z - 18 };
+  // Spawn on the plaza lip at the top of the Summit Line, facing the valley.
+  const red = profiles.get('summit-line')!;
+  const spawnAt = sampleAt(red, 6);
+  const spawnLook = sampleAt(red, 40);
   spawnPoints.push({
     id: PINEPEAK_IDS.spawnSummit,
-    position: {
-      x: summitSpawn.x,
-      y: heightAt(summitSpawn.x, summitSpawn.z) + 1.2,
-      z: summitSpawn.z,
-    },
-    yawDeg: yawToward(summitSpawn, { x: -24, z: 790 }),
+    position: { x: spawnAt.x, y: heightAt(spawnAt.x, spawnAt.z) + 1.2, z: spawnAt.z },
+    yawDeg: yawToward(spawnAt, spawnLook),
   });
 
   // --- lifts ---
@@ -245,8 +254,12 @@ export function buildPinePeakMountain(
     });
   }
 
+  const kickers = placeKickers(terrain);
   return {
     terrain,
+    kickers,
+    tokens: placeTokens(terrain, kickers),
+    nets: placeSafetyNets(terrain),
     definition: {
       id: 'pinepeak',
       name: 'PinePeak Mountain Resort',

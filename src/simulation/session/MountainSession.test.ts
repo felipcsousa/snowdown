@@ -12,6 +12,7 @@ function fakeRun(index: number, distance: number, vertical: number): CompletedRu
   stats.falls = 1;
   return {
     index,
+    startRegionId: 'start-test',
     startTick: 0,
     finishTick: 600 * index,
     elapsedTicks: 600 * index,

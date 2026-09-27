@@ -21,8 +21,8 @@ const CHUNK_CELLS = 60;
 
 const SNOW = new THREE.Color(0xf4f7fc);
 const SNOW_SHADE = new THREE.Color(0xe6edf7);
-const ROCK = new THREE.Color(0x7c7d86);
-const ROCK_WARM = new THREE.Color(0x8c7a6f);
+const ROCK = new THREE.Color(0x767a86);
+const ROCK_WARM = new THREE.Color(0x857c7a);
 const FOREST_FLOOR = new THREE.Color(0xdfe7ef);
 const FAR_FOREST = new THREE.Color(0x9fb3be);
 
@@ -111,7 +111,7 @@ function coreAlbedo(
   out: THREE.Color,
 ): THREE.Color {
   const n = fbm(x / 40, z / 40, 2, 5);
-  const rockT = smoothstep(33, 42, slopeDeg + n * 6) * (1 - groom);
+  const rockT = 0.85 * smoothstep(36, 46, slopeDeg + n * 6) * (1 - Math.min(1, groom * 3));
   out.copy(SNOW).lerp(SNOW_SHADE, 0.5 + 0.5 * fbm(x / 120, z / 120, 2, 9));
   if (y < 420) out.lerp(FOREST_FLOOR, 0.25 * (1 - groom));
   out.lerp(n > 0 ? ROCK_WARM : ROCK, rockT);

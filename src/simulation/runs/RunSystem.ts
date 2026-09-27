@@ -9,6 +9,8 @@ import { createRunStats, CARVE_SKID_MAX, SKID_MIN, type RunStats } from './RunSt
 /** A finished (frozen) run, ready for the result overlay and the session. */
 export interface CompletedRun {
   index: number;
+  /** Start gate that opened the run (identifies the piste raced). */
+  startRegionId: string;
   startTick: number;
   finishTick: number;
   elapsedTicks: number;
@@ -39,6 +41,7 @@ export class RunSystem {
   private stats: RunStats = createRunStats();
   /** Finish regions valid for the run in progress (set at startRun). */
   private activeFinishRegions: RegionDefinition[] = [];
+  private activeStartId = '';
   private lastX = 0;
   private lastY = 0;
   private lastZ = 0;
@@ -66,7 +69,9 @@ export class RunSystem {
       for (const id of ids) {
         const finish = finishById.get(id);
         if (!finish) {
-          throw new Error(`RunSystem: start region "${region.id}" referencia chegada ausente "${id}"`);
+          throw new Error(
+            `RunSystem: start region "${region.id}" referencia chegada ausente "${id}"`,
+          );
         }
         finishes.push(finish);
       }
@@ -127,6 +132,7 @@ export class RunSystem {
     run.finishTick = 0;
     run.elapsedTicks = 0;
     this.activeFinishRegions = this.finishByStart.get(startRegion.id) ?? [];
+    this.activeStartId = startRegion.id;
     this.stats = createRunStats();
     this.route.reset();
     this.route.push(tracking);
@@ -188,6 +194,7 @@ export class RunSystem {
     this.stats.avgSpeedMs = this.stats.timeSec > 0 ? this.stats.distanceM / this.stats.timeSec : 0;
     this.completed.push({
       index: run.index,
+      startRegionId: this.activeStartId,
       startTick: run.startTick,
       finishTick: tick,
       elapsedTicks: run.elapsedTicks,

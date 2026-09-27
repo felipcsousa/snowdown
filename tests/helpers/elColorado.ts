@@ -18,7 +18,10 @@ import type { MountainDefinition } from '../../src/simulation/mountain/MountainD
  * GLTFLoader.parse (CPU-only, no WebGL).
  */
 
-const EXPORT_DIR = resolve(dirname(new URL(import.meta.url).pathname), '../../public/assets/mountains/el-colorado');
+const EXPORT_DIR = resolve(
+  dirname(new URL(import.meta.url).pathname),
+  '../../public/assets/mountains/el-colorado',
+);
 
 function readJson(name: string): unknown {
   return JSON.parse(readFileSync(resolve(EXPORT_DIR, name), 'utf-8'));
@@ -26,10 +29,7 @@ function readJson(name: string): unknown {
 
 function parseGltfScene(): Promise<THREE.Group> {
   const buffer = readFileSync(resolve(EXPORT_DIR, 'terrain.glb'));
-  const arrayBuffer = buffer.buffer.slice(
-    buffer.byteOffset,
-    buffer.byteOffset + buffer.byteLength,
-  );
+  const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
   return new Promise((resolvePromise, reject) => {
     new GLTFLoader().parse(
       arrayBuffer,

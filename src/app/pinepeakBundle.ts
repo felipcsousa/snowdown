@@ -13,6 +13,7 @@ import {
   placePinePeakScenery,
 } from '../render/mountain/pinepeak/pinepeakWorld';
 import type { MountainBundle } from './mountainBundle';
+import { LAKE, PISTES, SUMMIT_Y, VILLAGE } from '../simulation/mountain/pinepeak/pinepeakLayout';
 
 /**
  * Physics arena for PinePeak: the baked heightfield (same grid the renderer
@@ -26,7 +27,8 @@ export function createPinePeakWorld(
   return (physics: PhysicsWorld): ArenaHandles => {
     const ground = physics.createTerrainCollider(mountain.terrain.grid);
     if (obstacles && obstacles.indices.length > 0) physics.createTrimeshCollider(obstacles);
-    const spawn = spawnById(mountain.definition, PINEPEAK_IDS.spawnSummit)!.position;
+    const spawnPoint = spawnById(mountain.definition, PINEPEAK_IDS.spawnSummit)!;
+    const spawn = spawnPoint.position;
     const player = physics.createBody({
       bodyType: 'dynamic',
       shape: {
@@ -42,7 +44,7 @@ export function createPinePeakWorld(
       restitution: 0,
       ccd: true,
     });
-    return { ground, player, spawn: { ...spawn } };
+    return { ground, player, spawn: { ...spawn }, spawnYaw: (spawnPoint.yawDeg * Math.PI) / 180 };
   };
 }
 
@@ -53,6 +55,21 @@ export function buildPinePeakBundle(): MountainBundle {
   return {
     definition: mountain.definition,
     worldSetup: createPinePeakWorld(mountain, scenery.obstacles),
+    game: {
+      pistes: PISTES.map((p) => ({
+        id: p.id,
+        name: p.name,
+        startRegionId: `start-${p.id}`,
+        medals: p.medals,
+      })),
+      tokens: mountain.tokens.map((t) => ({ id: t.id, position: t.position, air: t.air })),
+      landmarks: [
+        { kind: 'lake', x: LAKE.x, z: LAKE.z, rx: LAKE.rx, rz: LAKE.rz },
+        { kind: 'village', x: VILLAGE.x, z: VILLAGE.z, rx: VILLAGE.radius, rz: VILLAGE.radius },
+      ],
+      // Trail map: Base Village 1,450 m, Summit 2,350 m.
+      altitude: { baseM: 1450, scale: 900 / SUMMIT_Y },
+    },
     attach(renderer, chairCountOf) {
       const world = buildPinePeakWorld(mountain, scenery, chairCountOf);
       renderer.addWorldVisuals(world, mountain.definition, mountain.terrain.heightAt);

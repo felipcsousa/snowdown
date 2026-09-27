@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import type { Group as ThreeGroup } from 'three';
 import type { MountainDefinition } from '../MountainDefinition';
 
-export interface DreamMountainSource { scene: ThreeGroup; definition: MountainDefinition }
+export interface DreamMountainSource {
+  scene: ThreeGroup;
+  definition: MountainDefinition;
+}
 
 /** Metres, Y up, downhill -Z. The showcase is separate from real-world content. */
 export const DREAM = {
@@ -26,7 +29,7 @@ function smooth(a: number, b: number, x: number): number {
 /** An S with zero entry tangent; no angular joins or switchback creases. */
 export function dreamCenterX(z: number): number {
   const distance = Math.max(0, Math.min(DREAM.length, -z));
-  return 240 * Math.sin(distance / DREAM.length * Math.PI * 2) * smooth(0, 350, distance);
+  return 240 * Math.sin((distance / DREAM.length) * Math.PI * 2) * smooth(0, 350, distance);
 }
 
 /** Constant 16.7 degree pitch, then a 600 m concave runout (no launch lip). */
@@ -53,23 +56,26 @@ export const BASE_PAD = {
 } as const;
 
 function basePadMask(x: number, z: number): number {
-  return smooth(BASE_PAD.zStart, BASE_PAD.zFull, -z)
-    * (1 - smooth(BASE_PAD.xHalf, BASE_PAD.xHalf + BASE_PAD.xFeather, Math.abs(x - BASE_PAD.xCenter)));
+  return (
+    smooth(BASE_PAD.zStart, BASE_PAD.zFull, -z) *
+    (1 - smooth(BASE_PAD.xHalf, BASE_PAD.xHalf + BASE_PAD.xFeather, Math.abs(x - BASE_PAD.xCenter)))
+  );
 }
 
 /** Smooth valley floor at the groom, faceted secondary ridges away from it. */
 export function dreamHeight(x: number, z: number): number {
   const offset = x - dreamCenterX(z);
   const away = smooth(55, 300, Math.abs(offset));
-  const ridge = 145 * Math.exp(-((x + 520) ** 2 / 90000 + (z + 1250) ** 2 / 220000))
-    + 180 * Math.exp(-((x - 580) ** 2 / 110000 + (z + 2500) ** 2 / 270000))
-    + 110 * Math.exp(-((x + 580) ** 2 / 95000 + (z + 3350) ** 2 / 180000));
+  const ridge =
+    145 * Math.exp(-((x + 520) ** 2 / 90000 + (z + 1250) ** 2 / 220000)) +
+    180 * Math.exp(-((x - 580) ** 2 / 110000 + (z + 2500) ** 2 / 270000)) +
+    110 * Math.exp(-((x + 580) ** 2 / 95000 + (z + 3350) ** 2 / 180000));
   const facets = 13 * Math.sin(x / 90 + z / 190) * Math.sin(z / 145);
   // Village shelf: flatten the shoulder under the hamlet (offset ~55 at
   // z ≈ −1800 center, wide σ so the sight-line from up-slope at z≈−1680
   // clears too) so its brown bodies clear the local crest when viewed from
   // up-slope — without it the shoulder bump hides everything but roof tips.
-  const shelf = Math.exp(-(((offset - 55) ** 2) / (2 * 65 ** 2) + ((z + 1800) ** 2) / (2 * 240 ** 2)));
+  const shelf = Math.exp(-((offset - 55) ** 2 / (2 * 65 ** 2) + (z + 1800) ** 2 / (2 * 240 ** 2)));
   // Transplanted-green valleys (P11): each green needs the same channel
   // treatment as the S or the S bowl's grade floods its corridor. Inside 46 m
   // of ANY lane the flank is suppressed to 5%, ramping back to full by 160 m
@@ -78,8 +84,9 @@ export function dreamHeight(x: number, z: number): number {
   const dP = dreamLaneDistance(x, z);
   const pAway = smooth(46, 160, dP);
   const pChannel = -0.00035 * dP * dP * (1 - pAway);
-  const shoulder = (-0.00015 * offset * offset + ridge + facets)
-    * (1 - 0.92 * shelf) * (0.05 + 0.95 * pAway) + pChannel;
+  const shoulder =
+    (-0.00015 * offset * offset + ridge + facets) * (1 - 0.92 * shelf) * (0.05 + 0.95 * pAway) +
+    pChannel;
   // No lateral or short-wave perturbation within the groom/feather corridor.
   const h = profile(z) + away * shoulder;
   const bm = basePadMask(x, z);
@@ -105,7 +112,8 @@ type PolySegment = readonly [number, number, number, number];
 function polylineDistance(x: number, z: number, segs: ReadonlyArray<PolySegment>): number {
   let best = Infinity;
   for (const [ax, az, bx, bz] of segs) {
-    const dx = bx - ax, dz = bz - az;
+    const dx = bx - ax,
+      dz = bz - az;
     const len2 = dx * dx + dz * dz;
     const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / len2));
     best = Math.min(best, Math.hypot(x - (ax + dx * t), z - (az + dz * t)));
@@ -118,10 +126,7 @@ function connectorDistance(x: number, z: number): number {
 }
 
 /** Centerline x of a waypoint trace at z (linear between waypoints, clamped). */
-function traceCenterX(
-  points: ReadonlyArray<readonly [number, number]>,
-  z: number,
-): number {
+function traceCenterX(points: ReadonlyArray<readonly [number, number]>, z: number): number {
   const [firstX, firstZ] = points[0]!;
   if (z >= firstZ) return firstX;
   for (let i = 0; i < points.length - 1; i++) {
@@ -149,19 +154,31 @@ function makeSegments(points: ReadonlyArray<readonly [number, number]>): PolySeg
 //
 //   PINGUINO-ZORROS = PISTE_83 (green 28 m), west of the S.
 const PINGUINO_POINTS: ReadonlyArray<readonly [number, number]> = [
-  [-348.8, -400], [-276.8, -1100], [-364.8, -1900],
-  [-284.8, -2700], [-364.8, -3450], [-284.8, -4000],
+  [-348.8, -400],
+  [-276.8, -1100],
+  [-364.8, -1900],
+  [-284.8, -2700],
+  [-364.8, -3450],
+  [-284.8, -4000],
 ];
 //   ZORROS = PISTE_82 (green 26 m), west of the Pinguino haul rope — one lift,
 //   two greens, like the real base central.
 const ZORROS_POINTS: ReadonlyArray<readonly [number, number]> = [
-  [-560, -500], [-480, -1200], [-576, -2000],
-  [-488, -2800], [-568, -3500], [-480, -4300],
+  [-560, -500],
+  [-480, -1200],
+  [-576, -2000],
+  [-488, -2800],
+  [-568, -3500],
+  [-480, -4300],
 ];
 //   MIRADOR = PISTE_80 (green 30 m), east flank beyond the village plateau.
 const MIRADOR_POINTS: ReadonlyArray<readonly [number, number]> = [
-  [580, -500], [652, -1200], [548, -2000],
-  [636, -2650], [572, -3300], [660, -4000],
+  [580, -500],
+  [652, -1200],
+  [548, -2000],
+  [636, -2650],
+  [572, -3300],
+  [660, -4000],
 ];
 
 const PINGUINO_SEGMENTS = makeSegments(PINGUINO_POINTS);
@@ -199,8 +216,8 @@ export function dreamLaneDistance(x: number, z: number): number {
 
 export function dreamGroomWeight(x: number, z: number): number {
   if (z > 25 || z < -DREAM.length - 45) return 0;
-  const main = 1 - smooth(DREAM.width / 2, DREAM.width / 2 + DREAM.feather,
-    Math.abs(x - dreamCenterX(z)));
+  const main =
+    1 - smooth(DREAM.width / 2, DREAM.width / 2 + DREAM.feather, Math.abs(x - dreamCenterX(z)));
   const connector = 1 - smooth(13, 31, connectorDistance(x, z));
   // Real piste widths (28/26/30 m) with the same 18 m feather as the main S.
   const pinguino = 1 - smooth(14, 32, pinguinoDistance(x, z));
@@ -218,26 +235,36 @@ export function buildDreamTerrain(): DreamMountainSource {
   const positions = new Float32Array(nx * nz * 3);
   const uv = new Float32Array(nx * nz * 2);
   const indices: number[] = [];
-  for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) {
-    const x = -DREAM.halfExtent + ix * 8;
-    const z = 200 - iz * DREAM.rowStep;
-    const i = iz * nx + ix;
-    positions[i * 3] = x; positions[i * 3 + 1] = dreamHeight(x, z); positions[i * 3 + 2] = z;
-    uv[i * 2] = dreamGroomWeight(x, z);
-    if (ix < nx - 1 && iz < nz - 1) {
-      // CCW seen from +Y (rows step toward −z): without this winding every
-      // triangle faces downward and the terrain lights up black.
-      const n = i + nx; indices.push(i, i + 1, n, i + 1, n + 1, n);
+  for (let iz = 0; iz < nz; iz++)
+    for (let ix = 0; ix < nx; ix++) {
+      const x = -DREAM.halfExtent + ix * 8;
+      const z = 200 - iz * DREAM.rowStep;
+      const i = iz * nx + ix;
+      positions[i * 3] = x;
+      positions[i * 3 + 1] = dreamHeight(x, z);
+      positions[i * 3 + 2] = z;
+      uv[i * 2] = dreamGroomWeight(x, z);
+      if (ix < nx - 1 && iz < nz - 1) {
+        // CCW seen from +Y (rows step toward −z): without this winding every
+        // triangle faces downward and the terrain lights up black.
+        const n = i + nx;
+        indices.push(i, i + 1, n, i + 1, n + 1, n);
+      }
     }
-  }
   const terrainGeometry = new THREE.BufferGeometry();
   terrainGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   terrainGeometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   terrainGeometry.setIndex(indices);
   const terrain = new THREE.Mesh(terrainGeometry, new THREE.MeshBasicMaterial());
-  terrain.name = 'TERRAIN_GAME'; scene.add(terrain);
-  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(1300, 1300, 260, 32, 1, true), new THREE.MeshBasicMaterial());
-  skirt.name = 'TERRAIN_SKIRT'; skirt.position.set(0, -160, -DREAM.length / 2); scene.add(skirt);
+  terrain.name = 'TERRAIN_GAME';
+  scene.add(terrain);
+  const skirt = new THREE.Mesh(
+    new THREE.CylinderGeometry(1300, 1300, 260, 32, 1, true),
+    new THREE.MeshBasicMaterial(),
+  );
+  skirt.name = 'TERRAIN_SKIRT';
+  skirt.position.set(0, -160, -DREAM.length / 2);
+  scene.add(skirt);
   addDreamDressing(scene);
   scene.updateMatrixWorld(true);
   return { scene, definition: buildDreamDefinition() };
@@ -269,10 +296,24 @@ export function buildDreamPeaks(): THREE.Mesh {
     const iz0 = Math.round(zc + radius * Math.sin(a0) * 10) / 10;
     const ix1 = Math.round(radius * Math.cos(a1) * 10) / 10;
     const iz1 = Math.round(zc + radius * Math.sin(a1) * 10) / 10;
-    const c0 = crest(i), c1 = crest(i + 1);
+    const c0 = crest(i),
+      c1 = crest(i + 1);
     const v = positions.length / 3;
     // inner base vertex, then the two crest vertices (one quad per segment)
-    positions.push(ix0, baseY, iz0, radius * Math.cos(a0), c0, zc + radius * Math.sin(a0), ix1, baseY, iz1, radius * Math.cos(a1), c1, zc + radius * Math.sin(a1));
+    positions.push(
+      ix0,
+      baseY,
+      iz0,
+      radius * Math.cos(a0),
+      c0,
+      zc + radius * Math.sin(a0),
+      ix1,
+      baseY,
+      iz1,
+      radius * Math.cos(a1),
+      c1,
+      zc + radius * Math.sin(a1),
+    );
     const shade = (h: number): number[] => {
       const t = Math.max(0, Math.min(1, h / 890));
       return [0.78 - t * 0.08, 0.86 - t * 0.03, 1.0];
@@ -285,24 +326,32 @@ export function buildDreamPeaks(): THREE.Mesh {
   geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(colors), 3));
   geometry.setIndex(indices);
   geometry.computeBoundingSphere();
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: true }));
+  const mesh = new THREE.Mesh(
+    geometry,
+    new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: true }),
+  );
   mesh.name = 'DREAM_PEAKS';
   mesh.frustumCulled = false;
   return mesh;
 }
 
 function addDreamDressing(scene: THREE.Group): void {
-  const group = new THREE.Group(); group.name = 'DREAM_DRESSING';
+  const group = new THREE.Group();
+  group.name = 'DREAM_DRESSING';
   // Village quarter + summit landmark moved to the Blender-authored library
   // (r9 hybrid pipeline, instanced in GameApp via dreamLibrary.ts); the
   // procedural connector chalets were retired with it — the village now
   // lives on the flat base pad. The net/signs below stay code-authored.
-  const net = new THREE.Mesh(new THREE.PlaneGeometry(170, 5, 17, 2), new THREE.MeshStandardMaterial({ color: 0xf06422, wireframe: true }));
+  const net = new THREE.Mesh(
+    new THREE.PlaneGeometry(170, 5, 17, 2),
+    new THREE.MeshStandardMaterial({ color: 0xf06422, wireframe: true }),
+  );
   const netZ = -1500;
   const netX = dreamCenterX(netZ) + 34;
-  net.name = 'DRESS_SAFETY_NET'; net.position.set(netX, dreamHeight(netX, netZ) + 3, netZ); net.rotation.y = Math.atan2(
-    dreamCenterX(netZ + 1) - dreamCenterX(netZ - 1), 2,
-  ); group.add(net);
+  net.name = 'DRESS_SAFETY_NET';
+  net.position.set(netX, dreamHeight(netX, netZ) + 3, netZ);
+  net.rotation.y = Math.atan2(dreamCenterX(netZ + 1) - dreamCenterX(netZ - 1), 2);
+  group.add(net);
   const signPost = new THREE.MeshBasicMaterial({ color: 0xe8722a });
   const signFace = new THREE.MeshBasicMaterial({ color: 0xd23b2f });
   for (const [i, z] of [-900, -2600].entries()) {
@@ -336,7 +385,7 @@ export function buildDreamDefinition(): MountainDefinition {
   // spaced ~120 m horizontally, not corners in a winding chairlift.
   const makePath = (x: number, zTop: number, zBottom: number, count: number, clearance: number) =>
     Array.from({ length: count }, (_, i) => {
-      const z = zBottom + (zTop - zBottom) * i / (count - 1);
+      const z = zBottom + ((zTop - zBottom) * i) / (count - 1);
       return surface(x, z, clearance);
     });
   const bottom = surface(-195, -4460);
@@ -351,7 +400,8 @@ export function buildDreamDefinition(): MountainDefinition {
   const bottom3 = surface(-420, -4380);
   const top3 = surface(-420, -440);
   return {
-    id: 'dream', name: 'DREAM Alpine Resort',
+    id: 'dream',
+    name: 'DREAM Alpine Resort',
     spawnPoints: [
       { id: 'spawn-summit-plaza', position: surface(0, -20, 1), yawDeg: 0 },
       { id: 'dream-lift-exit', position: surface(-295, 15, 1), yawDeg: -90 },
@@ -361,62 +411,147 @@ export function buildDreamDefinition(): MountainDefinition {
       { id: 'dream-lift-exit-3', position: surface(-430, -410, 1), yawDeg: 0 },
     ],
     pistes: [
-      { id: 'dream-main', name: 'DREAM S', difficulty: 'blue', centerline,
-        width: DREAM.width, startRegionId: 'dream-run-start' },
-      { id: 'dream-village', name: 'VILLAGE RUN', difficulty: 'blue',
+      {
+        id: 'dream-main',
+        name: 'DREAM S',
+        difficulty: 'blue',
+        centerline,
+        width: DREAM.width,
+        startRegionId: 'dream-run-start',
+      },
+      {
+        id: 'dream-village',
+        name: 'VILLAGE RUN',
+        difficulty: 'blue',
         centerline: CONNECTOR_SEGMENTS.map(([ax, az]) => surface(ax, az)),
-        width: 26, startRegionId: 'dream-run-start' },
-      { id: 'dream-pinguino', name: 'PINGUINO-ZORROS', difficulty: 'green',
+        width: 26,
+        startRegionId: 'dream-run-start',
+      },
+      {
+        id: 'dream-pinguino',
+        name: 'PINGUINO-ZORROS',
+        difficulty: 'green',
         centerline: PINGUINO_POINTS.map(([x, z]) => surface(x, z)),
-        width: 28, startRegionId: 'dream-run-start-pinguino' },
-      { id: 'dream-zorros', name: 'ZORROS', difficulty: 'green',
+        width: 28,
+        startRegionId: 'dream-run-start-pinguino',
+      },
+      {
+        id: 'dream-zorros',
+        name: 'ZORROS',
+        difficulty: 'green',
         centerline: ZORROS_POINTS.map(([x, z]) => surface(x, z)),
-        width: 26, startRegionId: 'dream-run-start-zorros' },
-      { id: 'dream-mirador', name: 'MIRADOR', difficulty: 'green',
+        width: 26,
+        startRegionId: 'dream-run-start-zorros',
+      },
+      {
+        id: 'dream-mirador',
+        name: 'MIRADOR',
+        difficulty: 'green',
         centerline: MIRADOR_POINTS.map(([x, z]) => surface(x, z)),
-        width: 30, startRegionId: 'dream-run-start-mirador' },
+        width: 30,
+        startRegionId: 'dream-run-start-mirador',
+      },
     ],
     lifts: [
-      { id: 'dream-chair', name: 'SUMMIT EXPRESS', type: 'chairlift', path: makePath(-195, 40, -4460, 39, 12),
-        bottomStation: bottom, topStation: top, speedMetersPerSecond: 5,
-        boardingRegionId: 'dream-boarding', exitSpawnId: 'dream-lift-exit', seatDropM: 4 },
-      { id: 'dream-chair-2', name: 'VILLAGE PLATEAU', type: 'chairlift', path: makePath(430, -240, -2620, 21, 12),
-        bottomStation: bottom2, topStation: top2, speedMetersPerSecond: 5,
-        boardingRegionId: 'dream-boarding-2', exitSpawnId: 'dream-lift-exit-2', seatDropM: 4 },
-      { id: 'dream-chair-3', name: 'PINGUINO EXPRESS', type: 'chairlift', path: makePath(-420, -440, -3960, 30, 12),
-        bottomStation: bottom3, topStation: top3, speedMetersPerSecond: 5,
-        boardingRegionId: 'dream-boarding-3', exitSpawnId: 'dream-lift-exit-3', seatDropM: 4 },
+      {
+        id: 'dream-chair',
+        name: 'SUMMIT EXPRESS',
+        type: 'chairlift',
+        path: makePath(-195, 40, -4460, 39, 12),
+        bottomStation: bottom,
+        topStation: top,
+        speedMetersPerSecond: 5,
+        boardingRegionId: 'dream-boarding',
+        exitSpawnId: 'dream-lift-exit',
+        seatDropM: 4,
+      },
+      {
+        id: 'dream-chair-2',
+        name: 'VILLAGE PLATEAU',
+        type: 'chairlift',
+        path: makePath(430, -240, -2620, 21, 12),
+        bottomStation: bottom2,
+        topStation: top2,
+        speedMetersPerSecond: 5,
+        boardingRegionId: 'dream-boarding-2',
+        exitSpawnId: 'dream-lift-exit-2',
+        seatDropM: 4,
+      },
+      {
+        id: 'dream-chair-3',
+        name: 'PINGUINO EXPRESS',
+        type: 'chairlift',
+        path: makePath(-420, -440, -3960, 30, 12),
+        bottomStation: bottom3,
+        topStation: top3,
+        speedMetersPerSecond: 5,
+        boardingRegionId: 'dream-boarding-3',
+        exitSpawnId: 'dream-lift-exit-3',
+        seatDropM: 4,
+      },
     ],
     regions: [
       // Associação explícita largada → chegadas válidas (P12.1 B): cada linha
       // do DREAM só conclui a corrida no seu próprio gate.
       {
-        id: 'dream-run-start', kind: 'run-start', position: surface(dreamCenterX(-65), -65), radius: 29,
+        id: 'dream-run-start',
+        kind: 'run-start',
+        position: surface(dreamCenterX(-65), -65),
+        radius: 29,
         finishRegionIds: ['dream-run-finish'],
       },
       { id: 'dream-run-finish', kind: 'run-finish', position: surface(0, -4400), radius: 38 },
       {
-        id: 'dream-run-start-pinguino', kind: 'run-start', position: surface(-346, -440), radius: 30,
+        id: 'dream-run-start-pinguino',
+        kind: 'run-start',
+        position: surface(-346, -440),
+        radius: 30,
         finishRegionIds: ['dream-run-finish-pinguino'],
       },
-      { id: 'dream-run-finish-pinguino', kind: 'run-finish', position: surface(-284, -4130), radius: 42 },
       {
-        id: 'dream-run-start-zorros', kind: 'run-start', position: surface(-556, -540), radius: 30,
+        id: 'dream-run-finish-pinguino',
+        kind: 'run-finish',
+        position: surface(-284, -4130),
+        radius: 42,
+      },
+      {
+        id: 'dream-run-start-zorros',
+        kind: 'run-start',
+        position: surface(-556, -540),
+        radius: 30,
         finishRegionIds: ['dream-run-finish-zorros'],
       },
-      { id: 'dream-run-finish-zorros', kind: 'run-finish', position: surface(-490, -4330), radius: 42 },
       {
-        id: 'dream-run-start-mirador', kind: 'run-start', position: surface(584, -540), radius: 30,
+        id: 'dream-run-finish-zorros',
+        kind: 'run-finish',
+        position: surface(-490, -4330),
+        radius: 42,
+      },
+      {
+        id: 'dream-run-start-mirador',
+        kind: 'run-start',
+        position: surface(584, -540),
+        radius: 30,
         finishRegionIds: ['dream-run-finish-mirador'],
       },
-      { id: 'dream-run-finish-mirador', kind: 'run-finish', position: surface(660, -4020), radius: 42 },
+      {
+        id: 'dream-run-finish-mirador',
+        kind: 'run-finish',
+        position: surface(660, -4020),
+        radius: 42,
+      },
       { id: 'dream-boarding', kind: 'lift-boarding', position: { ...bottom }, radius: 24 },
       { id: 'dream-boarding-2', kind: 'lift-boarding', position: { ...bottom2 }, radius: 24 },
       { id: 'dream-boarding-3', kind: 'lift-boarding', position: { ...bottom3 }, radius: 24 },
     ],
     signs: [
       { position: surface(-34, -35), yawDeg: 0, label: 'DREAM S', difficulty: 'blue' },
-      { position: surface(BASE_PAD.xCenter + 80, -4180), yawDeg: 0, label: 'VILLAGE', difficulty: 'blue' },
+      {
+        position: surface(BASE_PAD.xCenter + 80, -4180),
+        yawDeg: 0,
+        label: 'VILLAGE',
+        difficulty: 'blue',
+      },
       { position: surface(-380, -425), yawDeg: 0, label: 'PINGUINO-ZORROS', difficulty: 'green' },
       { position: surface(-590, -520), yawDeg: 0, label: 'ZORROS', difficulty: 'green' },
       { position: surface(545, -520), yawDeg: 0, label: 'MIRADOR', difficulty: 'green' },

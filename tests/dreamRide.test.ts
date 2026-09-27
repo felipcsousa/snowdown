@@ -22,10 +22,14 @@ import { FIXED_DT, GRAVITY } from '../src/simulation/config';
  */
 
 function episodes(grounded: boolean[], minTicks: number): number {
-  let current = 0; let count = 0;
+  let current = 0;
+  let count = 0;
   for (const onGround of grounded) {
     if (!onGround) current++;
-    else { if (current >= minTicks) count++; current = 0; }
+    else {
+      if (current >= minTicks) count++;
+      current = 0;
+    }
   }
   return count + (current >= minTicks ? 1 : 0);
 }
@@ -53,7 +57,9 @@ async function expectNeutralDescent(
     const y0 = sim.state.player.position.y;
     const grounded: boolean[] = [];
     for (let tick = 0; tick < 20 / FIXED_DT; tick++) {
-      sim.applyInput(createInputSnapshot(tick)); sim.step(); grounded.push(sim.state.player.grounded);
+      sim.applyInput(createInputSnapshot(tick));
+      sim.step();
+      grounded.push(sim.state.player.grounded);
     }
     const pos = sim.state.player.position;
     // 16.7° pitch with real glide friction — a free-fall drop would signal a
@@ -65,42 +71,51 @@ async function expectNeutralDescent(
     expect(Math.abs(pos.x - centerXAt(pos.z))).toBeLessThan(90);
     expect(episodes(grounded, Math.ceil(0.25 / FIXED_DT))).toBeLessThanOrEqual(8);
     expect(grounded.filter(Boolean).length / grounded.length).toBeGreaterThan(0.7);
-  } finally { physics.dispose(); terrain.dispose(); }
+  } finally {
+    physics.dispose();
+    terrain.dispose();
+  }
 }
 
 describe('DREAM authored mountain (P12.2 GLB)', () => {
-  it('publishes the authored definition and sane terrain bounds', { timeout: 120_000 }, async () => {
-    const { definition, terrain } = await loadDreamContent();
-    expect(definition.id).toBe('dream');
-    expect(definition.name).toBe('DREAM Alpine Resort');
-    expect(definition.pistes.map((p) => p.id).sort()).toEqual([
-      'piste-dream-main',
-      'piste-dream-mirador',
-      'piste-dream-pinguino',
-      'piste-dream-village',
-      'piste-dream-zorros',
-    ]);
-    expect(definition.lifts).toHaveLength(3);
-    expect(definition.spawnPoints.length).toBeGreaterThanOrEqual(4);
-    expect(definition.regions.map((r) => r.kind)).toEqual(expect.arrayContaining(['run-start', 'run-finish', 'lift-boarding']));
-    // P12.1 B: every start gate declares its finishes.
-    for (const region of definition.regions.filter((r) => r.kind === 'run-start')) {
-      expect(region.finishRegionIds.length).toBeGreaterThan(0);
-    }
-    expect(terrain.collider.positions.length / 3).toBeLessThan(400_000);
-    expect(terrain.bounds.maxY - terrain.bounds.minY).toBeGreaterThan(900);
-    expect(terrain.bounds.minX).toBeLessThan(-900);
-    expect(terrain.bounds.maxX).toBeGreaterThan(900);
-    // Closed world: the authored horizon layers ship in the GLB.
-    expect(terrain.horizon.children.length).toBeGreaterThanOrEqual(3);
-    // Groom footprint authored in the UV (contract TEXCOORD_0.u).
-    const groom = terrain.mesh.geometry.getAttribute('groomW')!;
-    expect(groom).toBeDefined();
-    let maxGroom = 0;
-    for (let i = 0; i < groom.count; i++) maxGroom = Math.max(maxGroom, groom.getX(i));
-    expect(maxGroom).toBeGreaterThan(0.9);
-    terrain.dispose();
-  });
+  it(
+    'publishes the authored definition and sane terrain bounds',
+    { timeout: 120_000 },
+    async () => {
+      const { definition, terrain } = await loadDreamContent();
+      expect(definition.id).toBe('dream');
+      expect(definition.name).toBe('DREAM Alpine Resort');
+      expect(definition.pistes.map((p) => p.id).sort()).toEqual([
+        'piste-dream-main',
+        'piste-dream-mirador',
+        'piste-dream-pinguino',
+        'piste-dream-village',
+        'piste-dream-zorros',
+      ]);
+      expect(definition.lifts).toHaveLength(3);
+      expect(definition.spawnPoints.length).toBeGreaterThanOrEqual(4);
+      expect(definition.regions.map((r) => r.kind)).toEqual(
+        expect.arrayContaining(['run-start', 'run-finish', 'lift-boarding']),
+      );
+      // P12.1 B: every start gate declares its finishes.
+      for (const region of definition.regions.filter((r) => r.kind === 'run-start')) {
+        expect(region.finishRegionIds.length).toBeGreaterThan(0);
+      }
+      expect(terrain.collider.positions.length / 3).toBeLessThan(400_000);
+      expect(terrain.bounds.maxY - terrain.bounds.minY).toBeGreaterThan(900);
+      expect(terrain.bounds.minX).toBeLessThan(-900);
+      expect(terrain.bounds.maxX).toBeGreaterThan(900);
+      // Closed world: the authored horizon layers ship in the GLB.
+      expect(terrain.horizon.children.length).toBeGreaterThanOrEqual(3);
+      // Groom footprint authored in the UV (contract TEXCOORD_0.u).
+      const groom = terrain.mesh.geometry.getAttribute('groomW')!;
+      expect(groom).toBeDefined();
+      let maxGroom = 0;
+      for (let i = 0; i < groom.count; i++) maxGroom = Math.max(maxGroom, groom.getX(i));
+      expect(maxGroom).toBeGreaterThan(0.9);
+      terrain.dispose();
+    },
+  );
 
   it('neutral descent stays connected to the long groomed S', { timeout: 120_000 }, async () => {
     const { definition, terrain } = await loadDreamContent();
@@ -119,7 +134,9 @@ describe('DREAM authored mountain (P12.2 GLB)', () => {
       const y0 = sim.state.player.position.y;
       const grounded: boolean[] = [];
       for (let tick = 0; tick < 20 / FIXED_DT; tick++) {
-        sim.applyInput(createInputSnapshot(tick)); sim.step(); grounded.push(sim.state.player.grounded);
+        sim.applyInput(createInputSnapshot(tick));
+        sim.step();
+        grounded.push(sim.state.player.grounded);
       }
       const pos = sim.state.player.position;
       const drop = y0 - pos.y;
@@ -128,49 +145,71 @@ describe('DREAM authored mountain (P12.2 GLB)', () => {
       expect(Math.abs(pos.x - dreamCenterX(pos.z))).toBeLessThan(90);
       expect(episodes(grounded, Math.ceil(0.25 / FIXED_DT))).toBeLessThanOrEqual(8);
       expect(grounded.filter(Boolean).length / grounded.length).toBeGreaterThan(0.7);
-    } finally { physics.dispose(); terrain.dispose(); }
-  });
-
-  it('neutral descent rides the real PINGUINO-ZORROS trace end to end', { timeout: 120_000 }, async () => {
-    const { definition, terrain } = await loadDreamContent();
-    const pinguino = definition.pistes.find((p) => p.id === 'piste-dream-pinguino')!;
-    expect(pinguino.width).toBe(28);
-    // The transplanted trace keeps the real Pinguino proportions: ~3.6 km of
-    // fall line between the rescaled waypoints (surface query, not formula).
-    const head = pinguino.centerline[0]!;
-    const tail = pinguino.centerline[pinguino.centerline.length - 1]!;
-    expect(terrain.groundYAt(head.x, head.z) - terrain.groundYAt(tail.x, tail.z)).toBeGreaterThan(1000);
-    terrain.dispose();
-    await expectNeutralDescent('piste-dream-pinguino', pinguinoCenterX);
-  });
-
-  it('ZORROS (PISTE_82) descends west of the Pinguino haul rope', { timeout: 120_000 }, async () => {
-    const { definition, terrain } = await loadDreamContent();
-    const zorros = definition.pistes.find((p) => p.id === 'piste-dream-zorros')!;
-    expect(zorros.width).toBe(26);
-    for (const [x] of zorros.centerline.map((pt) => [pt.x] as const)) {
-      expect(x).toBeLessThan(-466);
+    } finally {
+      physics.dispose();
+      terrain.dispose();
     }
-    terrain.dispose();
-    await expectNeutralDescent('piste-dream-zorros', zorrosCenterX);
   });
 
-  it('MIRADOR (PISTE_80) descends the east flank clear of the village', { timeout: 120_000 }, async () => {
-    const { definition, terrain } = await loadDreamContent();
-    const mirador = definition.pistes.find((p) => p.id === 'piste-dream-mirador')!;
-    expect(mirador.width).toBe(30);
-    for (const [x] of mirador.centerline.map((pt) => [pt.x] as const)) {
-      expect(x).toBeGreaterThan(520);
-    }
-    terrain.dispose();
-    await expectNeutralDescent('piste-dream-mirador', miradorCenterX);
-  });
+  it(
+    'neutral descent rides the real PINGUINO-ZORROS trace end to end',
+    { timeout: 120_000 },
+    async () => {
+      const { definition, terrain } = await loadDreamContent();
+      const pinguino = definition.pistes.find((p) => p.id === 'piste-dream-pinguino')!;
+      expect(pinguino.width).toBe(28);
+      // The transplanted trace keeps the real Pinguino proportions: ~3.6 km of
+      // fall line between the rescaled waypoints (surface query, not formula).
+      const head = pinguino.centerline[0]!;
+      const tail = pinguino.centerline[pinguino.centerline.length - 1]!;
+      expect(terrain.groundYAt(head.x, head.z) - terrain.groundYAt(tail.x, tail.z)).toBeGreaterThan(
+        1000,
+      );
+      terrain.dispose();
+      await expectNeutralDescent('piste-dream-pinguino', pinguinoCenterX);
+    },
+  );
+
+  it(
+    'ZORROS (PISTE_82) descends west of the Pinguino haul rope',
+    { timeout: 120_000 },
+    async () => {
+      const { definition, terrain } = await loadDreamContent();
+      const zorros = definition.pistes.find((p) => p.id === 'piste-dream-zorros')!;
+      expect(zorros.width).toBe(26);
+      for (const [x] of zorros.centerline.map((pt) => [pt.x] as const)) {
+        expect(x).toBeLessThan(-466);
+      }
+      terrain.dispose();
+      await expectNeutralDescent('piste-dream-zorros', zorrosCenterX);
+    },
+  );
+
+  it(
+    'MIRADOR (PISTE_80) descends the east flank clear of the village',
+    { timeout: 120_000 },
+    async () => {
+      const { definition, terrain } = await loadDreamContent();
+      const mirador = definition.pistes.find((p) => p.id === 'piste-dream-mirador')!;
+      expect(mirador.width).toBe(30);
+      for (const [x] of mirador.centerline.map((pt) => [pt.x] as const)) {
+        expect(x).toBeGreaterThan(520);
+      }
+      terrain.dispose();
+      await expectNeutralDescent('piste-dream-mirador', miradorCenterX);
+    },
+  );
 
   it('keeps the base village pad flat under the village seats', { timeout: 120_000 }, async () => {
     const { terrain } = await loadDreamContent();
     for (const [x, z] of [
-      [-320, -4400], [90, -4350], [-130, -4430], [-285, -4475],
-      [150, -4328], [-410, -4400], [0, -4450],
+      [-320, -4400],
+      [90, -4350],
+      [-130, -4430],
+      [-285, -4475],
+      [150, -4328],
+      [-410, -4400],
+      [0, -4450],
     ] as const) {
       expect(Math.abs(terrain.groundYAt(x, z) - 150)).toBeLessThan(0.6);
     }

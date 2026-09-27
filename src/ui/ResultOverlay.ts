@@ -1,5 +1,8 @@
 import type { CompletedRun } from '../simulation/runs/RunSystem';
+import type { RunResult } from '../simulation/game/GameSession';
 import { formatKm, formatRunTime } from './format';
+
+const MEDAL_LABEL = { gold: '🥇 GOLD', silver: '🥈 SILVER', bronze: '🥉 BRONZE' } as const;
 
 /**
  * Non-blocking run result (P7 §13): freezes and shows the stats of the run
@@ -31,12 +34,28 @@ export class ResultOverlay {
     return this.root.style.display !== 'none';
   }
 
-  show(run: CompletedRun): void {
+  show(run: CompletedRun, result?: RunResult): void {
     const s = run.stats;
     const carvePct = s.timeSec > 0 ? Math.round((s.cleanCarveSec / s.timeSec) * 100) : 0;
+    const title = result?.piste ? escapeHtml(result.piste.name) : `RUN COMPLETE · #${run.index}`;
+    const medal = result?.medal ? MEDAL_LABEL[result.medal] : result?.piste ? 'NO MEDAL' : '';
+    const best =
+      result?.bestSec != null
+        ? `${result.newRecord ? '★ NEW RECORD · ' : 'Best '}${formatRunTime(result.bestSec)}`
+        : '';
     this.root.innerHTML = `
       <div class="result-panel">
-        <h2>RUN COMPLETE · #${run.index}</h2>
+        <h2>${title}</h2>
+        ${
+          result?.piste
+            ? `<div class="result-hero">
+                 <div class="result-time">${formatRunTime(s.timeSec)}</div>
+                 <div class="result-medal medal-${result.medal ?? 'none'}">${medal}</div>
+                 <div class="result-best">${best}</div>
+                 <div class="result-score">Run score <strong>+${result.runScore.toLocaleString('en-US')}</strong></div>
+               </div>`
+            : ''
+        }
         <div class="result-grid">
           <div class="result-item"><span class="result-label">Time</span><span class="result-value">${formatRunTime(s.timeSec)}</span></div>
           <div class="result-item"><span class="result-label">Distance</span><span class="result-value">${formatKm(s.distanceM)}</span></div>
@@ -51,7 +70,7 @@ export class ResultOverlay {
           <span class="result-label">ROUTE</span>
           <span class="result-route-chain">${escapeHtml(run.routeDescription)}</span>
         </div>
-        <button class="result-close" type="button">Continue (Enter)</button>
+        <button class="result-close" type="button">Keep riding (Enter)</button>
       </div>
     `;
     this.root.querySelector('.result-close')?.addEventListener('click', () => {

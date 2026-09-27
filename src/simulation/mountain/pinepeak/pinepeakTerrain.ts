@@ -186,7 +186,7 @@ function smoothArray(values: Float64Array, radius: number, passes: number): void
 // ---------------------------------------------------------------------------
 
 const SAMPLE_STEP_M = 4;
-const SHOULDER_M = 30;
+const SHOULDER_M = 46;
 /** Minimum groomed fall-line drop (m per m) — no flats that trap a rider. */
 const MIN_GRADE = 0.045;
 /** Steepest groomed pitch per difficulty (deg) — the challenge ladder. */
@@ -270,7 +270,19 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
   });
   for (const connector of CONNECTORS) {
     const samples = sampleCurve(connector.points, SAMPLE_STEP_M);
-    const endY = sample(samples[samples.length - 1]!.x, samples[samples.length - 1]!.z);
+    // The cat-track lands ON the piste: pin its end to the groomed height.
+    const end = samples[samples.length - 1]!;
+    let endY = sample(end.x, end.z);
+    let bestD = Infinity;
+    for (const c of corridors) {
+      c.samples.forEach((p, i) => {
+        const d = Math.hypot(p.x - end.x, p.z - end.z);
+        if (d < bestD) {
+          bestD = d;
+          endY = profileAt(c, i, end.x, end.z);
+        }
+      });
+    }
     const profile = groomedProfile(samples, sample, anchorY[connector.from], endY, Math.tan(0.35));
     corridors.push({ pisteIndex: -1, samples, profile, halfWidth: connector.width / 2 });
   }
@@ -310,8 +322,14 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
       const d = bestD[k]!;
       if (d > reach) continue;
       const i = bestIdx[k]!;
-      const w = 1 - smoothstep(corridor.halfWidth, reach, d);
-      sumWT[k] = sumWT[k]! + w * corridor.profile[i]!;
+      // Pistes stamp first; a cat-track yields wherever a piste already rules.
+      const yieldTo = corridor.pisteIndex < 0 ? 1 - maxW[k]! : 1;
+      const w = (1 - smoothstep(corridor.halfWidth, reach, d)) * yieldTo;
+      if (w <= 0) continue;
+      const cx = grid.originX + (k % cols) * cellSize;
+      const cz = grid.originZ + Math.floor(k / cols) * cellSize;
+      const target = profileAt(corridor, i, cx, cz);
+      sumWT[k] = sumWT[k]! + w * target;
       sumW[k] = sumW[k]! + w;
       if (w > maxW[k]!) maxW[k] = w;
       const g = 1 - smoothstep(corridor.halfWidth - 1, corridor.halfWidth + 5, d);
@@ -369,6 +387,36 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
   };
 }
 
+/**
+ * Groomed height for a point near sample i: projected onto the adjacent
+ * segment and interpolated — nearest-sample lookup would stair-step the
+ * piste (≈1 m risers every 4 m on a red).
+ */
+function profileAt(corridor: Corridor, i: number, x: number, z: number): number {
+  const s = corridor.samples;
+  const p = corridor.profile;
+  const project = (a: number, b: number): number | null => {
+    const ax = s[a]!.x;
+    const az = s[a]!.z;
+    const dx = s[b]!.x - ax;
+    const dz = s[b]!.z - az;
+    const len2 = dx * dx + dz * dz;
+    if (len2 < 1e-9) return null;
+    const t = ((x - ax) * dx + (z - az) * dz) / len2;
+    if (t < 0 || t > 1) return null;
+    return p[a]! + (p[b]! - p[a]!) * t;
+  };
+  if (i + 1 < s.length) {
+    const ahead = project(i, i + 1);
+    if (ahead !== null) return ahead;
+  }
+  if (i > 0) {
+    const behind = project(i - 1, i);
+    if (behind !== null) return behind;
+  }
+  return p[i]!;
+}
+
 /** Smoothed, monotone-descending groomed profile pinned to its anchors. */
 function groomedProfile(
   samples: readonly XZ[],
@@ -422,8 +470,40 @@ function groomedProfile(
       profile[i] = Math.min(hi, Math.max(lo, profile[i]!));
     }
   }
-  smoothArray(profile, 2, 2);
+  smoothArray(profile, 3, 3);
+  limitConvexCurvature(profile, samples);
+  // Re-assert the gentle floor after the crest cuts (lowering only).
+  for (let i = 1; i < n - 1; i++) {
+    profile[i] = Math.min(profile[i]!, profile[i - 1]! - MIN_GRADE * ds[i]! * 0.5);
+  }
   return profile;
+}
+
+/**
+ * Groomed crests never launch a rider: the convex (steepening) curvature of
+ * the fall line is capped so a rider at LAUNCH_SAFE_SPEED stays in contact
+ * (v²·κ < g). Crest points are cut down onto the capped arc; compressions
+ * (concave) are left alone — they only load the legs.
+ */
+const LAUNCH_SAFE_SPEED_MS = 24;
+const MAX_CONVEX_CURVATURE = (9.81 / (LAUNCH_SAFE_SPEED_MS * LAUNCH_SAFE_SPEED_MS)) * 0.8;
+
+function limitConvexCurvature(profile: Float64Array, samples: readonly XZ[]): void {
+  const n = profile.length;
+  for (let iter = 0; iter < 400; iter++) {
+    let changed = false;
+    for (let i = 1; i < n - 1; i++) {
+      const d0 = Math.hypot(samples[i]!.x - samples[i - 1]!.x, samples[i]!.z - samples[i - 1]!.z);
+      const d1 = Math.hypot(samples[i + 1]!.x - samples[i]!.x, samples[i + 1]!.z - samples[i]!.z);
+      const chord = (profile[i - 1]! * d1 + profile[i + 1]! * d0) / (d0 + d1);
+      const cap = chord + MAX_CONVEX_CURVATURE * 0.5 * d0 * d1;
+      if (profile[i]! > cap + 1e-4) {
+        profile[i] = cap;
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
 }
 
 /** Flattens a disc to `y`, blending back to the terrain by `outer`. */

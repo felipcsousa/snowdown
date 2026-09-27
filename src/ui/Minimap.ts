@@ -8,10 +8,21 @@ export interface MinimapPlayer {
 export interface MinimapPath {
   id: string;
   points: Array<{ x: number; z: number }>;
+  /** Stroke color (trail-map difficulty); defaults by kind. */
+  color?: string;
 }
 
-const WIDTH = 220;
-const HEIGHT = 160;
+/** Static trail-map landmarks drawn under the paths. */
+export interface MinimapLandmark {
+  kind: 'lake' | 'village';
+  x: number;
+  z: number;
+  rx: number;
+  rz: number;
+}
+
+const WIDTH = 230;
+const HEIGHT = 190;
 const MARGIN = 14;
 const REDRAW_DISTANCE = 0.5;
 const REDRAW_INTERVAL_MS = 250;
@@ -27,6 +38,7 @@ export class Minimap {
   private bounds = { minX: -1, maxX: 1, minZ: -1, maxZ: 1 };
   private lastDrawn: { x: number; z: number } | null = null;
   private lastDrawMs = -Infinity;
+  private landmarks: MinimapLandmark[] = [];
 
   constructor(container: HTMLElement) {
     this.root = document.createElement('div');
@@ -43,7 +55,9 @@ export class Minimap {
 
   update(player: MinimapPlayer, pistes: MinimapPath[], lifts: MinimapPath[]): void {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const moved = !this.lastDrawn || Math.hypot(player.x - this.lastDrawn.x, player.z - this.lastDrawn.z) > REDRAW_DISTANCE;
+    const moved =
+      !this.lastDrawn ||
+      Math.hypot(player.x - this.lastDrawn.x, player.z - this.lastDrawn.z) > REDRAW_DISTANCE;
     if (!moved && now - this.lastDrawMs < REDRAW_INTERVAL_MS) return;
 
     this.player = player;
@@ -55,32 +69,60 @@ export class Minimap {
     this.lastDrawMs = now;
   }
 
+  setLandmarks(landmarks: MinimapLandmark[]): void {
+    this.landmarks = landmarks;
+  }
+
   dispose(): void {
     this.root.remove();
   }
 
   private recomputeBounds(): void {
-    const points = [...this.pistes.flatMap((path) => path.points), ...this.lifts.flatMap((path) => path.points)];
+    const points = [
+      ...this.pistes.flatMap((path) => path.points),
+      ...this.lifts.flatMap((path) => path.points),
+    ];
     if (points.length === 0) {
-      this.bounds = { minX: this.player.x - 1, maxX: this.player.x + 1, minZ: this.player.z - 1, maxZ: this.player.z + 1 };
+      this.bounds = {
+        minX: this.player.x - 1,
+        maxX: this.player.x + 1,
+        minZ: this.player.z - 1,
+        maxZ: this.player.z + 1,
+      };
       return;
     }
     let minX = Math.min(...points.map((point) => point.x));
     let maxX = Math.max(...points.map((point) => point.x));
     let minZ = Math.min(...points.map((point) => point.z));
     let maxZ = Math.max(...points.map((point) => point.z));
-    if (maxX === minX) { minX -= 1; maxX += 1; }
-    if (maxZ === minZ) { minZ -= 1; maxZ += 1; }
+    if (maxX === minX) {
+      minX -= 1;
+      maxX += 1;
+    }
+    if (maxZ === minZ) {
+      minZ -= 1;
+      maxZ += 1;
+    }
     this.bounds = { minX, maxX, minZ, maxZ };
   }
 
   private map(x: number, z: number): { x: number; y: number } {
     const width = WIDTH - MARGIN * 2;
     const height = HEIGHT - MARGIN * 2;
-    const scale = Math.min(width / (this.bounds.maxX - this.bounds.minX), height / (this.bounds.maxZ - this.bounds.minZ));
+    const scale = Math.min(
+      width / (this.bounds.maxX - this.bounds.minX),
+      height / (this.bounds.maxZ - this.bounds.minZ),
+    );
     return {
-      x: MARGIN + (x - this.bounds.minX) * scale + (width - (this.bounds.maxX - this.bounds.minX) * scale) / 2,
-      y: HEIGHT - MARGIN - (z - this.bounds.minZ) * scale - (height - (this.bounds.maxZ - this.bounds.minZ) * scale) / 2,
+      x:
+        MARGIN +
+        (x - this.bounds.minX) * scale +
+        (width - (this.bounds.maxX - this.bounds.minX) * scale) / 2,
+      y:
+        HEIGHT -
+        MARGIN -
+        (z - this.bounds.minZ) * scale -
+        (height - (this.bounds.maxZ - this.bounds.minZ) * scale) / 2,
     };
   }
 
@@ -88,30 +130,54 @@ export class Minimap {
     const ctx = this.context;
     if (!ctx) return;
     ctx.clearRect(0, 0, WIDTH, HEIGHT);
-    ctx.fillStyle = 'rgba(10, 14, 20, 0.55)';
+    const bg = ctx.createLinearGradient(0, 0, 0, HEIGHT);
+    bg.addColorStop(0, 'rgba(236, 244, 252, 0.92)');
+    bg.addColorStop(1, 'rgba(214, 228, 244, 0.92)');
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    for (const lift of this.lifts) this.drawPath(ctx, lift.points, '#9aa8b5', 1);
-    for (const piste of this.pistes) this.drawPath(ctx, piste.points, '#55a9e6', 3);
+    for (const mark of this.landmarks) {
+      const c = this.map(mark.x, mark.z);
+      const e = this.map(mark.x + mark.rx, mark.z + mark.rz);
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, Math.abs(e.x - c.x), Math.abs(e.y - c.y), 0, 0, Math.PI * 2);
+      ctx.fillStyle =
+        mark.kind === 'lake' ? 'rgba(120, 190, 240, 0.85)' : 'rgba(150, 110, 80, 0.35)';
+      ctx.fill();
+    }
+    for (const piste of this.pistes) this.drawPath(ctx, piste.points, 'rgba(255,255,255,0.95)', 6);
+    for (const piste of this.pistes)
+      this.drawPath(ctx, piste.points, piste.color ?? '#55a9e6', 3.5);
+    ctx.setLineDash([4, 3]);
+    for (const lift of this.lifts) this.drawPath(ctx, lift.points, lift.color ?? '#d9302a', 1.6);
+    ctx.setLineDash([]);
 
     const rider = this.map(this.player.x, this.player.z);
     ctx.save();
     ctx.translate(rider.x, rider.y);
     // Heading uses atan2(vx, -vz): north is canvas up, so rotate by heading.
     ctx.rotate(this.player.heading);
-    ctx.fillStyle = '#ff922b';
+    ctx.fillStyle = '#ff5a14';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(0, -6);
-    ctx.lineTo(4, 5);
-    ctx.lineTo(0, 3);
-    ctx.lineTo(-4, 5);
+    ctx.moveTo(0, -8);
+    ctx.lineTo(6, 7);
+    ctx.lineTo(0, 4);
+    ctx.lineTo(-6, 7);
     ctx.closePath();
+    ctx.stroke();
     ctx.fill();
     ctx.restore();
   }
 
-  private drawPath(ctx: CanvasRenderingContext2D, points: Array<{ x: number; z: number }>, color: string, width: number): void {
+  private drawPath(
+    ctx: CanvasRenderingContext2D,
+    points: Array<{ x: number; z: number }>,
+    color: string,
+    width: number,
+  ): void {
     if (points.length === 0) return;
     ctx.strokeStyle = color;
     ctx.lineWidth = width;

@@ -75,7 +75,7 @@ export const PISTES: PisteLayout[] = [
     width: 46,
     from: 'summit',
     to: 'village',
-    medals: [78, 92, 115],
+    medals: [68, 80, 98],
     points: [
       { x: -24, z: 812 },
       px(722, 150),
@@ -100,7 +100,7 @@ export const PISTES: PisteLayout[] = [
     width: 44,
     from: 'summit',
     to: 'pine-base',
-    medals: [70, 84, 105],
+    medals: [78, 90, 110],
     points: [
       { x: -66, z: 832 },
       px(652, 118),
@@ -123,7 +123,7 @@ export const PISTES: PisteLayout[] = [
     width: 38,
     from: 'summit',
     to: 'ridge-base',
-    medals: [52, 63, 80],
+    medals: [62, 72, 90],
     points: [
       { x: 44, z: 822 },
       px(790, 118),
@@ -146,7 +146,7 @@ export const PISTES: PisteLayout[] = [
     width: 42,
     from: 'pine-base',
     to: 'village',
-    medals: [62, 75, 95],
+    medals: [60, 70, 86],
     points: [
       px(372, 582),
       px(420, 612),
@@ -165,7 +165,7 @@ export const PISTES: PisteLayout[] = [
     width: 44,
     from: 'ridge-base',
     to: 'village',
-    medals: [48, 58, 74],
+    medals: [60, 70, 86],
     points: [
       px(1118, 568),
       px(1102, 612),

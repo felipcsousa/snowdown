@@ -44,8 +44,17 @@ export interface LiftChairView {
 export interface WorldVisuals {
   readonly root: THREE.Object3D;
   readonly lifts: ReadonlyMap<string, LiftChairView>;
-  readonly bounds: { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number };
+  readonly bounds: {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    minZ: number;
+    maxZ: number;
+  };
   update?(camera: THREE.Camera): void;
+  /** Hides collected pickups (game layer owns the collected set). */
+  setCollectedTokens?(ids: ReadonlySet<number>): void;
   dispose(): void;
 }
 
@@ -188,7 +197,12 @@ export class Renderer {
       player.controlAuthority,
       input,
     );
-    this.avatar.setSkinnedMotion(Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z));
+    // Trick spin (presentation of the TrickSystem state): rotate about the
+    // board-up axis; the physical board yaw is untouched.
+    if (player.trickSpinRad !== 0) this.avatar.object.rotateY(-player.trickSpinRad);
+    this.avatar.setSkinnedMotion(
+      Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z),
+    );
     this.avatar.updateSkinned(frameDeltaSec);
     this.updateSun(this.interpolated);
     this.camera.update(
@@ -237,6 +251,11 @@ export class Renderer {
     this.gl.render(this.scene, camera);
   }
 
+  /** Forwards the collected-token set to the world visuals (if any). */
+  setCollectedTokens(ids: ReadonlySet<number>): void {
+    this.world?.setCollectedTokens?.(ids);
+  }
+
   /** Camera currently rendering the frame (chase or F5 overview) — diagnostics
    *  only (P12.5 motion audit; the HUD camera row reads cameraInfo). */
   get activeCamera(): THREE.PerspectiveCamera {
@@ -249,7 +268,10 @@ export class Renderer {
   }
 
   /** Swaps the primitive rider for the loaded GLB character (low-poly pass). */
-  setCharacterModel(model: THREE.Object3D, opts?: { preStanced?: boolean; skinned?: boolean }): void {
+  setCharacterModel(
+    model: THREE.Object3D,
+    opts?: { preStanced?: boolean; skinned?: boolean },
+  ): void {
     if (opts?.skinned) {
       this.avatar.attachSkinnedModel(model);
     } else {
@@ -326,7 +348,12 @@ export class Renderer {
     this.debugView = new MountainDebugView(definition);
     this.scene.add(this.debugView.group);
     const b = world.bounds;
-    this.cloudSea = addCumulusField(this.scene, b.maxY, (b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2);
+    this.cloudSea = addCumulusField(
+      this.scene,
+      b.maxY,
+      (b.minX + b.maxX) / 2,
+      (b.minZ + b.maxZ) / 2,
+    );
     this.overviewCamera = this.buildOverviewCamera(b);
   }
 

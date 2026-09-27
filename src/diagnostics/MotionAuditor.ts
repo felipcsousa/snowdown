@@ -79,7 +79,13 @@ export interface MotionAuditReport {
     playerDistanceP95M: number;
     fovMeanDeg: number;
   };
-  frame: { fpsMean: number; msP50: number; msP95: number; msP99: number; stepsPerFrameMean: number };
+  frame: {
+    fpsMean: number;
+    msP50: number;
+    msP95: number;
+    msP99: number;
+    stepsPerFrameMean: number;
+  };
   groundedFraction: number;
   discontinuities: number;
   refObject: {
@@ -203,7 +209,12 @@ export class MotionAuditor {
     const dirZ = -Math.cos(heading);
     const x = p.x + dirX * distM - dirZ * lateralM;
     const z = p.z + dirZ * distM + dirX * lateralM;
-    const hit = physics.raycast({ x, y: p.y + 200, z }, { x: 0, y: -1, z: 0 }, 600, simulation.playerBody);
+    const hit = physics.raycast(
+      { x, y: p.y + 200, z },
+      { x: 0, y: -1, z: 0 },
+      600,
+      simulation.playerBody,
+    );
     const y = hit ? p.y + 200 - hit.distance : p.y;
     this.refPoint = { x, y, z, dirX, dirZ };
     this.refLeftFov = false;
@@ -419,7 +430,8 @@ export class MotionAuditor {
       sample.refScreenX = ndc.x;
       sample.refScreenY = ndc.y;
       const top = this.project(cam, ref.x, ref.y + 2.5, ref.z);
-      sample.refNdcH = Number.isFinite(top.y) && Number.isFinite(ndc.y) ? Math.abs(top.y - ndc.y) : NaN;
+      sample.refNdcH =
+        Number.isFinite(top.y) && Number.isFinite(ndc.y) ? Math.abs(top.y - ndc.y) : NaN;
       if (!this.refLeftFov && Number.isFinite(ndc.x)) {
         if (Math.abs(ndc.x) > 1.05 || Math.abs(ndc.y) > 1.05 || ndc.z > 1) this.refLeftFov = true;
       }
@@ -430,7 +442,12 @@ export class MotionAuditor {
     this.updatePanel();
   }
 
-  private project(cam: THREE.PerspectiveCamera, x: number, y: number, z: number): {
+  private project(
+    cam: THREE.PerspectiveCamera,
+    x: number,
+    y: number,
+    z: number,
+  ): {
     x: number;
     y: number;
     z: number;
@@ -469,14 +486,16 @@ export class MotionAuditor {
       const a = win[0]!;
       const b = win[win.length - 1]!;
       const dtR = b.tReal - a.tReal;
-      if (dtR > 0.3) ratio = (((b.tick - a.tick) * FIXED_DT) / dtR);
+      if (dtR > 0.3) ratio = ((b.tick - a.tick) * FIXED_DT) / dtR;
     }
-    const frameList = this.rolling(120).map((s) => s.frameMs).sort((x, y) => x - y);
+    const frameList = this.rolling(120)
+      .map((s) => s.frameMs)
+      .sort((x, y) => x - y);
 
     const camDist = Math.hypot(last.camX - last.x, last.camZ - last.z);
     const lines = [
       `P12.5 MOTION AUDIT${this.recorder ? '  ● REC' : ''}`,
-      `t_real ${((last.tReal - this.t0Real)).toFixed(2)}s  t_sim ${(last.tick * FIXED_DT).toFixed(2)}s  ratio ${ratio.toFixed(3)}`,
+      `t_real ${(last.tReal - this.t0Real).toFixed(2)}s  t_sim ${(last.tick * FIXED_DT).toFixed(2)}s  ratio ${ratio.toFixed(3)}`,
       `HUD ${hudKmh.toFixed(1)} km/h · pos-der(real) ${posKmh.toFixed(1)} · cam ${camKmh.toFixed(1)}`,
       `cam-player ${camDist.toFixed(2)} m · fov ${last.fov.toFixed(1)}° · steps ${last.steps}`,
       `frame p50 ${percentile(frameList, 50).toFixed(1)}ms · p95 ${percentile(frameList, 95).toFixed(1)}ms`,
@@ -486,7 +505,9 @@ export class MotionAuditor {
       Number.isFinite(last.refScreenX)
         ? `REF screen x ${last.refScreenX.toFixed(2)} y ${last.refScreenY.toFixed(2)} · h ${last.refNdcH.toFixed(3)} ndc${this.refLeftFov ? ' · LEFT FOV' : ''}`
         : '',
-      this.cruiseMs !== null ? `cruise ${(this.cruiseMs * 3.6).toFixed(0)} km/h @ ${((this.cruiseHeadingRad * 180) / Math.PI).toFixed(0)}°` : 'cruise off',
+      this.cruiseMs !== null
+        ? `cruise ${(this.cruiseMs * 3.6).toFixed(0)} km/h @ ${((this.cruiseHeadingRad * 180) / Math.PI).toFixed(0)}°`
+        : 'cruise off',
       this.throttleFps !== null ? `throttle ${this.throttleFps} fps` : 'throttle off',
     ];
     for (let i = 0; i < this.panelLines.length; i++) {
@@ -555,7 +576,15 @@ export class MotionAuditor {
 
     // Reference object: closest-approach stats over the window.
     let refObject: MotionAuditReport['refObject'] = null;
-    let refBest: { long: number; lat: number; dist: number; sx: number; sy: number; ndcH: number; t: number } | null = null;
+    let refBest: {
+      long: number;
+      lat: number;
+      dist: number;
+      sx: number;
+      sy: number;
+      ndcH: number;
+      t: number;
+    } | null = null;
     let refFirst: { long: number; t: number } | null = null;
     let refLast: { long: number; t: number } | null = null;
     for (const s of windowSamples) {
@@ -580,7 +609,8 @@ export class MotionAuditor {
         initialLongM: refFirst.long,
         minLongM: refBest.long,
         timeToMinSec: refBest.t - refFirst.t,
-        approachSpeedMs: dt > 0 ? (refFirst.long - refBest.long) / Math.max(refBest.t - refFirst.t, 1e-6) : NaN,
+        approachSpeedMs:
+          dt > 0 ? (refFirst.long - refBest.long) / Math.max(refBest.t - refFirst.t, 1e-6) : NaN,
         lateralM: refBest.lat,
         screenXAtMin: refBest.sx,
         screenYAtMin: refBest.sy,

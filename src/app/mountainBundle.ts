@@ -1,6 +1,8 @@
 import type { MountainDefinition } from '../simulation/mountain/MountainDefinition';
 import type { WorldSetup } from '../simulation/Simulation';
 import type { Renderer } from '../render/Renderer';
+import type { PisteInfo, TokenInfo } from '../simulation/game/GameSession';
+import type { MinimapLandmark } from '../ui/Minimap';
 
 /**
  * One playable mountain behind a single interface (P12.1 arch review C1 /
@@ -21,4 +23,13 @@ export interface MountainBundle {
    * counts from the live LiftSystem.
    */
   attach(renderer: Renderer, chairCountOf: (liftId: string) => number): void;
+  /** Game-layer content (medal targets, pickups, map landmarks) — optional:
+   *  fixture mountains ride without scoring. */
+  readonly game?: {
+    pistes: PisteInfo[];
+    tokens: TokenInfo[];
+    landmarks: MinimapLandmark[];
+    /** Trail-map altitude of world y = 0 and metres per world metre. */
+    altitude: { baseM: number; scale: number };
+  };
 }

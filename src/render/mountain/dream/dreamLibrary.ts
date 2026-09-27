@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import type { Group as ThreeGroup } from 'three';
-import { BASE_PAD, dreamCenterX, dreamGroomWeight, dreamHash } from '../../../simulation/mountain/dream/dreamMountain';
+import {
+  BASE_PAD,
+  dreamCenterX,
+  dreamGroomWeight,
+  dreamHash,
+} from '../../../simulation/mountain/dream/dreamMountain';
 
 /**
  * Instantiates the Blender-authored dream asset library (r9 hybrid pipeline)
@@ -14,12 +19,25 @@ import { BASE_PAD, dreamCenterX, dreamGroomWeight, dreamHash } from '../../../si
  * piste furniture only (fences, markers, pines, net).
  */
 
-const VARIANTS = ['VILLAGE_A', 'VILLAGE_B', 'VILLAGE_C', 'VILLAGE_D', 'VILLAGE_E', 'VILLAGE_F'] as const;
+const VARIANTS = [
+  'VILLAGE_A',
+  'VILLAGE_B',
+  'VILLAGE_C',
+  'VILLAGE_D',
+  'VILLAGE_E',
+  'VILLAGE_F',
+] as const;
 const PINES = ['PINE_A', 'PINE_B', 'PINE_C'] as const;
 
 export type DreamSurfaceY = (x: number, z: number) => number;
 
-interface PinePlacement { x: number; y: number; z: number; yaw: number; scale: number }
+interface PinePlacement {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  scale: number;
+}
 
 /** Conifer shoulder clusters (deterministic, groom-filtered). */
 function pinePlacements(surfaceY: DreamSurfaceY): PinePlacement[] {
@@ -27,8 +45,14 @@ function pinePlacements(surfaceY: DreamSurfaceY): PinePlacement[] {
   // r40: doubled cluster counts (28-30 -> 56-60) — the reference slopes are
   // densely forested right up to the groom edge.
   const clusters: ReadonlyArray<readonly [number, number, number]> = [
-    [-1, -700, 60], [1, -700, 60], [-1, -1400, 60], [1, -1400, 60],
-    [-1, -2100, 60], [1, -2100, 60], [-1, -2800, 60], [1, -3500, 60],
+    [-1, -700, 60],
+    [1, -700, 60],
+    [-1, -1400, 60],
+    [1, -1400, 60],
+    [-1, -2100, 60],
+    [1, -2100, 60],
+    [-1, -2800, 60],
+    [1, -3500, 60],
     [1, -1250, 56],
   ];
   for (let c = 0; c < clusters.length; c++) {
@@ -36,12 +60,20 @@ function pinePlacements(surfaceY: DreamSurfaceY): PinePlacement[] {
     const centerOffset = 34 + dreamHash(c * 19.3, zCenter) * 46;
     for (let j = 0; j < clusterCount; j++) {
       const key = c * 100 + j;
-      const z = zCenter + ((dreamHash(key * 3.7, 7.3) + dreamHash(key * 5.1, 11.7) + dreamHash(key * 6.9, 17.2)) - 1.5) * 115;
-      const offset = centerOffset + (dreamHash(key * 1.3, 2.9) + dreamHash(key * 2.1, 4.7) - 1) * 20;
+      const z =
+        zCenter +
+        (dreamHash(key * 3.7, 7.3) +
+          dreamHash(key * 5.1, 11.7) +
+          dreamHash(key * 6.9, 17.2) -
+          1.5) *
+          115;
+      const offset =
+        centerOffset + (dreamHash(key * 1.3, 2.9) + dreamHash(key * 2.1, 4.7) - 1) * 20;
       const x = dreamCenterX(z) + side * offset;
       if (dreamGroomWeight(x, z) > 0.05) continue;
       placements.push({
-        x, z,
+        x,
+        z,
         y: surfaceY(x, z),
         yaw: dreamHash(key, key * 2.2) * Math.PI * 2,
         scale: 0.75 + dreamHash(key * 9.4, 3.1) * 0.9,
@@ -70,7 +102,8 @@ export function buildDreamDressing(library: ThreeGroup, surfaceY: DreamSurfaceY)
     const slot = Math.floor(i / 2);
     const z = -4270 - slot * 16 + (dreamHash(i * 3.1, 7.7) - 0.5) * 8;
     const x = BASE_PAD.xCenter + (row === 0 ? -260 : 150) + (dreamHash(i * 1.7, 5.3) - 0.5) * 60;
-    const variant = VARIANTS[Math.floor(dreamHash(i * 2.9, 11.1) * VARIANTS.length) % VARIANTS.length]!;
+    const variant =
+      VARIANTS[Math.floor(dreamHash(i * 2.9, 11.1) * VARIANTS.length) % VARIANTS.length]!;
     const house = template(variant).clone();
     house.scale.setScalar(1.2 + dreamHash(i * 4.7, 13.3) * 0.25);
     house.rotation.y = Math.PI / 2 + (dreamHash(x, z) - 0.5) * 0.5;

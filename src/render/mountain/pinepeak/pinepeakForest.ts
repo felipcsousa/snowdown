@@ -30,6 +30,7 @@ export interface TreeInstance {
 const GREEN = new THREE.Color(0x1d4634);
 const GREEN_LIGHT = new THREE.Color(0x2c5e43);
 const SNOW = new THREE.Color(0xf2f6fb);
+const FAR_GREEN = new THREE.Color(0x173a2b);
 const TRUNK = new THREE.Color(0x5b3f2c);
 
 function paint(
@@ -80,9 +81,9 @@ export function makePineGeometry(): THREE.BufferGeometry {
 
 /** Distant impostor: one cone, snowy tip. */
 function makeFarPineGeometry(): THREE.BufferGeometry {
-  const cone = new THREE.ConeGeometry(2.6, 8.4, 6, 1, true);
-  cone.translate(0, 4.2 + 0.8, 0);
-  const g = paint(cone, (y) => (y > 7.2 ? SNOW : GREEN));
+  const cone = new THREE.ConeGeometry(2.8, 9, 6, 1, true);
+  cone.translate(0, 4.5 + 0.6, 0);
+  const g = paint(cone, (y) => (y > 8.4 ? SNOW : FAR_GREEN));
   g.computeVertexNormals();
   return g;
 }
@@ -170,7 +171,7 @@ export function placeTrees(
           baseHeight(x, z + 8) - baseHeight(x, z - 8),
         ) / 16;
       const stand = fbm(x / 420, z / 420, 3, 91);
-      let density = smoothstep(-0.3, 0.15, stand);
+      let density = smoothstep(-0.05, 0.35, stand);
       density *= 1 - smoothstep(380, 560, y + stand * 80);
       density *= 1 - smoothstep(0.5, 0.75, slope);
       if (hash01(c, r, 17) > density * 0.85) continue;

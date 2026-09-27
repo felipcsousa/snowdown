@@ -22,7 +22,14 @@ function makeContext(overrides: Partial<HudViewContext> = {}): HudViewContext {
   const state = createSimulationState({ x: 0, y: 500, z: -2 });
   return {
     state,
-    session: { runs: [], liftsTaken: [], totalDistance: 0, totalVertical: 0, totalAirTime: 0, totalFalls: 0 },
+    session: {
+      runs: [],
+      liftsTaken: [],
+      totalDistance: 0,
+      totalVertical: 0,
+      totalAirTime: 0,
+      totalFalls: 0,
+    },
     perf: { fps: 120, frameMsAvg: 8.3, frameMsMax: 12.5, lastSimSteps: 1, lastSimMs: 0.4 },
     clock: { alpha: 0.5, accumulatorSec: FIXED_DT / 2 },
     controlMode: 'simple',
@@ -115,11 +122,13 @@ describe('hudViewModel — piste line e edge label', () => {
   });
 
   it('edgeLabel: deslizando reto = GLIDE; edge alto limpo não é skid', () => {
-    expect(edgeLabelOf({
-      grounded: true,
-      velocity: { x: 0, y: 0, z: 12 },
-      board: { edgeAngleDeg: 5, slipAngleDeg: 2, skidRatio: 0.1 },
-    }).label).toBe('GLIDE');
+    expect(
+      edgeLabelOf({
+        grounded: true,
+        velocity: { x: 0, y: 0, z: 12 },
+        board: { edgeAngleDeg: 5, slipAngleDeg: 2, skidRatio: 0.1 },
+      }).label,
+    ).toBe('GLIDE');
   });
 });
 
@@ -127,9 +136,7 @@ describe('hudViewModel — debug rows', () => {
   it('produz as linhas estáveis (labels-chave presentes, ordem preservada)', () => {
     const rows = buildDebugRows(makeContext());
     const labels = rows.map((row) => row.label);
-    for (const expected of [
-      'FPS', 'TICK', 'RUN', 'TRANSPORT', 'SESSION', 'SPEED', 'RENDER',
-    ]) {
+    for (const expected of ['FPS', 'TICK', 'RUN', 'TRANSPORT', 'SESSION', 'SPEED', 'RENDER']) {
       expect(labels).toContain(expected);
     }
     expect(rows[0]).toEqual({ label: 'FPS', value: '120' });

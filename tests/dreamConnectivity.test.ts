@@ -58,7 +58,10 @@ describe('P12.2 Fase B — grafo de conectividade do resort', () => {
         // leg descends overall (lane channels sit above their flanks).
         const skateable = edge.maxUphillDeg <= 4.0001;
         const carried = edge.avgGradeDeg > 0 && edge.maxUphillDeg <= 15.0001;
-        expect(skateable || carried, `${edge.from}→${edge.to} (up=${edge.maxUphillDeg.toFixed(1)}°)`).toBe(true);
+        expect(
+          skateable || carried,
+          `${edge.from}→${edge.to} (up=${edge.maxUphillDeg.toFixed(1)}°)`,
+        ).toBe(true);
       } else {
         expect(edge.maxUphillDeg, `${edge.from}→${edge.to}`).toBeLessThanOrEqual(4.0001);
       }
@@ -116,7 +119,9 @@ describe('P12.2 Fase B — grafo de conectividade do resort', () => {
       queue.push(...traverseFrom(id));
     }
     for (const start of content.definition.regions.filter((r) => r.kind === 'run-start')) {
-      expect(reachableFromExits.has(start.id), `cabeceira ${start.id} inalcançável dos exits`).toBe(true);
+      expect(reachableFromExits.has(start.id), `cabeceira ${start.id} inalcançável dos exits`).toBe(
+        true,
+      );
     }
   });
 });

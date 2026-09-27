@@ -7,6 +7,11 @@ import { CABLE_GAP_M, PinePeakLiftVisuals } from './pinepeakLifts';
 import { buildForest, placeTrees, type TreeInstance } from './pinepeakForest';
 import { buildRocks, placeRocks, type RockInstance } from './pinepeakRocks';
 import { buildPisteFurniture } from './pinepeakPisteFurniture';
+import {
+  kickerColliders,
+  netColliders,
+} from '../../../simulation/mountain/pinepeak/pinepeakFeatures';
+import { buildKickers, buildTokens } from './pinepeakFeaturesMesh';
 import { buildVillage, villageFootprints, type BuildingFootprint } from './pinepeakVillage';
 import {
   addLiftTowerColliders,
@@ -47,6 +52,9 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
   addTreeColliders(builder, trees.core);
   addRockColliders(builder, rocks);
   addLiftTowerColliders(builder, mountain.definition.lifts, mountain.terrain.heightAt, CABLE_GAP_M);
+  const kickers = kickerColliders(mountain.kickers, mountain.terrain.heightAt);
+  builder.addTrimesh(kickers);
+  builder.addTrimesh(netColliders(mountain.nets, mountain.terrain.heightAt));
   return { trees, rocks, buildings, obstacles: builder.build() };
 }
 
@@ -85,10 +93,19 @@ export function buildPinePeakWorld(
   const furniture = buildPisteFurniture(
     mountain.definition,
     mountain.terrain.pisteProfiles,
+    mountain.nets,
     heightAt,
   );
   root.add(furniture.group);
   disposers.push(() => furniture.dispose());
+
+  const kickers = buildKickers(mountain.kickers, heightAt);
+  root.add(kickers.group);
+  disposers.push(() => kickers.dispose());
+  const tokens = buildTokens(mountain.tokens);
+  root.add(tokens.group);
+  disposers.push(() => tokens.dispose());
+  updaters.push(() => tokens.update());
 
   const lifts = new Map<string, LiftChairView>();
   for (const lift of mountain.definition.lifts) {
@@ -101,6 +118,7 @@ export function buildPinePeakWorld(
   return {
     root,
     lifts,
+    setCollectedTokens: (ids) => tokens.setCollected(ids),
     bounds: { minX: -1500, maxX: 1500, minY: 0, maxY: 700, minZ: -1300, maxZ: 1150 },
     update(camera) {
       for (const u of updaters) u(camera);

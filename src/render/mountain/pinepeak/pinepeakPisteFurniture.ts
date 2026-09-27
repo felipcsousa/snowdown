@@ -6,6 +6,10 @@ import type {
   PisteDifficulty,
 } from '../../../simulation/mountain/MountainDefinition';
 import { PISTES, VILLAGE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import {
+  NET_HEIGHT_M,
+  type SafetyNet,
+} from '../../../simulation/mountain/pinepeak/pinepeakFeatures';
 
 /**
  * Piste furniture from the trail-map reference: orange edge poles with round
@@ -102,6 +106,7 @@ export interface FurnitureVisuals {
 export function buildPisteFurniture(
   definition: MountainDefinition,
   profiles: readonly PisteProfile[],
+  nets: readonly SafetyNet[],
   groundY: (x: number, z: number) => number,
 ): FurnitureVisuals {
   const group = new THREE.Group();
@@ -150,28 +155,8 @@ export function buildPisteFurniture(
       }
       side = -side;
     }
-
-    // Nets on the OUTSIDE of tight bends (curv sign picks the side).
-    let run: Array<{ x: number; z: number }> = [];
-    let runSide = 0;
-    const flush = (): void => {
-      if (run.length >= 5) addNetStrip(run, groundY, netParts, netPosts);
-      run = [];
-    };
-    for (const f of frames) {
-      const tight = Math.abs(f.curv) > 0.32 && f.s > 40;
-      const sideOut = f.curv > 0 ? -1 : 1;
-      if (!tight || (runSide !== 0 && sideOut !== runSide)) {
-        flush();
-        runSide = tight ? sideOut : 0;
-        if (!tight) continue;
-      }
-      runSide = sideOut;
-      const o = profile.halfWidth + 3.5;
-      run.push({ x: f.x + f.nx * o * sideOut, z: f.z + f.nz * o * sideOut });
-    }
-    flush();
   }
+  for (const net of nets) addNetStrip(net.points, groundY, netParts, netPosts);
 
   const poleMesh = new THREE.InstancedMesh(poleGeo, poleMat, poles.length);
   const discMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
@@ -259,7 +244,7 @@ function addNetStrip(
   parts: THREE.BufferGeometry[],
   posts: THREE.BufferGeometry[],
 ): void {
-  const HEIGHT = 1.6;
+  const HEIGHT = NET_HEIGHT_M;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];

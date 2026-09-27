@@ -99,9 +99,7 @@ export interface LiftBoardingRegionDefinition extends RegionBase {
 }
 
 export type RegionDefinition =
-  | RunStartRegionDefinition
-  | RunFinishRegionDefinition
-  | LiftBoardingRegionDefinition;
+  RunStartRegionDefinition | RunFinishRegionDefinition | LiftBoardingRegionDefinition;
 
 export interface SpawnPointDefinition {
   id: string;

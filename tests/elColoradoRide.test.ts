@@ -41,7 +41,11 @@ function airborneEpisodes(samples: readonly RideSample[], minEpisodeSec: number)
   return episodes.filter((sec) => sec >= minEpisodeSec);
 }
 
-async function rideDown(pisteId: string, ticks: number, lateralOffset = 0): Promise<{
+async function rideDown(
+  pisteId: string,
+  ticks: number,
+  lateralOffset = 0,
+): Promise<{
   drop: number;
   maxSpeed: number;
   episodes: number[];
@@ -103,23 +107,31 @@ describe('P10 §5 — descida neutra na montanha real (Rapier + GLB)', () => {
     return sorted[Math.floor(sorted.length / 2)]!;
   }
 
-  it('leque central (06): sem rampas involuntárias repetidas na pista (mediana de 5 linhas)', { timeout: 600000 }, async () => {
-    const runs = [];
-    for (const offset of OFFSETS) {
-      runs.push(await rideDown('piste-06', 60 * 30, offset));
-    }
-    for (const r of runs) {
-      expect(r.drop).toBeGreaterThan(120);
-      expect(r.maxSpeed).toBeGreaterThan(15);
-    }
-    expect(median(runs.map((r) => r.launches.length))).toBeLessThanOrEqual(3);
-    expect(median(runs.map((r) => r.episodes.length))).toBeLessThanOrEqual(10);
-  });
+  it(
+    'leque central (06): sem rampas involuntárias repetidas na pista (mediana de 5 linhas)',
+    { timeout: 600000 },
+    async () => {
+      const runs = [];
+      for (const offset of OFFSETS) {
+        runs.push(await rideDown('piste-06', 60 * 30, offset));
+      }
+      for (const r of runs) {
+        expect(r.drop).toBeGreaterThan(120);
+        expect(r.maxSpeed).toBeGreaterThan(15);
+      }
+      expect(median(runs.map((r) => r.launches.length))).toBeLessThanOrEqual(3);
+      expect(median(runs.map((r) => r.episodes.length))).toBeLessThanOrEqual(10);
+    },
+  );
 
-  it('banco do Pingüino (83): desce e mantém contato na maior parte', { timeout: 180000 }, async () => {
-    const r = await rideDown('piste-83', 60 * 30);
-    expect(r.drop).toBeGreaterThan(50);
-    expect(r.launches.length).toBeLessThanOrEqual(3);
-    expect(r.episodes.length).toBeLessThanOrEqual(10);
-  });
+  it(
+    'banco do Pingüino (83): desce e mantém contato na maior parte',
+    { timeout: 180000 },
+    async () => {
+      const r = await rideDown('piste-83', 60 * 30);
+      expect(r.drop).toBeGreaterThan(50);
+      expect(r.launches.length).toBeLessThanOrEqual(3);
+      expect(r.episodes.length).toBeLessThanOrEqual(10);
+    },
+  );
 });
