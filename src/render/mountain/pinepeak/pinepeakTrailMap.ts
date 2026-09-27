@@ -1,7 +1,7 @@
 import type { PinePeakMountain } from '../../../simulation/mountain/pinepeak/pinepeakMountain';
 import type { TreeInstance } from './pinepeakForest';
 import type { BuildingFootprint } from './pinepeakVillage';
-import { LAKE, VILLAGE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import { LAKE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import type { PisteDifficulty } from '../../../simulation/mountain/MountainDefinition';
 
 /**
