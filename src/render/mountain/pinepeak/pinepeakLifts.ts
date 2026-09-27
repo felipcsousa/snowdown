@@ -14,6 +14,8 @@ import { CHAIR_SEAT_OFFSET_Y } from '../../../simulation/mountain/pinepeak/pinep
  */
 
 export const CABLE_GAP_M = 5.2;
+/** Visual-only chairs between two simulated chairs (90 m → ~30 m gaps). */
+const CHAIR_FILL = 2;
 /** Beyond this distance chairs freeze (no per-frame upload). */
 export const PINEPEAK_CHAIR_SYNC_DIST_M = 1400;
 
@@ -256,8 +258,9 @@ export class PinePeakLiftVisuals {
 
     const chair = chairGeometry();
     this.disposables.push(chair.geometry, ...chair.materials);
-    this.upChairs = new THREE.InstancedMesh(chair.geometry, chair.materials, chairCount);
-    this.downChairs = new THREE.InstancedMesh(chair.geometry, chair.materials, chairCount);
+    const chairSlots = chairCount * (CHAIR_FILL + 1);
+    this.upChairs = new THREE.InstancedMesh(chair.geometry, chair.materials, chairSlots);
+    this.downChairs = new THREE.InstancedMesh(chair.geometry, chair.materials, chairSlots);
     for (const mesh of [this.upChairs, this.downChairs]) {
       mesh.count = 0;
       mesh.castShadow = true;
@@ -271,39 +274,56 @@ export class PinePeakLiftVisuals {
   private leftX = 0;
   private leftZ = 0;
 
-  /** Syncs both chair lines to the simulation poses (up = authoritative). */
+  /**
+   * Syncs both chair lines to the simulation poses. The simulation's chairs
+   * (the ones a rider can board) are authoritative; CHAIR_FILL visual-only
+   * chairs ride between each pair so the rope reads as busy as a real lift.
+   */
   update(poses: readonly ChairPose[]): void {
-    const n = Math.min(poses.length, this.upChairs.instanceMatrix.count);
+    const n = poses.length;
+    if (n === 0) return;
     const L = this.path.totalLength;
-    const drop = this.lift.seatDropM;
+    const step = L / n / (CHAIR_FILL + 1);
+    let k = 0;
     for (let i = 0; i < n; i++) {
       const pose = poses[i]!;
-      // Chair faces −Z locally; θ = −yaw aligns it with the travel heading.
-      this.euler.set(0, -pose.yaw, 0);
-      this.quat.setFromEuler(this.euler);
-      this.pos.set(pose.position.x, pose.position.y + CHAIR_SEAT_OFFSET_Y, pose.position.z);
-      this.matrix.compose(this.pos, this.quat, this.one);
-      this.upChairs.setMatrixAt(i, this.matrix);
-
-      // Return chair: arc position mirrored along the loop.
       const sUp = this.arcOf(pose);
-      const sDown = (L - sUp + (L / n) * 0.5) % L;
-      this.path.positionAt(sDown, this.scratch);
-      this.path.tangentAt(sDown, this.tangent);
-      this.euler.set(0, -(Math.atan2(this.tangent.x, -this.tangent.z) + Math.PI), 0);
-      this.quat.setFromEuler(this.euler);
-      this.pos.set(
-        this.scratch.x + this.leftX * CABLE_GAP_M,
-        this.scratch.y - drop + CHAIR_SEAT_OFFSET_Y,
-        this.scratch.z + this.leftZ * CABLE_GAP_M,
-      );
-      this.matrix.compose(this.pos, this.quat, this.one);
-      this.downChairs.setMatrixAt(i, this.matrix);
+      for (let j = 0; j <= CHAIR_FILL; j++) {
+        if (j === 0) {
+          // Chair faces −Z locally; θ = −yaw aligns it with the travel heading.
+          this.euler.set(0, -pose.yaw, 0);
+          this.pos.set(pose.position.x, pose.position.y + CHAIR_SEAT_OFFSET_Y, pose.position.z);
+        } else {
+          this.placeOnLine((sUp + step * j) % L, 0, false);
+        }
+        this.quat.setFromEuler(this.euler);
+        this.matrix.compose(this.pos, this.quat, this.one);
+        this.upChairs.setMatrixAt(k, this.matrix);
+        // Return line: arc mirrored along the loop, offset half a gap.
+        this.placeOnLine((L - sUp - step * j + step * 0.5 + L) % L, CABLE_GAP_M, true);
+        this.quat.setFromEuler(this.euler);
+        this.matrix.compose(this.pos, this.quat, this.one);
+        this.downChairs.setMatrixAt(k, this.matrix);
+        k++;
+      }
     }
-    this.upChairs.count = n;
-    this.downChairs.count = n;
+    this.upChairs.count = k;
+    this.downChairs.count = k;
     this.upChairs.instanceMatrix.needsUpdate = true;
     this.downChairs.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Writes pos/euler for a chair at arc `s` on the up (0) or return line. */
+  private placeOnLine(s: number, lateral: number, returning: boolean): void {
+    this.path.positionAt(s, this.scratch);
+    this.path.tangentAt(s, this.tangent);
+    const heading = Math.atan2(this.tangent.x, -this.tangent.z) + (returning ? Math.PI : 0);
+    this.euler.set(0, -heading, 0);
+    this.pos.set(
+      this.scratch.x + this.leftX * lateral,
+      this.scratch.y - this.lift.seatDropM + CHAIR_SEAT_OFFSET_Y,
+      this.scratch.z + this.leftZ * lateral,
+    );
   }
 
   /** Arc length of a chair from its XZ position (straight lifts). */

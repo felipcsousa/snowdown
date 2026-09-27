@@ -25,6 +25,9 @@ export interface CameraFrameInput {
  */
 export type CollisionProbe = (origin: Vec3, dir: Vec3, maxDist: number) => number | null;
 
+/** Target jumps beyond this snap the lens instead of springing (m). */
+const SNAP_DISTANCE_M = 40;
+
 function smoothstep(x: number, a: number, b: number): number {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -121,8 +124,11 @@ export class ChaseCamera {
       input.position.z + behindZ,
     );
 
-    // First frame: start ON the framing point (no fly-in from the origin).
-    if (!this.snapped) {
+    // First frame — or the rider was relocated (lift exit, respawn): start
+    // ON the framing point instead of flying across the mountain.
+    if (!this.snapped || this.pos.distanceToSquared(desired) > SNAP_DISTANCE_M * SNAP_DISTANCE_M) {
+      this.posVel.set(0, 0, 0);
+      this.lookVel.set(0, 0, 0);
       this.snapped = true;
       this.pos.copy(desired);
       this.look.set(input.position.x, input.position.y + 1.1, input.position.z);

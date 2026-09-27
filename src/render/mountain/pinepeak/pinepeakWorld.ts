@@ -3,6 +3,7 @@ import type { TrimeshDesc } from '../../../physics/PhysicsWorld';
 import type { PinePeakMountain } from '../../../simulation/mountain/pinepeak/pinepeakMountain';
 import type { LiftChairView, WorldVisuals } from '../../Renderer';
 import { buildPinePeakTerrain } from './pinepeakTerrainMesh';
+import { renderQuality } from '../../quality';
 import { CABLE_GAP_M, PinePeakLiftVisuals } from './pinepeakLifts';
 import { buildForest, placeTrees, type TreeInstance } from './pinepeakForest';
 import { buildRocks, placeRocks, type RockInstance } from './pinepeakRocks';
@@ -12,7 +13,13 @@ import {
   netColliders,
 } from '../../../simulation/mountain/pinepeak/pinepeakFeatures';
 import { buildKickers, buildTokens } from './pinepeakFeaturesMesh';
-import { buildVillage, villageFootprints, type BuildingFootprint } from './pinepeakVillage';
+import {
+  buildPlazaLife,
+  buildVillage,
+  villageFootprints,
+  type BuildingFilter,
+  type BuildingFootprint,
+} from './pinepeakVillage';
 import {
   addLiftTowerColliders,
   addRockColliders,
@@ -31,8 +38,26 @@ export interface PinePeakScenery {
   obstacles: TrimeshDesc;
 }
 
+/** Buildings never stand on (or within 10 m of) a groomed piste. */
+function pisteCorridorFilter(mountain: PinePeakMountain): BuildingFilter {
+  const { grid } = mountain.terrain;
+  return (x, z, radius) => {
+    const reach = radius + 10;
+    for (let dz = -reach; dz <= reach; dz += grid.cellSize) {
+      for (let dx = -reach; dx <= reach; dx += grid.cellSize) {
+        if (dx * dx + dz * dz > reach * reach) continue;
+        const c = Math.round((x + dx - grid.originX) / grid.cellSize);
+        const r = Math.round((z + dz - grid.originZ) / grid.cellSize);
+        if (c < 0 || r < 0 || c >= grid.cols || r >= grid.rows) continue;
+        if (grid.groomed[r * grid.cols + c]! > 0) return true;
+      }
+    }
+    return false;
+  };
+}
+
 export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScenery {
-  const buildings = villageFootprints(mountain.terrain.heightAt);
+  const buildings = villageFootprints(mountain.terrain.heightAt, pisteCorridorFilter(mountain));
   const keepOut = buildings.map((b) => ({
     x: b.x,
     z: b.z,
@@ -76,7 +101,9 @@ export function buildPinePeakWorld(
   root.add(terrain.group);
   disposers.push(() => terrain.dispose());
 
-  const forest = buildForest(scenery.trees);
+  const forest = buildForest(
+    renderQuality() === 'low' ? { core: scenery.trees.core, far: [] } : scenery.trees,
+  );
   root.add(forest.group);
   disposers.push(() => forest.dispose());
   updaters.push((camera) => forest.update(camera));
@@ -86,9 +113,13 @@ export function buildPinePeakWorld(
   disposers.push(() => rocks.dispose());
 
   const heightAt = mountain.terrain.heightAt;
-  const village = buildVillage(heightAt);
+  const village = buildVillage(heightAt, pisteCorridorFilter(mountain));
   root.add(village.group);
   disposers.push(() => village.dispose());
+  const express = mountain.definition.lifts.find((l) => l.id === 'summit-express');
+  const life = buildPlazaLife(heightAt, express ? express.path[0]! : { x: 150, z: -790 });
+  root.add(life.group);
+  disposers.push(() => life.dispose());
 
   const furniture = buildPisteFurniture(
     mountain.definition,

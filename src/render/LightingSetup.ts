@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { HORIZON_COLOR, SUN_DIR } from './SkyDome';
+import { renderQuality } from './quality';
 
 /**
  * P12.4 — single home of the sun/sky/ambient/exposure/fog look (lighting &
@@ -42,16 +43,17 @@ export function setupLighting(scene: THREE.Scene, gl: THREE.WebGLRenderer): Ligh
 
   const fog = new THREE.Fog(HORIZON_COLOR.getHex(), CHASE_FOG_NEAR, CHASE_FOG_FAR);
   scene.fog = fog;
-  scene.environmentIntensity = 0.42;
+  scene.environmentIntensity = 0.55;
 
   // Sky-blue ambient so shade reads clearly BLUE against sunlit snow (the
   // reference's sun/shade duality); cool ground bounce tints the flats.
-  scene.add(new THREE.HemisphereLight(0xbcd9ff, 0x9fc0e8, 0.9));
+  scene.add(new THREE.HemisphereLight(0xc4ddff, 0xa9c6ea, 1.35));
 
   const sun = new THREE.DirectionalLight(0xfffaf2, 4.0);
   sun.castShadow = true;
-  sun.shadow.intensity = 1.0;
-  sun.shadow.mapSize.set(4096, 4096);
+  sun.shadow.intensity = 0.82;
+  const shadowSize = renderQuality() === 'low' ? 2048 : 4096;
+  sun.shadow.mapSize.set(shadowSize, shadowSize);
   // The shadow volume follows the player and covers the whole visible slope
   // (~340 m each way): 4096² over 680 m ≈ 6 texels/m at PCFSoft quality.
   sun.shadow.camera.near = 20;

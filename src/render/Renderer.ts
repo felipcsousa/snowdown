@@ -21,6 +21,7 @@ import { buildPisteMarkers } from './mountain/PisteMarkers';
 import { addCumulusField, type CumulusField } from './mountain/CloudSea';
 import { SnowSpray } from './objects/SnowSpray';
 import { disposeObject3D } from './disposeObject3D';
+import { renderQuality } from './quality';
 import { PINEPEAK_CHAIR_SYNC_DIST_M } from './mountain/pinepeak/pinepeakLifts';
 
 /** Optional debug visualization payload (gizmos read sim + input state). */
@@ -544,7 +545,7 @@ export class Renderer {
   }
 
   private applySize(): void {
-    this.gl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.gl.setPixelRatio(Math.min(window.devicePixelRatio, renderQuality() === 'low' ? 1 : 2));
     this.gl.setSize(this.containerSize.width, this.containerSize.height, false);
     this.camera.setAspect(this.containerSize.width / this.containerSize.height);
   }

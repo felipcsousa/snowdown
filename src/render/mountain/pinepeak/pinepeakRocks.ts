@@ -23,7 +23,8 @@ const ROCK_WARM = new THREE.Color(0x857469);
 const SNOW = new THREE.Color(0xf0f5fb);
 
 function makeRockVariant(seed: number): THREE.BufferGeometry {
-  const base = new THREE.IcosahedronGeometry(1, 0).toNonIndexed();
+  // Icosahedron is already non-indexed: faces own their vertices (flat).
+  const base = new THREE.IcosahedronGeometry(1, 0);
   const pos = base.attributes.position!;
   // Deform shared corners identically (hash on the rounded vertex position).
   for (let i = 0; i < pos.count; i++) {

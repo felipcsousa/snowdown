@@ -164,17 +164,20 @@ export function placeTrees(
       ) {
         continue;
       }
+      // Cheap stand noise first: most candidates die before any height query.
+      const stand = fbm(x / 420, z / 420, 3, 91);
+      const standDensity = smoothstep(0.05, 0.3, stand);
+      if (standDensity <= 0 || hash01(c, r, 17) > standDensity * 0.85) continue;
       const y = baseHeight(x, z);
+      if (y + stand * 80 > 560) continue;
       const slope =
         Math.hypot(
           baseHeight(x + 8, z) - baseHeight(x - 8, z),
           baseHeight(x, z + 8) - baseHeight(x, z - 8),
         ) / 16;
-      const stand = fbm(x / 420, z / 420, 3, 91);
-      let density = smoothstep(0.05, 0.3, stand);
-      density *= 1 - smoothstep(380, 560, y + stand * 80);
+      let density = 1 - smoothstep(380, 560, y + stand * 80);
       density *= 1 - smoothstep(0.5, 0.75, slope);
-      if (hash01(c, r, 17) > density * 0.85) continue;
+      if (hash01(c, r, 23) > density) continue;
       far.push({ x, y: farSurfaceHeight(x, z) - 0.6, z, scale: 1.1 + hash01(c, r, 19) * 0.8 });
     }
   }

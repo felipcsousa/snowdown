@@ -5,6 +5,7 @@ import {
   type PinePeakTerrain,
 } from '../src/simulation/mountain/pinepeak/pinepeakTerrain';
 import { buildPinePeakMountain } from '../src/simulation/mountain/pinepeak/pinepeakMountain';
+import { placePinePeakScenery } from '../src/render/mountain/pinepeak/pinepeakWorld';
 import { PISTES, CORE_BOUNDS, SUMMIT_Y } from '../src/simulation/mountain/pinepeak/pinepeakLayout';
 
 /**
@@ -93,6 +94,24 @@ describe('PinePeak terrain', () => {
         const p = lift.path[i]!;
         const seat = p.y - lift.seatDropM;
         expect(seat - baked().heightAt(p.x, p.z), `${lift.id} #${i}`).toBeGreaterThan(3);
+      }
+    }
+  });
+
+  it('no building stands in a piste corridor', () => {
+    const mountain = buildPinePeakMountain(baked());
+    const { buildings } = placePinePeakScenery(mountain);
+    expect(buildings.length).toBeGreaterThan(40);
+    for (const b of buildings) {
+      const r = Math.hypot(b.width, b.depth) / 2;
+      for (const profile of baked().pisteProfiles) {
+        for (const p of profile.samples) {
+          const d = Math.hypot(p.x - b.x, p.z - b.z);
+          expect(
+            d,
+            `building at ${b.x.toFixed(0)},${b.z.toFixed(0)} vs ${profile.id}`,
+          ).toBeGreaterThan(profile.halfWidth + r);
+        }
       }
     }
   });

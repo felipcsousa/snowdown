@@ -193,7 +193,10 @@ function buildChalet(
 }
 
 /** Village layout: chalets ring the southern half of the plaza. */
-function villageSpecs(): ChaletSpec[] {
+/** Rejects a building footprint (center + radius) — piste corridors. */
+export type BuildingFilter = (x: number, z: number, radius: number) => boolean;
+
+function villageSpecs(blocked: BuildingFilter): ChaletSpec[] {
   const specs: ChaletSpec[] = [];
   const cx = VILLAGE.x;
   const cz = VILLAGE.z;
@@ -218,58 +221,57 @@ function villageSpecs(): ChaletSpec[] {
     wood: 0xe0d6c4,
     kind: 'chapel',
   });
-  // Inner ring (south arc) and outer ring.
-  const rings: Array<[number, number, number, number]> = [
-    // radius, from angle, to angle (deg, 0 = +x, CCW toward +z), count
-    [118, 200, 340, 9],
-    [165, 190, 350, 11],
+  // Rings of chalets packed around the plaza. The north half stays open:
+  // every piste finishes there and the Summit Express loads north-east.
+  // Sectors are in degrees (0 = +x/east, 90 = +z/north).
+  const rings: Array<{ radius: number; sectors: Array<[number, number]>; gap: number }> = [
+    { radius: 78, sectors: [[200, 340]], gap: 16 },
+    { radius: 108, sectors: [[192, 348]], gap: 17 },
+    {
+      radius: 138,
+      sectors: [
+        [180, 360],
+        [-12, 4],
+      ],
+      gap: 18,
+    },
+    { radius: 168, sectors: [[176, 362]], gap: 19 },
+    { radius: 198, sectors: [[180, 366]], gap: 20 },
   ];
+  const taken: Array<{ x: number; z: number; r: number }> = specs.map((sp) => ({
+    x: sp.x,
+    z: sp.z,
+    r: Math.hypot(sp.width, sp.depth) / 2,
+  }));
   let seed = 1;
-  for (const [radius, a0, a1, count] of rings) {
-    for (let i = 0; i < count; i++) {
-      const t = (i + 0.5) / count;
-      const deg = a0 + (a1 - a0) * t + (hash01(seed, 3, 11) - 0.5) * 8;
-      const a = (deg * Math.PI) / 180;
-      const r = radius + (hash01(seed, 5, 11) - 0.5) * 14;
-      const x = cx + Math.cos(a) * r;
-      const z = cz + Math.sin(a) * r;
-      // Skip the lodge / chapel slots.
-      if (
-        Math.hypot(x - cx, z - (cz - 95)) < 26 ||
-        Math.hypot(x - (cx - 150), z - (cz - 70)) < 18
-      ) {
+  for (const ring of rings) {
+    for (const [a0, a1] of ring.sectors) {
+      const arc = (((a1 - a0) * Math.PI) / 180) * ring.radius;
+      const count = Math.max(1, Math.floor(arc / ring.gap));
+      for (let i = 0; i < count; i++) {
         seed++;
-        continue;
+        const deg = a0 + ((a1 - a0) * (i + 0.5)) / count + (hash01(seed, 3, 11) - 0.5) * 5;
+        const a = (deg * Math.PI) / 180;
+        const r = ring.radius + (hash01(seed, 5, 11) - 0.5) * 8;
+        const x = cx + Math.cos(a) * r;
+        const z = cz + Math.sin(a) * r;
+        const width = 8.5 + hash01(seed, 9, 11) * 5;
+        const depth = 7.5 + hash01(seed, 13, 11) * 4;
+        const radius = Math.hypot(width, depth) / 2;
+        if (taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + radius + 2.5)) continue;
+        if (blocked(x, z, radius)) continue;
+        taken.push({ x, z, r: radius });
+        specs.push({
+          x,
+          z,
+          width,
+          depth,
+          floors: 2 + Math.floor(hash01(seed, 17, 11) * 2),
+          yaw: Math.atan2(cx - x, cz - z) + (hash01(seed, 7, 11) - 0.5) * 0.25,
+          wood: WOODS[Math.floor(hash01(seed, 19, 11) * WOODS.length)]!,
+        });
       }
-      const yaw = Math.atan2(cx - x, cz - z) + (hash01(seed, 7, 11) - 0.5) * 0.3;
-      specs.push({
-        x,
-        z,
-        width: 9 + hash01(seed, 9, 11) * 5,
-        depth: 8 + hash01(seed, 13, 11) * 4,
-        floors: 2 + Math.floor(hash01(seed, 17, 11) * 2),
-        yaw,
-        wood: WOODS[Math.floor(hash01(seed, 19, 11) * WOODS.length)]!,
-      });
-      seed++;
     }
-  }
-  // East / west flanks of the plaza (clear of piste arrivals).
-  for (const [x, z, yaw] of [
-    [cx + 178, cz - 10, -Math.PI / 2],
-    [cx + 188, cz + 30, -Math.PI / 2 - 0.2],
-    [cx - 190, cz + 10, Math.PI / 2],
-    [cx - 182, cz - 28, Math.PI / 2 + 0.2],
-  ] as const) {
-    specs.push({
-      x,
-      z,
-      width: 10,
-      depth: 9,
-      floors: 2,
-      yaw,
-      wood: WOODS[specs.length % WOODS.length]!,
-    });
   }
   // Hamlet by Crystal Lake.
   for (let i = 0; i < 4; i++) {
@@ -284,7 +286,7 @@ function villageSpecs(): ChaletSpec[] {
       wood: WOODS[i % WOODS.length]!,
     });
   }
-  return specs;
+  return specs.filter((sp) => !blocked(sp.x, sp.z, Math.hypot(sp.width, sp.depth) / 2));
 }
 
 export interface VillageVisuals {
@@ -292,8 +294,11 @@ export interface VillageVisuals {
   dispose(): void;
 }
 
-export function villageFootprints(groundY: (x: number, z: number) => number): BuildingFootprint[] {
-  return villageSpecs().map((s) => {
+export function villageFootprints(
+  groundY: (x: number, z: number) => number,
+  blocked: BuildingFilter,
+): BuildingFootprint[] {
+  return villageSpecs(blocked).map((s) => {
     const y = minCornerY(s, groundY);
     const floorH = s.kind === 'lodge' ? 3.4 : 3.1;
     return {
@@ -326,12 +331,15 @@ function minCornerY(s: ChaletSpec, groundY: (x: number, z: number) => number): n
   return y - 0.4;
 }
 
-export function buildVillage(groundY: (x: number, z: number) => number): VillageVisuals {
+export function buildVillage(
+  groundY: (x: number, z: number) => number,
+  blocked: BuildingFilter,
+): VillageVisuals {
   const group = new THREE.Group();
   group.name = 'pinepeak-village';
   const bodies: THREE.BufferGeometry[] = [];
   const windows: THREE.BufferGeometry[] = [];
-  for (const spec of villageSpecs()) {
+  for (const spec of villageSpecs(blocked)) {
     const built = buildChalet(spec, minCornerY(spec, groundY));
     bodies.push(built.body);
     windows.push(built.windows);
@@ -362,6 +370,146 @@ export function buildVillage(groundY: (x: number, z: number) => number): Village
       windowGeo.dispose();
       bodyMat.dispose();
       windowMat.dispose();
+      group.removeFromParent();
+    },
+  };
+}
+
+const JACKETS = [0xe8412c, 0x2f6fe0, 0xf2b705, 0x2fae4e, 0x8e44ad, 0xff7a1a, 0x1abc9c, 0xf5f5f5];
+
+/**
+ * Plaza life: warm street lamps around the square and small groups of
+ * low-poly skiers (lift queue, lodge terrace, finish area). Static, two
+ * instanced meshes for people (fixed-color body + tinted jacket).
+ */
+export function buildPlazaLife(
+  groundY: (x: number, z: number) => number,
+  liftQueue: { x: number; z: number },
+): { group: THREE.Group; dispose(): void } {
+  const group = new THREE.Group();
+  group.name = 'pinepeak-plaza-life';
+  const disposables: Array<{ dispose(): void }> = [];
+  const cx = VILLAGE.x;
+  const cz = VILLAGE.z;
+
+  // --- lamps ---
+  const lampParts: THREE.BufferGeometry[] = [];
+  const bulbParts: THREE.BufferGeometry[] = [];
+  const lampAt = (x: number, z: number): void => {
+    const y = groundY(x, z);
+    const post = new THREE.CylinderGeometry(0.09, 0.12, 4.2, 6);
+    post.translate(x, y + 2.1, z);
+    lampParts.push(colored(post, new THREE.Color(0x2a2d33)));
+    const cap = new THREE.ConeGeometry(0.42, 0.35, 6);
+    cap.translate(x, y + 4.55, z);
+    lampParts.push(colored(cap, new THREE.Color(0x2a2d33)));
+    const bulb = new THREE.BoxGeometry(0.4, 0.45, 0.4);
+    bulb.translate(x, y + 4.15, z);
+    bulbParts.push(colored(bulb, new THREE.Color(0xffffff)));
+  };
+  for (let deg = 195; deg <= 345; deg += 15) {
+    const a = (deg * Math.PI) / 180;
+    lampAt(cx + Math.cos(a) * 58, cz + Math.sin(a) * 58);
+  }
+  for (let deg = 35; deg <= 150; deg += 23) {
+    const a = (deg * Math.PI) / 180;
+    lampAt(cx + Math.cos(a) * 128, cz + Math.sin(a) * 128);
+  }
+  const lampGeo = mergeGeometries(lampParts)!;
+  const bulbGeo = mergeGeometries(bulbParts)!;
+  for (const g of [...lampParts, ...bulbParts]) g.dispose();
+  const lampMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.6,
+    flatShading: true,
+  });
+  const bulbMat = new THREE.MeshStandardMaterial({
+    color: 0xffe2a8,
+    emissive: 0xffb347,
+    emissiveIntensity: 1.1,
+  });
+  const lamps = new THREE.Mesh(lampGeo, lampMat);
+  lamps.castShadow = true;
+  group.add(lamps, new THREE.Mesh(bulbGeo, bulbMat));
+  disposables.push(lampGeo, bulbGeo, lampMat, bulbMat);
+
+  // --- people ---
+  const body: THREE.BufferGeometry[] = [];
+  const legs = new THREE.BoxGeometry(0.34, 0.8, 0.22);
+  legs.translate(0, 0.4, 0);
+  body.push(colored(legs, new THREE.Color(0x2c3038)));
+  const head = new THREE.IcosahedronGeometry(0.15, 0);
+  head.translate(0, 1.55, 0);
+  body.push(colored(head, new THREE.Color(0xc99169)));
+  const helmet = new THREE.IcosahedronGeometry(0.17, 0);
+  helmet.scale(1, 0.75, 1);
+  helmet.translate(0, 1.64, 0);
+  body.push(colored(helmet, new THREE.Color(0x1e2126)));
+  const boots = new THREE.BoxGeometry(0.38, 0.14, 0.34);
+  boots.translate(0, 0.07, 0.04);
+  body.push(colored(boots, new THREE.Color(0x1e2126)));
+  const bodyGeo = mergeGeometries(body)!;
+  for (const g of body) g.dispose();
+  const jacketGeo = new THREE.BoxGeometry(0.44, 0.62, 0.28);
+  jacketGeo.translate(0, 1.1, 0);
+  jacketGeo.deleteAttribute('uv');
+  const people: Array<{ x: number; z: number; yaw: number; color: number }> = [];
+  const cluster = (x0: number, z0: number, n: number, spread: number, seed: number): void => {
+    for (let i = 0; i < n; i++) {
+      const a = hash01(seed, i, 71) * Math.PI * 2;
+      const r = Math.sqrt(hash01(seed, i, 73)) * spread;
+      people.push({
+        x: x0 + Math.cos(a) * r,
+        z: z0 + Math.sin(a) * r,
+        yaw: hash01(seed, i, 79) * Math.PI * 2,
+        color: JACKETS[Math.floor(hash01(seed, i, 83) * JACKETS.length)]!,
+      });
+    }
+  };
+  // Lift queue (a loose line toward the loading point), lodge terrace,
+  // finish area and a few strollers around the square.
+  for (let i = 0; i < 9; i++) {
+    people.push({
+      x: liftQueue.x - 6 - i * 1.4 + (hash01(i, 1, 89) - 0.5),
+      z: liftQueue.z - 8 - i * 1.1,
+      yaw: Math.PI * 0.2,
+      color: JACKETS[i % JACKETS.length]!,
+    });
+  }
+  cluster(cx, cz - 70, 12, 12, 3);
+  cluster(cx - 40, cz + 30, 6, 10, 5);
+  cluster(cx + 50, cz + 20, 6, 10, 7);
+  cluster(cx - 90, cz - 60, 5, 8, 9);
+  cluster(cx + 95, cz - 55, 5, 8, 11);
+  const bodyMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.7,
+    flatShading: true,
+  });
+  const jacketMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
+  const bodies = new THREE.InstancedMesh(bodyGeo, bodyMat, people.length);
+  const jackets = new THREE.InstancedMesh(jacketGeo, jacketMat, people.length);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const c = new THREE.Color();
+  people.forEach((p, i) => {
+    q.setFromEuler(new THREE.Euler(0, p.yaw, 0));
+    m.compose(new THREE.Vector3(p.x, groundY(p.x, p.z) - 0.05, p.z), q, new THREE.Vector3(1, 1, 1));
+    bodies.setMatrixAt(i, m);
+    jackets.setMatrixAt(i, m);
+    jackets.setColorAt(i, c.setHex(p.color));
+  });
+  for (const mesh of [bodies, jackets]) {
+    mesh.castShadow = true;
+    mesh.computeBoundingSphere();
+    group.add(mesh);
+  }
+  disposables.push(bodyGeo, jacketGeo, bodyMat, jacketMat, bodies, jackets);
+
+  return {
+    group,
+    dispose() {
+      for (const d of disposables) d.dispose();
       group.removeFromParent();
     },
   };
