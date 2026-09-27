@@ -116,6 +116,64 @@ describe('RiderConditionSystem — FSM RIDING → FALLEN → RECOVERING → RIDI
     expect(player.conditionSec).toBe(0);
     expect(player.controlAuthority).toBe(1);
   });
+
+  it('a queda come o horizontal de uma vez, sangra enquanto caído e pinna na recuperação', () => {
+    const linvels: number[] = [];
+    let translated = 0;
+    const system = new RiderConditionSystem(
+      T,
+      {
+        setLinvel: (_h, v) => linvels.push(v.x),
+        setTranslation: () => {
+          translated++;
+        },
+      },
+      7,
+    );
+    const prev = testPlayerState({ grounded: false, velocity: { x: 0, y: -12, z: 0 } });
+    const player = testPlayerState({ grounded: true, velocity: { x: 8, y: -1, z: -6 } });
+    system.update(prev, player, FIXED_DT);
+    expect(player.condition).toBe('FALLEN');
+    // tick de transição: impacto (keep) e já o bleed exponencial por cima
+    const keep = T.fallImpactSpeedKeep;
+    const k = Math.exp(-T.fallSlideDampingPerSec * FIXED_DT);
+    expect(Math.hypot(player.velocity.x, player.velocity.z)).toBeCloseTo(
+      Math.hypot(8, -6) * keep * k,
+      5,
+    );
+    // vertical intacta (a queda só come o horizontal)
+    expect(player.velocity.y).toBe(-1);
+    expect(linvels.length).toBe(2);
+
+    // FALLEN: o slide continua sangrando a cada tick
+    const before = Math.hypot(player.velocity.x, player.velocity.z);
+    system.update(player, player, FIXED_DT);
+    expect(Math.hypot(player.velocity.x, player.velocity.z)).toBeCloseTo(before * k, 5);
+
+    // RECOVERING: o corpo fica pinnado onde o slide parou, velocidade zero
+    // (conditionOf: a transição acontece dentro de update, fora do fluxo que
+    // o TS enxerga — sem o helper o narrowing do loop barra a comparação)
+    const conditionOf = (p: { condition: string }): string => p.condition;
+    let pinnedAt: { x: number; z: number } | null = null;
+    let ticks = 0;
+    while (ticks < 400 && conditionOf(player) === 'FALLEN') {
+      system.update(player, player, FIXED_DT);
+      ticks++;
+      if (conditionOf(player) === 'RECOVERING') {
+        pinnedAt = { x: player.position.x, z: player.position.z };
+      }
+    }
+    expect(conditionOf(player)).toBe('RECOVERING');
+    expect(pinnedAt).not.toBeNull();
+    expect(player.velocity.x).toBe(0);
+    expect(player.velocity.z).toBe(0);
+    expect(translated).toBeGreaterThan(0);
+    // um tick depois o pin continua segurando o corpo no lugar
+    player.position.x += 5;
+    system.update(player, player, FIXED_DT);
+    expect(player.position.x).toBe(pinnedAt!.x);
+    expect(conditionOf(player)).toBe('RECOVERING');
+  });
 });
 
 describe('controlAuthorityOf', () => {

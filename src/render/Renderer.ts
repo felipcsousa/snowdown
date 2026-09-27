@@ -28,7 +28,7 @@ import { buildPisteMarkers } from './mountain/PisteMarkers';
 import { addCumulusField, type CumulusField } from './mountain/CloudSea';
 import { SnowSpray } from './objects/SnowSpray';
 import { SnowTrail } from './objects/SnowTrail';
-import { RECOVER_ANIM_SEC, SHAKE_ANIM_SEC } from './objects/riderAnimation';
+import { RiderPresentation } from './objects/riderPresentation';
 import { PostFX } from './PostFX';
 import type { Stance } from './stance';
 import { SUN_UNIFORM, timeOfDayFromHash, type TimeOfDay } from './timeOfDay';
@@ -138,12 +138,9 @@ export class Renderer {
   private adaptFrames = 0;
   private tod: TimeOfDay = timeOfDayFromHash(window.location.hash);
   private lightingProfile: LightingProfile = DREAM_PRESENTATION.lighting;
-  /** 0..1 boardslide yaw blend (jib boxes). */
-  private slideBlend = 0;
-  private fallSide: 'toe' | 'heel' = 'heel';
-  private switchRiding = false;
-  private switchBlend = 0;
-  private landingPulse = 0;
+  /** Stateful rider presentation (switch/slide blends, fall/landing pulses,
+   *  animation input) — see riderPresentation.ts. */
+  private readonly riderPres = new RiderPresentation();
   private readonly sprayOutward = new THREE.Vector3();
   private readonly trail = new SnowTrail();
   /** Skinned rider scene, kept for world crowds (setCharacter). */
@@ -254,61 +251,26 @@ export class Renderer {
       player.controlAuthority,
       input,
     );
-    // Trick spin (presentation of the TrickSystem state): rotate about the
-    // board-up axis; the physical board yaw is untouched.
-    if (player.trickSpinRad !== 0) this.avatar.object.rotateY(-player.trickSpinRad);
-    // Riding switch (tail-first): the rider turns to face where they go —
-    // over a symmetric board this reads as riding forward (hysteresis so a
-    // skid through sideways never flickers).
-    {
-      const hv = Math.hypot(player.velocity.x, player.velocity.z);
-      const along =
-        (player.velocity.x * player.boardForward.x + player.velocity.z * player.boardForward.z) /
-        Math.max(1e-3, hv);
-      if (!seated && !player.onFoot && player.grounded && hv > 2) {
-        if (along < -0.6) this.switchRiding = true;
-        else if (along > 0.2) this.switchRiding = false;
-      }
-      if (seated || player.onFoot) this.switchRiding = false;
-      this.switchBlend += ((this.switchRiding ? 1 : 0) - this.switchBlend) * Math.min(1, frameDeltaSec * 8);
-      if (this.switchBlend > 0.001) this.avatar.object.rotateY(Math.PI * this.switchBlend);
-      this.avatar.setSwitchRiding(this.switchBlend > 0.5);
-    }
-    // Flip about the board's lateral axis (+ = backflip: head goes back).
-    if (player.trickFlipRad !== 0) this.avatar.object.rotateX(player.trickFlipRad);
-    // Boardslide: on a jib the board swings across the box (eased in/out).
-    const slideTarget = player.jibSec > 0 ? 1 : 0;
-    this.slideBlend += (slideTarget - this.slideBlend) * Math.min(1, frameDeltaSec * 12);
-    if (this.slideBlend > 0.001) this.avatar.object.rotateY((Math.PI / 2) * this.slideBlend);
-    // Which edge put the rider down (sampled on the fall tick) and a landing
-    // absorption pulse sized by the touchdown's vertical speed.
-    const prevP = previous.player;
-    if (player.condition === 'FALLEN' && prevP.condition !== 'FALLEN') {
-      this.fallSide = prevP.board.edgeAngleDeg > 5 ? 'toe' : 'heel';
-    }
-    if (player.grounded && !prevP.grounded && prevP.airtimeSec > 0.2) {
-      this.landingPulse = Math.max(this.landingPulse, Math.min(1, Math.abs(prevP.velocity.y) / 7));
-    }
-    this.landingPulse = Math.max(0, this.landingPulse - frameDeltaSec * 3.5);
-    this.avatar.setAnimState({
+    // Rider presentation over the interpolated state: trick rotations,
+    // switch/boardslide blends, animation input and the feedback scalars
+    // (the state machine lives in riderPresentation.ts).
+    const pres = this.riderPres.frame(
+      previous.player,
+      player,
       seated,
-      condition: player.condition,
-      conditionSec: player.conditionSec,
-      grounded: player.grounded,
-      airtimeSec: player.airtimeSec,
-      grabbing: player.trickGrabSec > 0,
-      grab: player.trickGrab,
-      speedMs: Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z),
-      edgeAngleDeg: player.board.edgeAngleDeg,
-      edgePressure: player.board.edgePressure,
-      brake: input?.brake ?? 0,
-      tuck: input?.tuck ?? 0,
-      skatePulse: input?.skate ?? 0,
-      steer: input?.steer ?? 0,
-      fallSide: this.fallSide,
-      landing: this.landingPulse,
-      onFoot: player.onFoot,
-    });
+      {
+        brake: input?.brake ?? 0,
+        tuck: input?.tuck ?? 0,
+        skatePulse: input?.skate ?? 0,
+        steer: input?.steer ?? 0,
+      },
+      frameDeltaSec,
+    );
+    if (pres.rot.yawRad !== 0) this.avatar.object.rotateY(pres.rot.yawRad);
+    if (pres.rot.pitchRad !== 0) this.avatar.object.rotateX(pres.rot.pitchRad);
+    if (pres.rot.slideYawRad > 0) this.avatar.object.rotateY(pres.rot.slideYawRad);
+    this.avatar.setSwitchRiding(pres.ridingSwitch);
+    this.avatar.setAnimState(pres.anim);
     this.avatar.setOnFoot(player.onFoot);
     this.avatar.updateSkinned(frameDeltaSec);
     this.updateSun(this.interpolated);
@@ -332,19 +294,11 @@ export class Renderer {
       this.debugGizmos.update({ position: this.interpolated, ...visuals.debug });
     }
 
-    // Carve spray: powder kicked from the board tail while edging at speed.
+    // Carve spray: powder kicked from the board tail while edging at speed;
+    // while shaking the snow off, small puffs thrown from the body instead.
+    const fb = pres.feedback;
     const speed = Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z);
-    // Proportional: a flat glide barely dusts, a loaded carve throws a
-    // curtain outward, a skid/brake fans a low wide spray.
-    const carve = Math.min(1, Math.abs(player.board.edgeAngleDeg) / 50);
-    const slide = Math.min(1, Math.max(player.board.skidRatio, input?.brake ?? 0));
-    const speedK = Math.min(1, Math.max(0, (speed - 4) / 10));
-    const strength =
-      player.grounded && !player.onFoot ? speedK * (0.12 + 0.5 * carve + 0.6 * slide) : 0;
-    const curtain = player.grounded
-      ? speedK * Math.pow(carve, 1.3) * (0.5 + 0.5 * player.board.edgePressure) * (1 - slide)
-      : 0;
-    if (strength > 0.02) {
+    if (fb.sprayStrength > 0.02) {
       this.avatar.getSprayOrigin(this.sprayOrigin);
       this.sprayVelocity.set(player.velocity.x, player.velocity.y, player.velocity.z);
       // Positive edge = toe edge down (+lateral): snow flies to the heel side.
@@ -353,16 +307,11 @@ export class Renderer {
       this.spray.update(frameDeltaSec, {
         origin: this.sprayOrigin,
         velocity: this.sprayVelocity,
-        strength: Math.min(1, strength),
-        curtain,
+        strength: Math.min(1, fb.sprayStrength),
+        curtain: fb.sprayCurtain,
         outward: this.sprayOutward,
       });
-    } else if (
-      player.condition === 'RECOVERING' &&
-      player.conditionSec > RECOVER_ANIM_SEC &&
-      player.conditionSec < RECOVER_ANIM_SEC + SHAKE_ANIM_SEC * 0.9
-    ) {
-      // Shaking the snow off: small puffs thrown from the body.
+    } else if (fb.shakePuffs) {
       this.sprayOrigin.set(this.interpolated.x, this.interpolated.y + 0.1, this.interpolated.z);
       this.sprayVelocity.set(0, 0, 0);
       this.spray.update(frameDeltaSec, { origin: this.sprayOrigin, velocity: this.sprayVelocity, strength: 0.35 });
@@ -373,7 +322,7 @@ export class Renderer {
     // Board track: contact point shifted by the interpolation offset so the
     // ribbon ends under the drawn board, not one tick ahead of it.
     const ts = this.trailSample;
-    ts.grounded = player.grounded && !seated && !player.onFoot;
+    ts.grounded = fb.trailContact;
     ts.point.set(
       player.groundPoint.x + this.interpolated.x - player.position.x,
       player.groundPoint.y + this.interpolated.y - player.position.y,
@@ -383,8 +332,7 @@ export class Renderer {
     ts.lateral.set(player.boardLateral.x, player.boardLateral.y, player.boardLateral.z);
     ts.speedMs = speed;
     ts.skid = player.board.skidRatio;
-    // A sliding body gouges the widest mark of all.
-    ts.brake = player.condition === 'FALLEN' ? 1 : (input?.brake ?? 0);
+    ts.brake = fb.trailBrake;
     this.trail.update(frameDeltaSec, ts);
 
     const camera =

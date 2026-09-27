@@ -1,6 +1,7 @@
 import { smoothstep01, type SnowboardTuning, DEFAULT_TUNING } from '../tuning/SnowboardTuning';
 import type { PlayerState } from '../state/PlayerState';
 import type { RiderCondition } from '../state/RiderCondition';
+import type { BodyHandle, PhysicsWorld } from '../../physics/PhysicsWorld';
 import { wrapPi } from '../math';
 
 /**
@@ -94,17 +95,34 @@ export function controlAuthorityOf(
   return smoothstep01(conditionSec, tuning.fallDownSec * 0.3, tuning.fallRecoverSec);
 }
 
+/** State-only mode (unit tests): the FSM runs without a physics body. */
+const noBodyPhysics: Pick<PhysicsWorld, 'setLinvel' | 'setTranslation'> = {
+  setLinvel: () => undefined,
+  setTranslation: () => undefined,
+};
+
 /**
  * Rider condition FSM (P8): RIDING → FALLEN → RECOVERING → RIDING.
  * Deterministic, tick-driven; timers are plain state on PlayerState. The
  * transport transition (boarding a lift) resets the condition via reset().
+ *
+ * The FSM also owns the fall's BODY consequences, applied at the transition
+ * sites (never re-detected from outside): the crash impact and slide bleed
+ * write the physics body while down, and getting up pins the rider where
+ * the slide stopped — the ride restarts from zero when control returns.
  */
 export class RiderConditionSystem {
   private instabilitySec = 0;
   /** Travel heading when the rider went down (resume direction). */
   private fallHeading: number | null = null;
+  /** Where the rider gets up after a fall (pinned through RECOVERING). */
+  private readonly recoverHold = { x: 0, y: 0, z: 0 };
 
-  constructor(private readonly tuning: SnowboardTuning = DEFAULT_TUNING) {}
+  constructor(
+    private readonly tuning: SnowboardTuning = DEFAULT_TUNING,
+    private readonly physics: Pick<PhysicsWorld, 'setLinvel' | 'setTranslation'> = noBodyPhysics,
+    private readonly body: BodyHandle = 0,
+  ) {}
 
   /** Called after surface follow, before mountain systems, while RIDING. */
   update(prev: Readonly<PlayerState>, curr: PlayerState, dtSec: number, forcedFall = false): void {
@@ -117,17 +135,32 @@ export class RiderConditionSystem {
           const v = prev.velocity;
           this.fallHeading = Math.hypot(v.x, v.z) > 2 ? Math.atan2(v.x, -v.z) : null;
           this.transition(curr, 'FALLEN');
+          // Crash impact: the fall eats part of the horizontal speed at
+          // once; the slide friction takes the rest while down. Vertical
+          // speed is kept.
+          this.scaleHorizontal(curr, this.tuning.fallImpactSpeedKeep);
+          this.bleedFallSlide(curr, dtSec);
         }
         break;
       case 'FALLEN':
         if (curr.conditionSec >= this.tuning.fallDownSec) {
           this.transition(curr, 'RECOVERING');
           standUpAligned(curr, this.fallHeading);
+          // Getting up happens standing still: pin the body where the slide
+          // stopped. (The physics pin runs every RECOVERING tick below.)
+          this.recoverHold.x = curr.position.x;
+          this.recoverHold.y = curr.position.y;
+          this.recoverHold.z = curr.position.z;
+          this.holdForRecovery(curr);
+        } else {
+          this.bleedFallSlide(curr, dtSec);
         }
         break;
       case 'RECOVERING':
         if (curr.conditionSec >= this.tuning.fallRecoverSec) {
           this.transition(curr, 'RIDING');
+        } else {
+          this.holdForRecovery(curr);
         }
         break;
     }
@@ -147,4 +180,27 @@ export class RiderConditionSystem {
     player.conditionSec = 0;
     if (condition === 'FALLEN') this.instabilitySec = 0;
   }
+
+  /** While down the slide bleeds out exponentially (on top of friction). */
+  private bleedFallSlide(player: PlayerState, dtSec: number): void {
+    this.scaleHorizontal(player, Math.exp(-this.tuning.fallSlideDampingPerSec * dtSec));
+  }
+
+  private scaleHorizontal(player: PlayerState, factor: number): void {
+    player.velocity.x *= factor;
+    player.velocity.z *= factor;
+    this.physics.setLinvel(this.body, player.velocity);
+  }
+
+  private holdForRecovery(player: PlayerState): void {
+    player.position.x = this.recoverHold.x;
+    player.position.y = this.recoverHold.y;
+    player.position.z = this.recoverHold.z;
+    player.velocity.x = 0;
+    player.velocity.y = 0;
+    player.velocity.z = 0;
+    this.physics.setTranslation(this.body, player.position);
+    this.physics.setLinvel(this.body, player.velocity);
+  }
 }
+
