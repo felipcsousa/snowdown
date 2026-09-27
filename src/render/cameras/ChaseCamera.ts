@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Vec3 } from '../../simulation/state/Vec3';
 import { lerpAngle } from '../../simulation/state/interpolation';
-import { CAMERA_TUNING, FOV_FRAMING_SCALE, fovCurveKmh, rollTargetDeg, springStep } from './cameraTuning';
+import { CAMERA_TUNING, FOV_FRAMING_SCALE, fovCurveKmh, rollTargetDeg, springStep, type CameraFraming } from './cameraTuning';
 
 /** Per-frame camera inputs, all read from the current simulation state. */
 export interface CameraFrameInput {
@@ -56,7 +56,13 @@ export class ChaseCamera {
   private readonly tmpB = new THREE.Vector3();
   private readonly tmpC = new THREE.Vector3();
 
-  private fov = fovCurveKmh(0) * FOV_FRAMING_SCALE;
+  /** Per-map chase framing (set once via setFraming by the map attach);
+   *  defaults are the audited dream values from CAMERA_TUNING. */
+  private behindDistM: number = CAMERA_TUNING.behindDist;
+  private upDistM: number = CAMERA_TUNING.upDist;
+  private fovFramingScale: number = FOV_FRAMING_SCALE;
+
+  private fov = fovCurveKmh(0) * this.fovFramingScale;
   private rollDeg = 0;
   private shakeAmp = 0;
   /** Clock for the deterministic shake oscillation (advances while shaking). */
@@ -75,6 +81,13 @@ export class ChaseCamera {
     // visible from the base valley.
     this.camera = new THREE.PerspectiveCamera(this.fov, aspect, 0.1, 9000);
     this.camera.position.copy(this.pos);
+  }
+
+  /** Applies a mountain's chase framing (Renderer.applyPresentation). */
+  setFraming(framing: CameraFraming): void {
+    this.behindDistM = framing.behindDistM;
+    this.upDistM = framing.upDistM;
+    this.fovFramingScale = framing.fovFramingScale;
   }
 
   /** Impact shake, scaled by vertical impact speed (no dip — see addLandingDip). */
@@ -113,14 +126,14 @@ export class ChaseCamera {
     // lag fraction (never written into the spring state — see ffVel note).
     const onLift = input.onLift === true;
     this.liftBlend += ((onLift ? 1 : 0) - this.liftBlend) * Math.min(1, dt * 1.5);
-    const followDist = t.behindDist + this.liftBlend * 3.2;
+    const followDist = this.behindDistM + this.liftBlend * 3.2;
     const lagSec = (2 / Math.sqrt(t.stiffnessH)) * t.speedFollowCompensation;
     const behindX = -Math.sin(heading) * followDist;
     const behindZ = Math.cos(heading) * followDist;
 
     const desired = this.tmpA.set(
       input.position.x + behindX,
-      input.position.y + t.upDist + this.liftBlend * 1.6,
+      input.position.y + this.upDistM + this.liftBlend * 1.6,
       input.position.z + behindZ,
     );
 
@@ -222,7 +235,7 @@ export class ChaseCamera {
     // the player sinks to the bottom of the frame — at speed, aim along the
     // velocity instead so the view pitches with the slope.
     if (speed > 1.5) {
-      const aimDist = t.behindDist * 0.8 + la;
+      const aimDist = this.behindDistM * 0.8 + la;
       this.tmpC.set(
         input.position.x + (input.velocity.x / speed) * aimDist,
         input.position.y + (input.velocity.y / speed) * aimDist,
@@ -276,7 +289,7 @@ export class ChaseCamera {
     this.camera.lookAt(this.look);
 
     // --- dynamic FOV and camera roll ---
-    const fovTarget = fovCurveKmh(speed * 3.6) * FOV_FRAMING_SCALE;
+    const fovTarget = fovCurveKmh(speed * 3.6) * this.fovFramingScale;
     this.fov += (fovTarget - this.fov) * Math.min(1, t.fovRate * dt);
     if (Math.abs(this.camera.fov - this.fov) > 0.01) {
       this.camera.fov = this.fov;

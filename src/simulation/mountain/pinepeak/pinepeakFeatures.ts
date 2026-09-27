@@ -1,5 +1,6 @@
 import type { TrimeshDesc } from '../../../physics/PhysicsWorld';
 import type { Vec3 } from '../../state/Vec3';
+import { wrapPi } from '../../math';
 import type { PinePeakTerrain, PisteProfile } from './pinepeakTerrain';
 
 /**
@@ -254,9 +255,9 @@ export function placeSafetyNets(terrain: PinePeakTerrain): SafetyNet[] {
         // Outside of a bend: heading turns AWAY from this side.
         const c = s[Math.max(0, i - 6)]!;
         const d = s[Math.min(s.length - 1, i + 6)]!;
-        let turn = Math.atan2(d.x - p.x, d.z - p.z) - Math.atan2(p.x - c.x, p.z - c.z);
-        while (turn > Math.PI) turn -= Math.PI * 2;
-        while (turn < -Math.PI) turn += Math.PI * 2;
+        const turn = wrapPi(
+          Math.atan2(d.x - p.x, d.z - p.z) - Math.atan2(p.x - c.x, p.z - c.z),
+        );
         const outside = side === 1 ? turn > 0.24 : turn < -0.24;
         if (drop > 2.2 || outside) {
           const o = profile.halfWidth + 3;

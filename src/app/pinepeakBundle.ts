@@ -14,6 +14,7 @@ import {
 } from '../render/mountain/pinepeak/pinepeakWorld';
 import type { MountainBundle } from './mountainBundle';
 import { renderTrailMap } from '../render/mountain/pinepeak/pinepeakTrailMap';
+import { PINEPEAK_PRESENTATION } from '../render/presentation';
 import { LAKE, PISTES, SUMMIT_Y, VILLAGE } from '../simulation/mountain/pinepeak/pinepeakLayout';
 
 /**
@@ -85,6 +86,9 @@ export function buildPinePeakBundle(): MountainBundle {
         renderTrailMap(mountain, [...scenery.trees.core, ...scenery.trees.far], scenery.buildings),
     },
     attach(renderer, chairCountOf) {
+      // PinePeak's own judge targets: this map's look lives in its profile —
+      // the shared tuning keeps the audited dream values.
+      renderer.applyPresentation(PINEPEAK_PRESENTATION);
       const world = buildPinePeakWorld(mountain, scenery, chairCountOf);
       renderer.addWorldVisuals(world, mountain.definition, mountain.terrain.heightAt);
       renderer.setFogRange(1600, 10500);

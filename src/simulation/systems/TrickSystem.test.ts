@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { TRICK_SPIN_RATE, TrickSystem, turnRemainder } from './TrickSystem';
+import { TRICK_SPIN_RATE, TrickSystem } from './TrickSystem';
+import { wrapPi } from '../math';
 import { testPlayerState } from '../../../tests/helpers/testPlayerState';
 import type { PlayerState } from '../state/PlayerState';
 
@@ -21,9 +22,9 @@ function jump(system: TrickSystem, airTicks: number, steer: number): boolean {
 }
 
 describe('TrickSystem', () => {
-  it('turnRemainder folds whole turns', () => {
-    expect(turnRemainder(Math.PI * 2 + 0.1)).toBeCloseTo(0.1);
-    expect(turnRemainder(-Math.PI * 4 - 0.2)).toBeCloseTo(-0.2);
+  it('wrapPi folds whole turns', () => {
+    expect(wrapPi(Math.PI * 2 + 0.1)).toBeCloseTo(0.1);
+    expect(wrapPi(-Math.PI * 4 - 0.2)).toBeCloseTo(-0.2);
   });
 
   it('a held steer over a small bump never spins the rider down', () => {

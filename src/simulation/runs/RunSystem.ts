@@ -41,7 +41,6 @@ export class RunSystem {
   private stats: RunStats = createRunStats();
   /** Finish regions valid for the run in progress (set at startRun). */
   private activeFinishRegions: RegionDefinition[] = [];
-  private activeStartId = '';
   private lastX = 0;
   private lastY = 0;
   private lastZ = 0;
@@ -126,11 +125,11 @@ export class RunSystem {
   ): void {
     run.status = 'RUNNING';
     run.index += 1;
+    run.startRegionId = startRegion.id;
     run.startTick = tick;
     run.finishTick = 0;
     run.elapsedTicks = 0;
     this.activeFinishRegions = this.finishByStart.get(startRegion.id) ?? [];
-    this.activeStartId = startRegion.id;
     this.stats = createRunStats();
     this.route.reset();
     this.route.push(tracking);
@@ -149,6 +148,7 @@ export class RunSystem {
    */
   private abortRun(run: RunState): void {
     run.status = 'ABORTED';
+    run.startRegionId = null;
     this.activeFinishRegions = [];
   }
 
@@ -192,7 +192,7 @@ export class RunSystem {
     this.stats.avgSpeedMs = this.stats.timeSec > 0 ? this.stats.distanceM / this.stats.timeSec : 0;
     this.completed.push({
       index: run.index,
-      startRegionId: this.activeStartId,
+      startRegionId: run.startRegionId ?? '',
       startTick: run.startTick,
       finishTick: tick,
       elapsedTicks: run.elapsedTicks,

@@ -8,6 +8,8 @@ export interface TransportState {
   status: TransportStatus;
   /** Lift currently being ridden (or last boarded); null while RIDING. */
   liftId: string | null;
+  /** Progress along the lift path while ON_LIFT (0..1); null otherwise. */
+  rideProgress: number | null;
   /** Current cable speed multiplier — ramps toward speedScaleTarget. */
   speedScale: number;
   /** What the dev toggle asked for (1x or 4x); the flip is instant, the
@@ -16,5 +18,5 @@ export interface TransportState {
 }
 
 export function createTransportState(): TransportState {
-  return { status: 'RIDING', liftId: null, speedScale: 1, speedScaleTarget: 1 };
+  return { status: 'RIDING', liftId: null, rideProgress: null, speedScale: 1, speedScaleTarget: 1 };
 }

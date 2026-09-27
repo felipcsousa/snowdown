@@ -14,7 +14,13 @@ import { SnowboarderAvatar } from './objects/SnowboarderAvatar';
 import { ChaseCamera, type CollisionProbe } from './cameras/ChaseCamera';
 import { DebugGizmos, type DebugGizmoData, type DebugGizmoToggles } from './debug/DebugGizmos';
 import { addSky, type Sky } from './SkyDome';
-import { setupLighting, sunOffset } from './LightingSetup';
+import {
+  applyLightingProfile,
+  setupLighting,
+  sunOffset,
+  type LightingRig,
+} from './LightingSetup';
+import { DREAM_PRESENTATION, type PresentationProfile } from './presentation';
 import { FogRestore } from './fogRestore';
 import { updateHorizonMaterials } from './mountain/HorizonMaterial';
 import { buildPisteMarkers } from './mountain/PisteMarkers';
@@ -22,7 +28,6 @@ import { addCumulusField, type CumulusField } from './mountain/CloudSea';
 import { SnowSpray } from './objects/SnowSpray';
 import { disposeObject3D } from './disposeObject3D';
 import { renderQuality } from './quality';
-import { PINEPEAK_CHAIR_SYNC_DIST_M } from './mountain/pinepeak/pinepeakLifts';
 
 /** Optional debug visualization payload (gizmos read sim + input state). */
 export type DebugFrameData = Omit<DebugGizmoData, 'position'>;
@@ -31,9 +36,12 @@ export interface FrameVisuals {
   debug?: DebugFrameData;
 }
 
-/** Chair sink of one lift (procedural worlds own their lift visuals). */
+/** Chair sink of one lift (procedural worlds own their lift visuals).
+ *  syncRadiusM: chair poses freeze beyond this distance from the player —
+ *  each lift owns its gate (the renderer stays map-agnostic). */
 export interface LiftChairView {
   readonly centroid: THREE.Vector3;
+  readonly syncRadiusM: number;
   update(poses: readonly ChairPose[]): void;
 }
 
@@ -90,6 +98,7 @@ export class Renderer {
   // --- cena ---
   readonly scene = new THREE.Scene();
   private readonly avatar: SnowboarderAvatar;
+  private readonly rig: LightingRig;
   private readonly sun: THREE.DirectionalLight;
   private readonly sunOffset = new THREE.Vector3(25, 40, 15);
   private sky: Sky | null = null;
@@ -133,14 +142,15 @@ export class Renderer {
 
     // Cena: céu alpino (domo + env map gerado do gradiente), névoa casada com
     // o horizonte, luzes e exposição vivem em LightingSetup (P12.4) — o
-    // renderer só guarda o sol para o follow por quadro.
-    const rig = setupLighting(this.scene, this.gl);
-    this.sun = rig.sun;
-    this.fogRestore = new FogRestore(rig.fog);
+    // renderer só guarda o sol para o follow por quadro. O perfil é o look
+    // auditado do dream; o mapa escolhido reaplica o seu no attach.
+    this.rig = setupLighting(this.scene, this.gl, DREAM_PRESENTATION.lighting);
+    this.sun = this.rig.sun;
+    this.fogRestore = new FogRestore(this.rig.fog);
 
     // Sol no céu NORTE (hemisfério sul — El Colorado/Chile): sombras caem
     // para o sul, legíveis na descida da câmera chase.
-    this.sunOffset.copy(sunOffset());
+    this.sunOffset.copy(sunOffset(DREAM_PRESENTATION.lighting));
 
     this.sky = addSky(this.scene, this.gl);
     this.scene.add(this.spray.points);
@@ -253,6 +263,16 @@ export class Renderer {
   /** Forwards the collected-token set to the world visuals (if any). */
   setCollectedTokens(ids: ReadonlySet<number>): void {
     this.world?.setCollectedTokens?.(ids);
+  }
+
+  /** Applies a mountain's presentation profile (lighting + chase framing).
+   *  Called by the chosen bundle on attach; the default rig is the audited
+   *  dream look — a map that needs its own carries its profile instead of
+   *  overriding the shared tuning. */
+  applyPresentation(profile: PresentationProfile): void {
+    applyLightingProfile(this.gl, this.scene, this.rig, profile.lighting);
+    this.sunOffset.copy(sunOffset(profile.lighting));
+    this.camera.setFraming(profile.camera);
   }
 
   /** Camera currently rendering the frame (chase or F5 overview) — diagnostics
@@ -427,8 +447,9 @@ export class Renderer {
     const worldLift = this.world?.lifts.get(liftId);
     if (worldLift) {
       const c = worldLift.centroid;
+      const r = worldLift.syncRadiusM;
       const d2 = (c.x - this.interpolated.x) ** 2 + (c.z - this.interpolated.z) ** 2;
-      if (d2 < PINEPEAK_CHAIR_SYNC_DIST_M * PINEPEAK_CHAIR_SYNC_DIST_M) worldLift.update(poses);
+      if (d2 < r * r) worldLift.update(poses);
       return;
     }
     const visuals = this.liftVisuals.get(liftId);

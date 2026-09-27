@@ -2,6 +2,7 @@ import type { CompletedRun } from '../runs/RunSystem';
 import type { TrickLanding } from '../systems/TrickSystem';
 import type { PlayerState } from '../state/PlayerState';
 import type { Vec3 } from '../state/Vec3';
+import { formatSec } from '../format';
 
 /**
  * Game layer on top of the ride (scoring, combos, pickups, medals, records).
@@ -198,10 +199,4 @@ export class GameSession {
   private toast(title: string, detail: string, tone: ToastTone): void {
     this.toasts.push({ id: ++this.toastSeq, title, detail, tone });
   }
-}
-
-export function formatSec(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = sec - m * 60;
-  return `${m}:${s.toFixed(1).padStart(4, '0')}`;
 }

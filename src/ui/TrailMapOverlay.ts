@@ -5,6 +5,8 @@
  * map canvas and the legend data come from the app layer.
  */
 
+import { escapeHtml } from './escapeHtml';
+
 export type LegendBadge = 'green' | 'blue' | 'red' | 'black' | 'orange';
 
 export interface TrailMapLegend {
@@ -129,8 +131,4 @@ export class TrailMapOverlay {
       <div class="tm-foot">Pontos <strong>${legend.score.toLocaleString('en-US')}</strong> · ${legend.flakes}</div>
       <div class="tm-hint">M ou Esc para fechar</div>`;
   }
-}
-
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 }

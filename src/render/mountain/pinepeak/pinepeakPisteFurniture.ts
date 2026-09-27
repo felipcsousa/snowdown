@@ -1,11 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { PisteProfile } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
-import type {
-  MountainDefinition,
-  PisteDifficulty,
-} from '../../../simulation/mountain/MountainDefinition';
+import { wrapPi } from '../../../simulation/math';
+import type { MountainDefinition } from '../../../simulation/mountain/MountainDefinition';
 import { PISTES, VILLAGE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import { difficultyColor, difficultyCss } from '../../difficultyPalette';
 import {
   NET_HEIGHT_M,
   type SafetyNet,
@@ -17,14 +16,6 @@ import {
  * bends, start banners over each piste and the FINISH arch in the village.
  * Visual only (thin props — a rider can brush through them).
  */
-
-const DIFFICULTY_COLOR: Record<PisteDifficulty, number> = {
-  green: 0x2fae4e,
-  blue: 0x1f6fe0,
-  red: 0xe0312b,
-  black: 0x16181c,
-  orange: 0xf28a12,
-};
 
 const POLE_SPACING_M = 38;
 
@@ -44,9 +35,7 @@ function edgeFrames(
     const b2 = pts[Math.min(pts.length - 1, i + 6)]!;
     const h0 = Math.atan2(pts[i]!.x - a2.x, pts[i]!.z - a2.z);
     const h1 = Math.atan2(b2.x - pts[i]!.x, b2.z - pts[i]!.z);
-    let dh = h1 - h0;
-    while (dh > Math.PI) dh -= Math.PI * 2;
-    while (dh < -Math.PI) dh += Math.PI * 2;
+    const dh = wrapPi(h1 - h0);
     out.push({ x: pts[i]!.x, z: pts[i]!.z, nx: -tz / len, nz: tx / len, curv: dh, s: pts[i]!.s });
   }
   return out;
@@ -121,7 +110,7 @@ export function buildPisteFurniture(
   discGeo.translate(0, 1.95, 0);
   const poleMat = new THREE.MeshStandardMaterial({ color: 0xff6a1a, roughness: 0.55 });
   disposables.push(poleGeo, discGeo, poleMat);
-  const poles: Array<{ x: number; y: number; z: number; yaw: number; color: number }> = [];
+  const poles: Array<{ x: number; y: number; z: number; yaw: number; color: THREE.Color }> = [];
 
   // --- nets (one strip mesh per run of outside-bend samples) ---
   const tex = netTexture();
@@ -138,7 +127,7 @@ export function buildPisteFurniture(
 
   for (const profile of profiles) {
     const layout = PISTES.find((p) => p.id === profile.id)!;
-    const color = DIFFICULTY_COLOR[layout.difficulty];
+    const color = difficultyColor(layout.difficulty);
     const frames = edgeFrames(profile);
     const offset = profile.halfWidth + 1.2;
     let nextPole = 20;
@@ -164,13 +153,12 @@ export function buildPisteFurniture(
   const discMesh = new THREE.InstancedMesh(discGeo, discMat, poles.length);
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
-  const c = new THREE.Color();
   poles.forEach((p, i) => {
     q.setFromEuler(new THREE.Euler(0, p.yaw, 0));
     m.compose(new THREE.Vector3(p.x, p.y, p.z), q, new THREE.Vector3(1, 1, 1));
     poleMesh.setMatrixAt(i, m);
     discMesh.setMatrixAt(i, m);
-    discMesh.setColorAt(i, c.setHex(p.color));
+    discMesh.setColorAt(i, p.color);
   });
   for (const mesh of [poleMesh, discMesh]) {
     mesh.castShadow = true;
@@ -204,7 +192,7 @@ export function buildPisteFurniture(
     );
     const idx = profile.samples.indexOf(near);
     const next = profile.samples[Math.min(profile.samples.length - 1, idx + 3)]!;
-    const bg = '#' + DIFFICULTY_COLOR[piste.difficulty].toString(16).padStart(6, '0');
+    const bg = difficultyCss(piste.difficulty);
     addArch(
       group,
       disposables,

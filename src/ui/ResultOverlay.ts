@@ -1,6 +1,7 @@
 import type { CompletedRun } from '../simulation/runs/RunSystem';
 import type { RunResult } from '../simulation/game/GameSession';
-import { formatKm, formatRunTime } from './format';
+import { formatKm, formatRunTime } from '../simulation/format';
+import { escapeHtml } from './escapeHtml';
 
 const MEDAL_LABEL = { gold: '🥇 OURO', silver: '🥈 PRATA', bronze: '🥉 BRONZE' } as const;
 
@@ -93,8 +94,4 @@ export class ResultOverlay {
     window.removeEventListener('keydown', this.onKey);
     this.root.remove();
   }
-}
-
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 }

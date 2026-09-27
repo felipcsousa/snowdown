@@ -6,7 +6,8 @@ import {
   type PisteDifficulty,
 } from '../simulation/mountain/MountainDefinition';
 import { FIXED_DT } from '../simulation/config';
-import { formatSec, type PisteInfo } from '../simulation/game/GameSession';
+import { formatSec } from '../simulation/format';
+import type { PisteInfo } from '../simulation/game/GameSession';
 import type { GameHudModel, MedalTarget } from './GameHud';
 
 /**
@@ -118,14 +119,9 @@ function promptLine(ctx: GameHudContext, speed: number): string {
 
 function liftProgress(ctx: GameHudContext): GameHudModel['lift'] {
   const { state, definition } = ctx;
-  if (state.transport.status !== 'ON_LIFT') return null;
+  // LiftSystem publishes the arc progress itself — no projection here.
+  if (state.transport.status !== 'ON_LIFT' || state.transport.rideProgress === null) return null;
   const lift = definition.lifts.find((l) => l.id === state.transport.liftId);
   if (!lift) return null;
-  const a = lift.path[0]!;
-  const b = lift.path[lift.path.length - 1]!;
-  const dx = b.x - a.x;
-  const dz = b.z - a.z;
-  const pos = state.player.position;
-  const t = ((pos.x - a.x) * dx + (pos.z - a.z) * dz) / (dx * dx + dz * dz);
-  return { name: lift.name, progress: Math.min(1, Math.max(0, t)) };
+  return { name: lift.name, progress: state.transport.rideProgress };
 }

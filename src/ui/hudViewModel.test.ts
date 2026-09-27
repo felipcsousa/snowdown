@@ -9,7 +9,7 @@ import {
 import { createSimulationState } from '../simulation/state/SimulationState';
 import { FIXED_DT } from '../simulation/config';
 import type { RegionDefinition } from '../simulation/mountain/MountainDefinition';
-import { formatKm, formatRunTime } from './format';
+import { formatKm, formatRunTime } from '../simulation/format';
 
 const BOARDING: RegionDefinition = {
   id: 'board-main',

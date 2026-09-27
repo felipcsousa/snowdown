@@ -34,6 +34,7 @@ import {
   type MountainDefinition,
   type RegionDefinition,
 } from '../simulation/mountain/MountainDefinition';
+import { difficultyCss } from '../render/difficultyPalette';
 import {
   buildDebugRows,
   buildHudData,
@@ -42,14 +43,8 @@ import {
 import { buildGrayboxBundle } from './grayboxBundle';
 import { buildDreamBundle, loadDreamMountainSource } from './dreamBundle';
 import { buildPinePeakBundle } from './pinepeakBundle';
+import { GameController } from './gameController';
 import type { MountainBundle } from './mountainBundle';
-import { GameSession, type RecordStore } from '../simulation/game/GameSession';
-import { GameHud } from '../ui/GameHud';
-import { formatRunTime } from '../ui/format';
-import { TrailMapOverlay, type TrailMapLegend } from '../ui/TrailMapOverlay';
-import { medalFor } from '../simulation/game/GameSession';
-import { buildGameHudModel } from '../ui/gameHudModel';
-import { regionContains } from '../simulation/mountain/MountainDefinition';
 import { MountainSession } from '../simulation/session/MountainSession';
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
 import { AssetManager } from '../assets/AssetManager';
@@ -60,35 +55,17 @@ import {
 } from '../assets/characterFallback';
 import { createSingleFlightLoader } from '../assets/singleFlight';
 
-const DIFFICULTY_CSS: Record<string, string> = {
-  green: '#2fae4e',
-  blue: '#1f6fe0',
-  red: '#e0312b',
-  black: '#16181c',
-  orange: '#f28a12',
-};
+/** The playable mountains (P13): PinePeak by default; #dream / #graybox keep
+ *  the other worlds. Uniform async factories — the app never branches on
+ *  flavor beyond this one selection point. */
+type MountainId = 'pinepeak' | 'dream' | 'graybox';
+type BundleFactory = () => Promise<MountainBundle>;
 
-/** Best run times per piste, persisted in the browser (best effort). */
-function localRecordStore(): RecordStore {
-  const key = (pisteId: string): string => `pinepeak.best.${pisteId}`;
-  return {
-    best(pisteId) {
-      try {
-        const raw = window.localStorage.getItem(key(pisteId));
-        const value = raw === null ? NaN : Number(raw);
-        return Number.isFinite(value) ? value : null;
-      } catch {
-        return null;
-      }
-    },
-    save(pisteId, timeSec) {
-      try {
-        window.localStorage.setItem(key(pisteId), String(timeSec));
-      } catch {
-        // Storage unavailable (private mode): records live for the session only.
-      }
-    },
-  };
+function selectedMountainId(): MountainId {
+  const hash = window.location.hash;
+  if (hash.includes('graybox')) return 'graybox';
+  if (hash.includes('dream')) return 'dream';
+  return 'pinepeak';
 }
 
 /** Boarding zones of ALL lifts (HUD prompt); empty when absent. */
@@ -107,17 +84,11 @@ function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[
  * P7: ONE continuous mountain world. Runs start/finish via regions; between
  * runs the player physically rides to the lift and back up — no menu, no
  * scene swap, no teleport. The GameApp owns composition; it contains no
- * gameplay rules itself.
+ * gameplay rules itself (scoring/HUD/trail map live in GameController).
  */
 export class GameApp {
   private readonly hud: Hud;
-  private readonly gameHud: GameHud;
-  private trailMap: TrailMapOverlay | null = null;
-  private game: GameSession | null = null;
-  private gameContent: MountainBundle['game'] | null = null;
-  private lastRunIndex = 0;
-  private runPisteStart: string | null = null;
-  private definition: MountainDefinition | null = null;
+  private game: GameController | null = null;
   private readonly debugOverlay: DebugOverlay;
   private readonly debugControls = new DebugControls();
   private readonly perf = new PerformanceMonitor();
@@ -188,7 +159,6 @@ export class GameApp {
 
   constructor(private readonly container: HTMLElement) {
     this.hud = new Hud(container);
-    this.gameHud = new GameHud(container);
     if (window.location.hash.includes('debug')) document.body.classList.add('debug-hud');
     this.debugOverlay = new DebugOverlay(container);
     this.motionAudit = window.location.hash.includes('motionAudit')
@@ -202,10 +172,10 @@ export class GameApp {
   /** Pre-run mode selection. The lock is structural: the run's Simulation is
    *  built with the chosen mode and nothing can change it mid-run. */
   showModeMenu(): void {
-    // Warm up the default map while the user reads the menu (P11). The
-    // graybox fixture path skips it — its content differs entirely. The
-    // same single-flight operation serves the later game start (P12.1 D).
-    if (window.location.hash.includes('dream')) {
+    // Warm up the dream map while the user reads the menu (P11) — its GLBs
+    // are the only async loads. The same single-flight operations serve the
+    // later game start (P12.1 D).
+    if (selectedMountainId() === 'dream') {
       void this.dreamTerrainOnce().catch((error: unknown) => {
         console.warn('GameApp: dream terrain warm-up falhou (tenta de novo no Play)', error);
       });
@@ -230,15 +200,30 @@ export class GameApp {
     }
   }
 
+  /** The ONE map-selection branch (see selectedMountainId). */
+  private bundleFactory(): BundleFactory {
+    switch (selectedMountainId()) {
+      case 'graybox':
+        return async () => buildGrayboxBundle();
+      case 'dream':
+        return () =>
+          buildDreamBundle({
+            terrain: this.dreamTerrainOnce(),
+            library: this.dreamLibraryOnce(),
+            onStage: (label) => {
+              document.title = label;
+            },
+          });
+      case 'pinepeak':
+        return async () => buildPinePeakBundle();
+    }
+  }
+
   private async start(mode: ControlMode): Promise<void> {
     document.title = 'STG:enter';
     // ONE mountain, ONE world space, ONE terrain (P7 §1). Built once; every
-    // system consumes it as data. The DREAM showcase is THE game (P11) and
-    // carries El Colorado's real piste traces; `#graybox` keeps the old
-    // fixture for regression.
-    const useGraybox = window.location.hash.includes('graybox');
-    const useDream = window.location.hash.includes('dream');
-
+    // system consumes it as data. The DREAM showcase carries El Colorado's
+    // real piste traces; `#graybox` keeps the old fixture for regression.
     this.physics = new RapierPhysicsAdapter(GRAVITY);
     this.renderer = new Renderer(this.container);
     this.resultOverlay = new ResultOverlay(this.container);
@@ -249,38 +234,22 @@ export class GameApp {
     const characterLoad = this.loadCharacter();
 
     // ONE mountain behind ONE interface (P12.1 C1): the flavor builders own
-    // terrain extraction, dressing, obstacle colliders and fog — the app
-    // layer never assembles a mountain by hand. The DREAM bundle shares the
-    // menu's single-flight preloads (P12.1 D) — never a second load.
-    // The El Colorado playable map was discarded (P11, user decision): the
-    // dream showcase IS the game and carries El Colorado's real piste traces
-    // (PISTE_82/83/80 live on as Zorros/Pinguino/Mirador); `#graybox` keeps
-    // the fixture for regression.
-    const bundle = useGraybox
-      ? buildGrayboxBundle()
-      : !useDream
-        ? buildPinePeakBundle()
-        : await buildDreamBundle({
-            terrain: this.dreamTerrainOnce(),
-            library: this.dreamLibraryOnce(),
-            onStage: (label) => {
-              document.title = label;
-            },
-          });
+    // terrain extraction, dressing, obstacle colliders, look and fog — the
+    // app layer never assembles a mountain by hand.
+    const bundle = await this.bundleFactory()();
     const definition = bundle.definition;
 
     this.boardingZones = resolveBoardingZones(definition);
-    this.definition = definition;
-    this.gameContent = bundle.game ?? null;
-    this.game = new GameSession(
-      bundle.game?.pistes ?? [],
-      bundle.game?.tokens ?? [],
-      localRecordStore(),
-    );
+    this.game = new GameController({
+      container: this.container,
+      renderer: this.renderer,
+      definition,
+      content: bundle.game,
+    });
     this.minimapPistes = definition.pistes.map((piste) => ({
       id: piste.id,
       points: piste.centerline.map((pt) => ({ x: pt.x, z: pt.z })),
-      color: DIFFICULTY_CSS[piste.difficulty],
+      color: difficultyCss(piste.difficulty),
     }));
     this.minimapLifts = definition.lifts.map((lift) => ({
       id: lift.id,
@@ -318,14 +287,6 @@ export class GameApp {
     this.input = new InputManager([new KeyboardInput(window), new GamepadInput(navigator)]);
     this.minimap = new Minimap(this.container);
     this.minimap.setLandmarks(bundle.game?.landmarks ?? []);
-    const game = bundle.game;
-    if (game) {
-      this.trailMap = new TrailMapOverlay(
-        this.container,
-        () => game.trailMap(),
-        () => this.trailMapLegend(),
-      );
-    }
     document.title = 'STG:input';
 
     // Hook de debug/validação (nunca usado pelo gameplay): inspeção do estado,
@@ -385,8 +346,7 @@ export class GameApp {
     this.input?.dispose();
     this.renderer?.dispose();
     this.hud.dispose();
-    this.gameHud.dispose();
-    this.trailMap?.dispose();
+    this.game?.dispose();
     this.debugOverlay.dispose();
     this.physics?.dispose();
   }
@@ -421,8 +381,7 @@ export class GameApp {
       const { runSystem, liftSystem } = mountain;
       for (const run of runSystem.completed) {
         this.session.recordRun(run);
-        const result = this.game?.onRunFinished(run);
-        this.resultOverlay?.show(run, result);
+        this.resultOverlay?.show(run, this.game?.onRunFinished(run));
       }
       runSystem.completed.length = 0;
       for (const ride of liftSystem.completedRides) {
@@ -484,10 +443,8 @@ export class GameApp {
     this.wind.update(this.debugControls.feedback.wind, speedKmh);
     this.speedLines?.update(this.debugControls.feedback.speedLines, speedKmh, frameDeltaSec);
 
-    // --- Game layer: tricks, pickups, run starts, player HUD ---
-    this.updateGame(frameDeltaSec);
-
-    // --- UI ---
+    // --- Game layer (session/HUD/trail map) + technical UI ---
+    this.game?.update(this.simulation, frameDeltaSec);
     const hudCtx = this.hudViewContext();
     this.hud.update(buildHudData(hudCtx));
     if (this.debugOverlay.isVisible) {
@@ -495,78 +452,6 @@ export class GameApp {
     }
     this.motionAudit?.frame(nowMs, this.simulation, this.clock, this.renderer, steps, frameDeltaSec);
   };
-
-  /** Feeds the game session (scoring/pickups) and draws the player HUD. */
-  private updateGame(frameDeltaSec: number): void {
-    const sim = this.simulation!;
-    const game = this.game;
-    const definition = this.definition;
-    if (!game || !definition) return;
-    const state = sim.state;
-    for (const landing of sim.trickLandings) game.onTrickLanding(landing);
-    sim.trickLandings.length = 0;
-    if (state.run.index !== this.lastRunIndex && state.run.status === 'RUNNING') {
-      this.lastRunIndex = state.run.index;
-      const p = state.player.position;
-      const start = definition.regions.find(
-        (r) => r.kind === 'run-start' && regionContains({ ...r, radius: r.radius + 25 }, p.x, p.z),
-      );
-      this.runPisteStart = start?.id ?? null;
-      if (start) game.onRunStarted(start.id);
-    }
-    game.update(state.player, frameDeltaSec, state.transport.status === 'RIDING');
-    this.renderer!.setCollectedTokens(game.collected);
-    const content = this.gameContent;
-    this.gameHud.update(
-      buildGameHudModel({
-        state,
-        definition,
-        score: game.score,
-        combo: game.combo,
-        tokensGot: game.collected.size,
-        tokensTotal: game.tokenTotal,
-        runPiste: this.runPisteStart ? game.pisteByStart(this.runPisteStart) : null,
-        altitude: content?.altitude ?? { baseM: 0, scale: 1 },
-      }),
-    );
-    this.gameHud.pushToasts(game.toasts);
-    game.toasts.length = 0;
-    const p = state.player;
-    this.trailMap?.update(p.position.x, p.position.z, Math.atan2(p.velocity.x, -p.velocity.z));
-  }
-
-  /** Legend rows for the trail map (records come from the same store). */
-  private trailMapLegend(): TrailMapLegend {
-    const definition = this.definition!;
-    const content = this.gameContent;
-    const records = localRecordStore();
-    return {
-      pistes: (content?.pistes ?? []).map((info) => {
-        const piste = definition.pistes.find((p) => p.id === info.id);
-        const best = records.best(info.id);
-        const stats = content?.pisteStats[info.id];
-        return {
-          name: info.name,
-          badge: piste?.difficulty ?? 'blue',
-          lengthKm: (stats?.lengthM ?? 0) / 1000,
-          avgDeg: stats?.avgDeg ?? 0,
-          best: best === null ? null : formatRunTime(best),
-          medal: best === null ? null : medalFor(best, info.medals),
-        };
-      }),
-      lifts: definition.lifts.map((lift) => {
-        let length = 0;
-        for (let i = 1; i < lift.path.length; i++) {
-          const a = lift.path[i - 1]!;
-          const b = lift.path[i]!;
-          length += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
-        }
-        return { name: lift.name, lengthM: length, rideMin: length / lift.speedMetersPerSecond / 60 };
-      }),
-      score: this.game?.score ?? 0,
-      flakes: `❄ ${this.game?.collected.size ?? 0}/${this.game?.tokenTotal ?? 0}`,
-    };
-  }
 
   /** Boarding zones of all lifts, resolved once at start (HUD prompt). */
   private boardingZones: RegionDefinition[] = [];

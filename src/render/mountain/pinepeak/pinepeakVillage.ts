@@ -112,13 +112,18 @@ function roof(
   return parts;
 }
 
+/** One home for the storey height (buildChalet geometry + collider height). */
+export function chaletFloorH(spec: Pick<ChaletSpec, 'kind'>): number {
+  return spec.kind === 'lodge' ? 3.4 : 3.1;
+}
+
 function buildChalet(
   spec: ChaletSpec,
   groundY: number,
 ): { body: THREE.BufferGeometry; windows: THREE.BufferGeometry; height: number } {
   const wood = new THREE.Color(spec.wood);
   const { width: w, depth: d } = spec;
-  const floorH = spec.kind === 'lodge' ? 3.4 : 3.1;
+  const floorH = chaletFloorH(spec);
   const wallH = spec.floors * floorH;
   const rise = w * (spec.kind === 'lodge' ? 0.36 : 0.42);
   const parts: THREE.BufferGeometry[] = [];
@@ -294,21 +299,34 @@ export interface VillageVisuals {
   dispose(): void;
 }
 
-export function villageFootprints(
+/** One chalet as ONE datum: geometry spec + collider box, computed together
+ *  so what you see is what you hit (no second generation pass to diverge). */
+export interface VillageBuilding {
+  spec: ChaletSpec;
+  /** Ground under the lowest corner — the body's base. */
+  baseY: number;
+  /** Collider box (slightly wider, sunk 0.4 m into the snow). */
+  footprint: BuildingFootprint;
+}
+
+export function villageBuildings(
   groundY: (x: number, z: number) => number,
   blocked: BuildingFilter,
-): BuildingFootprint[] {
-  return villageSpecs(blocked).map((s) => {
-    const y = minCornerY(s, groundY);
-    const floorH = s.kind === 'lodge' ? 3.4 : 3.1;
+): VillageBuilding[] {
+  return villageSpecs(blocked).map((spec) => {
+    const baseY = minCornerY(spec, groundY);
     return {
-      x: s.x,
-      z: s.z,
-      y,
-      width: s.width + 0.4,
-      depth: s.depth + 0.4,
-      height: 1 + s.floors * floorH,
-      yaw: s.yaw,
+      spec,
+      baseY,
+      footprint: {
+        x: spec.x,
+        z: spec.z,
+        y: baseY - 0.4,
+        width: spec.width + 0.4,
+        depth: spec.depth + 0.4,
+        height: 1 + spec.floors * chaletFloorH(spec),
+        yaw: spec.yaw,
+      },
     };
   });
 }
@@ -331,16 +349,13 @@ function minCornerY(s: ChaletSpec, groundY: (x: number, z: number) => number): n
   return y - 0.4;
 }
 
-export function buildVillage(
-  groundY: (x: number, z: number) => number,
-  blocked: BuildingFilter,
-): VillageVisuals {
+export function buildVillage(village: readonly VillageBuilding[]): VillageVisuals {
   const group = new THREE.Group();
   group.name = 'pinepeak-village';
   const bodies: THREE.BufferGeometry[] = [];
   const windows: THREE.BufferGeometry[] = [];
-  for (const spec of villageSpecs(blocked)) {
-    const built = buildChalet(spec, minCornerY(spec, groundY));
+  for (const b of village) {
+    const built = buildChalet(b.spec, b.baseY);
     bodies.push(built.body);
     windows.push(built.windows);
   }

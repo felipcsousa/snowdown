@@ -2,7 +2,7 @@ import type { PinePeakMountain } from '../../../simulation/mountain/pinepeak/pin
 import type { TreeInstance } from './pinepeakForest';
 import type { BuildingFootprint } from './pinepeakVillage';
 import { LAKE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
-import type { PisteDifficulty } from '../../../simulation/mountain/MountainDefinition';
+import { difficultyCss } from '../../difficultyPalette';
 
 /**
  * Illustrated trail map of PinePeak drawn once from the real world data
@@ -10,14 +10,6 @@ import type { PisteDifficulty } from '../../../simulation/mountain/MountainDefin
  * lift lines and stations) — the in-game version of the resort's printed
  * map. North (the summit) is up.
  */
-
-const COLOR: Record<PisteDifficulty, string> = {
-  green: '#2fae4e',
-  blue: '#1f6fe0',
-  red: '#e0312b',
-  black: '#15171b',
-  orange: '#f28a12',
-};
 
 export interface TrailMapImage {
   canvas: HTMLCanvasElement;
@@ -111,7 +103,7 @@ export function renderTrailMap(
       ctx.stroke();
     };
     stroke('rgba(255,255,255,0.95)', 9);
-    stroke(COLOR[piste.difficulty], 5);
+    stroke(difficultyCss(piste.difficulty), 5);
     for (let i = 6; i < pts.length - 2; i += 12) {
       const a = pts[i]!;
       const b = pts[i + 1]!;

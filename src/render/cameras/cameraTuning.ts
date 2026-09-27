@@ -34,8 +34,19 @@ export const FOV_CURVE: readonly (readonly [number, number])[] = [
  * the reference shot uses a tighter, mildly telephoto framing — the rider
  * reads large against compressed background peaks. Keeps the curve's speed
  * response intact. 0.9 → effective sweep ≈ 13.5° across the curve.
+ * Per-map overrides live in PresentationProfile (render/presentation.ts).
  */
-export const FOV_FRAMING_SCALE = 1.0;
+export const FOV_FRAMING_SCALE = 0.9;
+
+/** Per-map chase framing overrides (dream values below are the default). */
+export interface CameraFraming {
+  /** Chase distance behind the rider (m). */
+  behindDistM: number;
+  /** Chase height above the rider (m). */
+  upDistM: number;
+  /** Multiplier on the FOV curve (telephoto < 1 < wide). */
+  fovFramingScale: number;
+}
 
 export function fovCurveKmh(speedKmh: number): number {
   return curveAt(FOV_CURVE, speedKmh);
@@ -110,8 +121,8 @@ export const CAMERA_TUNING = {
   // ChaseCamera (the spring state advances by a low-passed posVel × 2/ω ×
   // this fraction) — the r36 trick of shortening the desired offset was
   // inert above ~5.5 m/s once minFollowDist floored it.
-  behindDist: 5.4,
-  upDist: 2.7,
+  behindDist: 3.6,
+  upDist: 2.0,
   /** Fraction of the spring follow lag cancelled by feed-forward (0..1). */
   speedFollowCompensation: 1.0,
   /** 1/s — low-pass rate of the feed-forward velocity (lens-shake guard). */

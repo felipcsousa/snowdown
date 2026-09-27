@@ -1,6 +1,7 @@
 import { smoothstep01, type SnowboardTuning, DEFAULT_TUNING } from '../tuning/SnowboardTuning';
 import type { PlayerState } from '../state/PlayerState';
 import type { RiderCondition } from '../state/RiderCondition';
+import { wrapPi } from '../math';
 
 /**
  * Pure fall-trigger evaluation (P8). Extensible: future obstacle/collision
@@ -61,9 +62,7 @@ export function standUpAligned(player: PlayerState): void {
   const vz = player.velocity.z;
   if (Math.hypot(vx, vz) > 1.5) {
     const travel = Math.atan2(vx, -vz);
-    let off = travel - player.yaw;
-    while (off > Math.PI) off -= Math.PI * 2;
-    while (off < -Math.PI) off += Math.PI * 2;
+    const off = wrapPi(travel - player.yaw);
     // Only a board left facing backwards is squared up; sideways is kept
     // (the rider steers out of it — the edge model handles recovery).
     if (Math.abs(off) > STAND_UP_REALIGN_RAD) player.yaw = travel;

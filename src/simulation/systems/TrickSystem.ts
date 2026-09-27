@@ -1,4 +1,5 @@
 import type { PlayerState } from '../state/PlayerState';
+import { wrapPi } from '../math';
 
 /** Airborne spin rate at full steer (rad/s): a 360 needs ~0.9 s of air. */
 export const TRICK_SPIN_RATE = 7.2;
@@ -19,12 +20,6 @@ export interface TrickLanding {
   spinDeg: number;
   grabSec: number;
   clean: boolean;
-}
-
-/** Signed remainder of `rad` against whole turns, in [−π, π]. */
-export function turnRemainder(rad: number): number {
-  const turn = Math.PI * 2;
-  return rad - Math.round(rad / turn) * turn;
 }
 
 /**
@@ -61,7 +56,7 @@ export class TrickSystem {
       const spin = curr.trickSpinRad;
       // Under half a turn the rider just straightens out (no trick, no fall).
       const clean =
-        Math.abs(spin) < Math.PI || Math.abs(turnRemainder(spin)) <= TRICK_LANDING_TOLERANCE_RAD;
+        Math.abs(spin) < Math.PI || Math.abs(wrapPi(spin)) <= TRICK_LANDING_TOLERANCE_RAD;
       this.landings.push({
         tick,
         airtimeSec: this.airSec,

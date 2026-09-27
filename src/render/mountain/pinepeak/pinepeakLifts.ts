@@ -47,6 +47,8 @@ function chairGeometry(): { geometry: THREE.BufferGeometry; materials: THREE.Mat
 export class PinePeakLiftVisuals {
   readonly group = new THREE.Group();
   readonly centroid = new THREE.Vector3();
+  /** Chair sync gate (Renderer stays map-agnostic; see LiftChairView). */
+  readonly syncRadiusM = PINEPEAK_CHAIR_SYNC_DIST_M;
   private readonly path: LiftPath;
   private readonly upChairs: THREE.InstancedMesh;
   private readonly downChairs: THREE.InstancedMesh;

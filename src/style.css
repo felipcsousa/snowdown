@@ -529,6 +529,7 @@ body.debug-hud .hud {
   font-weight: 700;
   letter-spacing: 0.5px;
 }
+/* Badge colors mirror the canonical trail palette (render/difficultyPalette.ts). */
 .ghud-badge {
   width: 16px;
   height: 16px;

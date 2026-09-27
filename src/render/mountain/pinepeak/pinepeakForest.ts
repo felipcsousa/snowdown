@@ -4,6 +4,7 @@ import type { LiftDefinition } from '../../../simulation/mountain/MountainDefini
 import type { PinePeakTerrain } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { baseHeight } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { fbm, hash01, smoothstep } from '../../../simulation/mountain/pinepeak/noise';
+import { segmentDistance } from '../../../simulation/mountain/PisteTrackingSystem';
 import { CORE_BOUNDS, LAKE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import { farSurfaceHeight } from './pinepeakTerrainMesh';
 
@@ -88,20 +89,6 @@ function makeFarPineGeometry(): THREE.BufferGeometry {
   return g;
 }
 
-function distToSegment(
-  px: number,
-  pz: number,
-  ax: number,
-  az: number,
-  bx: number,
-  bz: number,
-): number {
-  const dx = bx - ax;
-  const dz = bz - az;
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz)));
-  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
-}
-
 /** Deterministic tree placement over the massif (collidable) and ranges. */
 export function placeTrees(
   terrain: PinePeakTerrain,
@@ -140,7 +127,7 @@ export function placeTrees(
       density *= 1 - smoothstep(34, 44, slopeDeg);
       density *= 1 - clearing;
       if (Math.hypot((x - LAKE.x) / LAKE.rx, (z - LAKE.z) / LAKE.rz) < 1.25) continue;
-      if (liftSegs.some(([ax, az, bx, bz]) => distToSegment(x, z, ax, az, bx, bz) < 13)) continue;
+      if (liftSegs.some(([ax, az, bx, bz]) => segmentDistance(x, z, ax, az, bx, bz) < 13)) continue;
       if (keepOut.some((o) => Math.hypot(x - o.x, z - o.z) < o.radius)) continue;
       if (hash01(c, r, 7) > density * 0.9) continue;
       const scale = 0.75 + hash01(c, r, 9) * 0.7 + (1 - smoothstep(0, 450, y)) * 0.15;
