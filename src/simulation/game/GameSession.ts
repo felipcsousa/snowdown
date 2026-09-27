@@ -56,6 +56,8 @@ const AIR_TOKEN_POINTS = 250;
 const COMBO_WINDOW_SEC = 7;
 const MAX_COMBO = 5;
 
+const MEDAL_NAME = { gold: 'ouro', silver: 'prata', bronze: 'bronze' } as const;
+
 export function medalFor(timeSec: number, targets: readonly [number, number, number]): Medal {
   if (timeSec <= targets[0]) return 'gold';
   if (timeSec <= targets[1]) return 'silver';
@@ -110,7 +112,7 @@ export class GameSession {
     }
     if (riding) this.collect(player.position);
     if (player.condition === 'FALLEN' && this.lastCondition !== 'FALLEN') {
-      if (this.combo > 1) this.toast('Combo lost', `x${this.combo}`, 'fail');
+      if (this.combo > 1) this.toast('Combo perdido', `x${this.combo}`, 'fail');
       this.combo = 1;
       this.comboTimer = 0;
     }
@@ -119,7 +121,7 @@ export class GameSession {
 
   onTrickLanding(landing: TrickLanding): void {
     if (!landing.clean) {
-      this.toast('Wipeout!', `${trickName(landing)} over-rotated`, 'fail');
+      this.toast('Caiu!', `${trickName(landing)} girou demais`, 'fail');
       this.combo = 1;
       this.comboTimer = 0;
       return;
@@ -140,7 +142,7 @@ export class GameSession {
   onRunStarted(startRegionId: string): void {
     this.runScoreStart = this.score;
     const piste = this.pisteByStart(startRegionId);
-    if (piste) this.toast(piste.name, `Gold ${formatSec(piste.medals[0])} · Go!`, 'info');
+    if (piste) this.toast(piste.name, `Ouro em ${formatSec(piste.medals[0])} · Vai!`, 'info');
   }
 
   onRunFinished(run: CompletedRun): RunResult {
@@ -164,12 +166,12 @@ export class GameSession {
     this.results.push(result);
     if (medal) {
       this.toast(
-        `${medal[0]!.toUpperCase()}${medal.slice(1)} medal!`,
+        `Medalha de ${MEDAL_NAME[medal]}!`,
         `${formatSec(time)}  ·  +${medalBonus}`,
         'medal',
       );
     } else {
-      this.toast('Run complete', formatSec(time), 'info');
+      this.toast('Descida completa', formatSec(time), 'info');
     }
     return result;
   }
@@ -189,7 +191,7 @@ export class GameSession {
       this.collected.add(token.id);
       const points = (token.air ? AIR_TOKEN_POINTS : TOKEN_POINTS) * this.combo;
       this.score += points;
-      this.toast(token.air ? 'Golden flake' : 'Snowflake', `+${points}`, 'pickup');
+      this.toast(token.air ? 'Floco dourado' : 'Floco', `+${points}`, 'pickup');
     }
   }
 

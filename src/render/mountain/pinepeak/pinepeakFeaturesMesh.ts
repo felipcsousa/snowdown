@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   kickerMesh,
+  rampProfile,
   type Kicker,
   type Token,
 } from '../../../simulation/mountain/pinepeak/pinepeakFeatures';
@@ -38,6 +39,23 @@ export function buildKickers(
     lipParts.push(lip);
     const nx = -k.dirZ;
     const nz = k.dirX;
+    // Blue dye lines along both ramp edges: the kicker reads from uphill.
+    for (const side of [-1, 1]) {
+      for (let r = 0; r < 8; r++) {
+        const t0 = (r / 8) * k.length;
+        const t1 = ((r + 1) / 8) * k.length;
+        const tm = (t0 + t1) / 2;
+        const x = k.origin.x + k.dirX * tm + nx * side * (k.width / 2 - 0.35);
+        const z = k.origin.z + k.dirZ * tm + nz * side * (k.width / 2 - 0.35);
+        const y0 = heightAt(x, z) + rampProfile(t0 / k.length, k.height);
+        const y1 = heightAt(x, z) + rampProfile(t1 / k.length, k.height);
+        const seg = new THREE.BoxGeometry(0.28, 0.05, Math.hypot(t1 - t0, y1 - y0) + 0.05);
+        seg.rotateX(-Math.atan2(y1 - y0, t1 - t0));
+        seg.rotateY(yaw);
+        seg.translate(x, (y0 + y1) / 2 + 0.04, z);
+        lipParts.push(seg);
+      }
+    }
     for (const side of [-1, 1]) {
       for (const t of [0.35, 1]) {
         const x = k.origin.x + k.dirX * k.length * t + nx * side * (k.width / 2 + 0.5);

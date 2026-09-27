@@ -73,7 +73,7 @@ function locationLine(
   const alt = `${altitude.toLocaleString('en-US')} m`;
   if (state.transport.status !== 'RIDING') {
     const lift = definition.lifts.find((l) => l.id === state.transport.liftId);
-    return { name: lift?.name ?? 'Chairlift', badge: null, hint: alt };
+    return { name: lift?.name ?? 'Teleférico', badge: null, hint: alt };
   }
   const tracking = state.piste;
   const id = tracking.insideKnownPiste ? tracking.currentPisteId : null;
@@ -82,36 +82,36 @@ function locationLine(
     return {
       name: piste.name,
       badge: piste.difficulty,
-      hint: `${alt} · ride through a start gate to race`,
+      hint: `${alt} · passe pelo portal de largada para cronometrar`,
     };
   }
   const near = pisteById(definition, tracking.nearestPisteId);
   if (near && tracking.distanceFromCenterline < 90) {
-    return { name: 'Off-piste', badge: null, hint: `${alt} · near ${near.name}` };
+    return { name: 'Fora de pista', badge: null, hint: `${alt} · perto de ${near.name}` };
   }
-  return { name: 'Backcountry', badge: null, hint: alt };
+  return { name: 'Montanha', badge: null, hint: alt };
 }
 
 function promptLine(ctx: GameHudContext, speed: number): string {
   const { state, definition } = ctx;
   switch (state.transport.status) {
     case 'LIFT_BOARDING':
-      return 'Boarding… hold on!';
+      return 'Embarcando… segure firme!';
     case 'ON_LIFT':
-      return `G  ${state.transport.speedScale > 1 ? 'normal speed' : 'fast ride'}   ·   H  skip to the top`;
+      return `G  ${state.transport.speedScale > 1 ? 'velocidade normal' : 'acelerar'}   ·   H  pular para o topo`;
     case 'DISEMBARKING':
       return '';
     case 'RIDING':
       break;
   }
-  if (state.player.condition === 'FALLEN') return 'Wipeout! Getting back up…';
+  if (state.player.condition === 'FALLEN') return 'Caiu! Levantando…';
   const pos = state.player.position;
   for (const lift of definition.lifts) {
     const zone = definition.regions.find((r) => r.id === lift.boardingRegionId);
     if (!zone || !regionContains(zone, pos.x, pos.z)) continue;
     return speed < BOARD_SPEED_MS
-      ? `Press F to ride the ${lift.name}`
-      : `Slow down (Shift) to board the ${lift.name}`;
+      ? `Aperte F para pegar o ${lift.name}`
+      : `Freie (Shift) para embarcar no ${lift.name}`;
   }
   return '';
 }

@@ -110,9 +110,14 @@ export function baseHeight(x: number, z: number): number {
   const rim = rimDistance(x, z);
   const w = smoothstep(-300, 300, rim);
   const inner = w < 1 ? massifHeight(x, z) : 0;
-  const outer = w > 0 ? rangeHeight(x, z, rim) : 0;
-  // Southern snow berm past the village: the valley stays contained.
-  return mix(inner, outer, w) + 45 * smoothstep(-1150, -1285, z);
+  // The encircling ranges always stand above the massif they border (the
+  // cirque behind the summit, the walls beside the pistes): the resort is
+  // a bowl, never a plateau with an edge to ride off.
+  const outer = w > 0 ? Math.max(rangeHeight(x, z, rim), inner + 80, massifProfile(z) + 70) : 0;
+  // Southern snow berm past the village + a rim along the whole core edge:
+  // wherever the ranges open into a valley, the playable area stays closed.
+  const rim2 = smoothstep(-150, -15, coreSignedDistance(x, z));
+  return mix(inner, outer, w) + 45 * smoothstep(-1150, -1285, z) + 60 * rim2;
 }
 
 // ---------------------------------------------------------------------------

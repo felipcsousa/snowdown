@@ -73,7 +73,7 @@ export function buildPinePeakBundle(): MountainBundle {
     attach(renderer, chairCountOf) {
       const world = buildPinePeakWorld(mountain, scenery, chairCountOf);
       renderer.addWorldVisuals(world, mountain.definition, mountain.terrain.heightAt);
-      renderer.setFogRange(1100, 8500);
+      renderer.setFogRange(1600, 10500);
     },
   };
 }

@@ -33,27 +33,27 @@ export class ModeMenu {
         <div class="mode-options">
           <button type="button" data-mode="simple">
             <strong>SIMPLE</strong>
-            <span>Steer and the assist handles edges, weight and pressure.</span>
-            <em>Recommended · key 1</em>
+            <span>Você só direciona — o assistente cuida de borda, peso e pressão.</span>
+            <em>Recomendado · tecla 1</em>
           </button>
           <button type="button" data-mode="pro">
             <strong>PRO</strong>
-            <span>You set the edge (Q/E) and weight (W/S) — clean carves keep speed.</span>
-            <em>For riders · key 2</em>
+            <span>Você controla a borda (Q/E) e o peso (W/S) — carving limpo mantém a velocidade.</span>
+            <em>Para experientes · tecla 2</em>
           </button>
         </div>
         <div class="menu-controls">
-          <div><kbd>A</kbd><kbd>D</kbd> carve</div>
-          <div><kbd>Space</kbd> jump</div>
-          <div><kbd>A</kbd><kbd>D</kbd> in the air: spin</div>
-          <div><kbd>C</kbd> tuck · grab</div>
-          <div><kbd>Shift</kbd> brake</div>
-          <div><kbd>V</kbd> skate</div>
-          <div><kbd>F</kbd> ride the lift</div>
-          <div><kbd>R</kbd> restart</div>
+          <div><kbd>A</kbd><kbd>D</kbd> curvas</div>
+          <div><kbd>Espaço</kbd> pular</div>
+          <div><kbd>A</kbd><kbd>D</kbd> no ar: girar</div>
+          <div><kbd>C</kbd> agachar · grab</div>
+          <div><kbd>Shift</kbd> frear</div>
+          <div><kbd>V</kbd> remar</div>
+          <div><kbd>F</kbd> pegar o lift</div>
+          <div><kbd>R</kbd> reiniciar</div>
         </div>
-        <p class="mode-hint">Race the five runs for medals · land spins for points · collect ❄</p>
-        <p class="menu-loading">Grooming the pistes…</p>
+        <p class="mode-hint">Desça as 5 pistas atrás de medalhas · acerte giros para pontuar · colete ❄</p>
+        <p class="menu-loading">Preparando as pistas…</p>
       </div>`;
 
     this.element.querySelectorAll<HTMLButtonElement>('button[data-mode]').forEach((button) => {

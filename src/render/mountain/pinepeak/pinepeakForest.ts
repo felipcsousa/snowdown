@@ -18,7 +18,7 @@ import { farSurfaceHeight } from './pinepeakTerrainMesh';
 const TILE_M = 300;
 const LOD_NEAR_M = 520;
 const CORE_SPACING_M = 7.5;
-const FAR_SPACING_M = 16;
+const FAR_SPACING_M = 12;
 
 export interface TreeInstance {
   x: number;
@@ -171,7 +171,7 @@ export function placeTrees(
           baseHeight(x, z + 8) - baseHeight(x, z - 8),
         ) / 16;
       const stand = fbm(x / 420, z / 420, 3, 91);
-      let density = smoothstep(-0.05, 0.35, stand);
+      let density = smoothstep(0.05, 0.3, stand);
       density *= 1 - smoothstep(380, 560, y + stand * 80);
       density *= 1 - smoothstep(0.5, 0.75, slope);
       if (hash01(c, r, 17) > density * 0.85) continue;

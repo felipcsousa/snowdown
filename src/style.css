@@ -381,14 +381,15 @@ body {
   inset: 0;
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
+  padding-right: 24px;
   pointer-events: none; /* o mundo continua atrás; só o painel captura clique */
 }
 
 .result-panel {
   pointer-events: auto;
-  min-width: 340px;
-  max-width: 420px;
+  min-width: 300px;
+  max-width: 340px;
   padding: 22px 26px;
   border: 1px solid rgba(157, 197, 232, 0.35);
   border-radius: 12px;
@@ -808,4 +809,11 @@ body.debug-hud .hud {
 }
 .result-panel {
   font-family: 'Inter', 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
+}
+
+@media (max-width: 720px) {
+  .result-overlay {
+    justify-content: center;
+    padding-right: 0;
+  }
 }
