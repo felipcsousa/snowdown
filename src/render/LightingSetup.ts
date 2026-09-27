@@ -55,7 +55,7 @@ export function setupLighting(scene: THREE.Scene, gl: THREE.WebGLRenderer): Ligh
   // The shadow volume follows the player and covers the whole visible slope
   // (~340 m each way): 4096² over 680 m ≈ 6 texels/m at PCFSoft quality.
   sun.shadow.camera.near = 20;
-  sun.shadow.camera.far = 1200;
+  sun.shadow.camera.far = 1600;
   sun.shadow.camera.left = -340;
   sun.shadow.camera.right = 340;
   sun.shadow.camera.top = 340;
@@ -73,5 +73,5 @@ export function setupLighting(scene: THREE.Scene, gl: THREE.WebGLRenderer): Ligh
 
 /** Rigid sun offset vector (sun sits fixed in the sky along SUN_DIR). */
 export function sunOffset(): THREE.Vector3 {
-  return SUN_DIR.clone().multiplyScalar(160);
+  return SUN_DIR.clone().multiplyScalar(700);
 }

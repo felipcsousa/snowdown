@@ -34,25 +34,20 @@ import {
   type MountainDefinition,
   type RegionDefinition,
 } from '../simulation/mountain/MountainDefinition';
-import {
-  buildDebugRows,
-  buildHudData,
-  type HudViewContext,
-} from '../ui/hudViewModel';
+import { buildDebugRows, buildHudData, type HudViewContext } from '../ui/hudViewModel';
 import { buildGrayboxBundle } from './grayboxBundle';
 import { buildDreamBundle, loadDreamMountainSource } from './dreamBundle';
+import { buildPinePeakBundle } from './pinepeakBundle';
 import { MountainSession } from '../simulation/session/MountainSession';
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
 import { AssetManager } from '../assets/AssetManager';
 import { dreamLibraryManifest } from '../assets/AssetManifest';
-import {
-  characterAssetManager,
-  loadCharacterByPriority,
-} from '../assets/characterFallback';
+import { characterAssetManager, loadCharacterByPriority } from '../assets/characterFallback';
 import { createSingleFlightLoader } from '../assets/singleFlight';
 
 /** Boarding zones of ALL lifts (HUD prompt); empty when absent. */
-function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[] {  return definition.lifts
+function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[] {
+  return definition.lifts
     .map((lift) => regionById(definition, lift.boardingRegionId))
     .filter((region): region is RegionDefinition => region !== null);
 }
@@ -119,8 +114,8 @@ export class GameApp {
   private readonly dreamTerrainOnce = createSingleFlightLoader(
     async (): Promise<DreamMountainSource> => loadDreamMountainSource(),
   );
-  private readonly dreamLibraryOnce = createSingleFlightLoader(
-    (): Promise<ThreeGroup> => this.loadDreamLibrary(),
+  private readonly dreamLibraryOnce = createSingleFlightLoader((): Promise<ThreeGroup> =>
+    this.loadDreamLibrary(),
   );
   private readonly onRestartKey = (e: KeyboardEvent): void => {
     if (e.code === 'KeyR' && this.runStarted) {
@@ -156,7 +151,7 @@ export class GameApp {
     // Warm up the default map while the user reads the menu (P11). The
     // graybox fixture path skips it — its content differs entirely. The
     // same single-flight operation serves the later game start (P12.1 D).
-    if (!window.location.hash.includes('graybox')) {
+    if (window.location.hash.includes('dream')) {
       void this.dreamTerrainOnce().catch((error: unknown) => {
         console.warn('GameApp: dream terrain warm-up falhou (tenta de novo no Play)', error);
       });
@@ -175,7 +170,8 @@ export class GameApp {
     try {
       await this.start(mode);
     } catch (error) {
-      document.title = 'STG-ERR: ' + String(error && (error as Error).message || error).slice(0, 120);
+      document.title =
+        'STG-ERR: ' + String((error && (error as Error).message) || error).slice(0, 120);
       throw error;
     }
   }
@@ -187,6 +183,7 @@ export class GameApp {
     // carries El Colorado's real piste traces; `#graybox` keeps the old
     // fixture for regression.
     const useGraybox = window.location.hash.includes('graybox');
+    const useDream = window.location.hash.includes('dream');
 
     this.physics = new RapierPhysicsAdapter(GRAVITY);
     this.renderer = new Renderer(this.container);
@@ -207,13 +204,15 @@ export class GameApp {
     // the fixture for regression.
     const bundle = useGraybox
       ? buildGrayboxBundle()
-      : await buildDreamBundle({
-          terrain: this.dreamTerrainOnce(),
-          library: this.dreamLibraryOnce(),
-          onStage: (label) => {
-            document.title = label;
-          },
-        });
+      : !useDream
+        ? buildPinePeakBundle()
+        : await buildDreamBundle({
+            terrain: this.dreamTerrainOnce(),
+            library: this.dreamLibraryOnce(),
+            onStage: (label) => {
+              document.title = label;
+            },
+          });
     const definition = bundle.definition;
 
     this.boardingZones = resolveBoardingZones(definition);
@@ -267,6 +266,7 @@ export class GameApp {
       renderer: this.renderer,
       minimap: this.minimap,
       minimapPaths: { pistes: this.minimapPistes, lifts: this.minimapLifts },
+      definition,
     };
     this.motionAudit?.attach({
       simulation: this.simulation,
@@ -416,7 +416,14 @@ export class GameApp {
     if (this.debugOverlay.isVisible) {
       this.debugOverlay.update(buildDebugRows(hudCtx));
     }
-    this.motionAudit?.frame(nowMs, this.simulation, this.clock, this.renderer, steps, frameDeltaSec);
+    this.motionAudit?.frame(
+      nowMs,
+      this.simulation,
+      this.clock,
+      this.renderer,
+      steps,
+      frameDeltaSec,
+    );
   };
 
   /** Boarding zones of all lifts, resolved once at start (HUD prompt). */

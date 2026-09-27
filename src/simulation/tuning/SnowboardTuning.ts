@@ -129,6 +129,8 @@ export interface SnowboardTuning {
   // --- rider condition (P8: RIDING → FALLEN → RECOVERING → RIDING) ---
   /** Pre-impact speed along the landing normal (m/s) that counts as hard. */
   fallImpactMs: number;
+  /** Horizontal speed lost in ONE tick that counts as an obstacle crash (m/s). */
+  crashSpeedDropMs: number;
   /** Edge-catch trigger: min speed (m/s) for an unstable skid. */
   fallSkidMinSpeedMs: number;
   /** Edge-catch trigger: slip angle (deg) past grip release. */
@@ -242,6 +244,7 @@ export const DEFAULT_TUNING: SnowboardTuning = {
   roughFrictionAdd: 0.05,
 
   fallImpactMs: 8.5,
+  crashSpeedDropMs: 6,
   fallSkidMinSpeedMs: 11,
   fallSkidSlipDeg: 40,
   fallSkidRatioMin: 0.85,

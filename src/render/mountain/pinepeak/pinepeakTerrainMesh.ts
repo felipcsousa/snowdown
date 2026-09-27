@@ -1,0 +1,366 @@
+import * as THREE from 'three';
+import type { PinePeakTerrain } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
+import {
+  baseHeight,
+  coreSignedDistance,
+} from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
+import { fbm, smoothstep } from '../../../simulation/mountain/pinepeak/noise';
+import { LAKE, LAKE_Y } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+
+/**
+ * PinePeak terrain visuals: the baked core heightfield (same grid as the
+ * physics collider) split into chunks for frustum culling, the far low-poly
+ * ranges around the resort, and the frozen Crystal Lake.
+ *
+ * Look: stylized low-poly alpine — off-piste snow is FACETED (per-fragment
+ * derivative normals), groomed corridors are smooth with fine corduroy along
+ * the fall line; steep faces expose cool grey-brown rock.
+ */
+
+const CHUNK_CELLS = 60;
+
+const SNOW = new THREE.Color(0xf4f7fc);
+const SNOW_SHADE = new THREE.Color(0xe6edf7);
+const ROCK = new THREE.Color(0x7c7d86);
+const ROCK_WARM = new THREE.Color(0x8c7a6f);
+const FOREST_FLOOR = new THREE.Color(0xdfe7ef);
+const FAR_FOREST = new THREE.Color(0x9fb3be);
+
+const VERT_HEAD = /* glsl */ `
+  attribute float groom;
+  attribute vec2 gdir;
+  varying float vGroom;
+  varying vec2 vGdir;
+  varying vec3 vWPos;
+  varying vec3 vWNormal;
+`;
+const VERT_BODY = /* glsl */ `
+  vGroom = groom;
+  vGdir = gdir;
+  vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+  vWNormal = normalize(mat3(modelMatrix) * objectNormal);
+`;
+const FRAG_HEAD = /* glsl */ `
+  varying float vGroom;
+  varying vec2 vGdir;
+  varying vec3 vWPos;
+  varying vec3 vWNormal;
+  uniform float facetAmount;
+  float ppHash(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+`;
+// Corduroy: stripes ACROSS the fall line (grooves run along travel).
+const FRAG_COLOR = /* glsl */ `
+  {
+    float dist = length(vWPos - cameraPosition);
+    vec2 dir = normalize(vGdir + vec2(1e-4));
+    vec2 perp = vec2(-dir.y, dir.x);
+    float phase = dot(vWPos.xz, perp) / 1.1;
+    float fw = fwidth(phase);
+    float stripe = 0.5 + 0.5 * cos(phase * 6.28318);
+    float aa = 1.0 - smoothstep(0.25, 0.7, fw);
+    float cord = mix(0.5, stripe, aa) - 0.5;
+    float fade = 1.0 - smoothstep(50.0, 220.0, dist);
+    diffuseColor.rgb *= 1.0 + cord * 0.16 * vGroom * fade;
+    // Slightly brighter, cleaner snow on the groom; faint speckle off-piste.
+    diffuseColor.rgb *= mix(0.985 + 0.03 * ppHash(floor(vWPos.xz * 0.5)), 1.02, vGroom);
+  }
+`;
+const FRAG_NORMAL = /* glsl */ `
+  {
+    vec3 flatN = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
+    if (dot(flatN, vWNormal) < 0.0) flatN = -flatN;
+    float facet = facetAmount * (1.0 - vGroom);
+    vec3 wN = normalize(mix(normalize(vWNormal), flatN, facet));
+    normal = normalize((viewMatrix * vec4(wN, 0.0)).xyz);
+  }
+`;
+
+export function createTerrainMaterial(facetAmount: number): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.82,
+    metalness: 0,
+  });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.facetAmount = { value: facetAmount };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${VERT_HEAD}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${FRAG_HEAD}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_COLOR}`)
+      .replace(
+        '#include <normal_fragment_begin>',
+        `#include <normal_fragment_begin>\n${FRAG_NORMAL}`,
+      );
+  };
+  return material;
+}
+
+/** Albedo of the core terrain at one grid point (snow / rock by slope). */
+function coreAlbedo(
+  x: number,
+  z: number,
+  y: number,
+  slopeDeg: number,
+  groom: number,
+  out: THREE.Color,
+): THREE.Color {
+  const n = fbm(x / 40, z / 40, 2, 5);
+  const rockT = smoothstep(33, 42, slopeDeg + n * 6) * (1 - groom);
+  out.copy(SNOW).lerp(SNOW_SHADE, 0.5 + 0.5 * fbm(x / 120, z / 120, 2, 9));
+  if (y < 420) out.lerp(FOREST_FLOOR, 0.25 * (1 - groom));
+  out.lerp(n > 0 ? ROCK_WARM : ROCK, rockT);
+  return out;
+}
+
+export interface PinePeakTerrainVisuals {
+  group: THREE.Group;
+  dispose(): void;
+}
+
+export function buildPinePeakTerrain(terrain: PinePeakTerrain): PinePeakTerrainVisuals {
+  const group = new THREE.Group();
+  group.name = 'pinepeak-terrain';
+  const disposables: Array<{ dispose(): void }> = [];
+
+  const coreMaterial = createTerrainMaterial(0.55);
+  const farMaterial = createTerrainMaterial(1.0);
+  disposables.push(coreMaterial, farMaterial);
+
+  const { grid } = terrain;
+  const { cols, rows, cellSize, heights } = grid;
+  const at = (c: number, r: number): number =>
+    heights[Math.min(rows - 1, Math.max(0, r)) * cols + Math.min(cols - 1, Math.max(0, c))]!;
+
+  const color = new THREE.Color();
+  for (let r0 = 0; r0 < rows - 1; r0 += CHUNK_CELLS) {
+    for (let c0 = 0; c0 < cols - 1; c0 += CHUNK_CELLS) {
+      const r1 = Math.min(rows - 1, r0 + CHUNK_CELLS);
+      const c1 = Math.min(cols - 1, c0 + CHUNK_CELLS);
+      const w = c1 - c0 + 1;
+      const hgt = r1 - r0 + 1;
+      const vCount = w * hgt;
+      const positions = new Float32Array(vCount * 3);
+      const normals = new Float32Array(vCount * 3);
+      const colors = new Float32Array(vCount * 3);
+      const groomAttr = new Float32Array(vCount);
+      const gdir = new Float32Array(vCount * 2);
+      for (let r = r0; r <= r1; r++) {
+        for (let c = c0; c <= c1; c++) {
+          const v = (r - r0) * w + (c - c0);
+          const k = r * cols + c;
+          const x = grid.originX + c * cellSize;
+          const z = grid.originZ + r * cellSize;
+          const y = heights[k]!;
+          positions[v * 3] = x;
+          positions[v * 3 + 1] = y;
+          positions[v * 3 + 2] = z;
+          const dx = (at(c + 1, r) - at(c - 1, r)) / (2 * cellSize);
+          const dz = (at(c, r + 1) - at(c, r - 1)) / (2 * cellSize);
+          const len = Math.hypot(dx, 1, dz);
+          normals[v * 3] = -dx / len;
+          normals[v * 3 + 1] = 1 / len;
+          normals[v * 3 + 2] = -dz / len;
+          const slopeDeg = Math.acos(1 / len) * (180 / Math.PI);
+          const g = terrain.groom[k]!;
+          coreAlbedo(x, z, y, slopeDeg, g, color);
+          colors[v * 3] = color.r;
+          colors[v * 3 + 1] = color.g;
+          colors[v * 3 + 2] = color.b;
+          groomAttr[v] = g;
+          gdir[v * 2] = terrain.groomDirX[k]!;
+          gdir[v * 2 + 1] = terrain.groomDirZ[k]!;
+        }
+      }
+      const indices: number[] = [];
+      for (let r = 0; r < hgt - 1; r++) {
+        for (let c = 0; c < w - 1; c++) {
+          const a = r * w + c;
+          const b = a + 1;
+          const d = a + w;
+          const e = d + 1;
+          // Same diagonal split as the physics collider (RapierPhysicsAdapter
+          // createTerrainCollider): the drawn surface IS the ridden one.
+          indices.push(a, d, b, b, d, e);
+        }
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geometry.setAttribute('groom', new THREE.BufferAttribute(groomAttr, 1));
+      geometry.setAttribute('gdir', new THREE.BufferAttribute(gdir, 2));
+      geometry.setIndex(indices);
+      geometry.computeBoundingSphere();
+      geometry.computeBoundingBox();
+      const mesh = new THREE.Mesh(geometry, coreMaterial);
+      mesh.receiveShadow = true;
+      mesh.castShadow = true;
+      mesh.name = `terrain-chunk-${r0}-${c0}`;
+      group.add(mesh);
+      disposables.push(geometry);
+    }
+  }
+
+  const far = buildFarTerrain(farMaterial);
+  group.add(far);
+  disposables.push(far.geometry);
+
+  const lake = buildLake();
+  group.add(lake);
+  disposables.push(lake.geometry, lake.material as THREE.Material);
+
+  return {
+    group,
+    dispose(): void {
+      for (const d of disposables) d.dispose();
+      group.removeFromParent();
+    },
+  };
+}
+
+const FAR_EXTENT_M = 9500;
+const FAR_CELL_M = 70;
+const FAR_N = Math.floor((FAR_EXTENT_M * 2) / FAR_CELL_M) + 1;
+
+/** Height of far-mesh vertex (c, r), including the sink under the core. */
+function farVertexHeight(c: number, r: number): number {
+  const x = -FAR_EXTENT_M + c * FAR_CELL_M;
+  const z = -FAR_EXTENT_M + r * FAR_CELL_M;
+  let y = baseHeight(x, z);
+  // Hide under the baked core: deep inside sink far, near the edge only a
+  // hair (coarse facets must not open a trench around the core).
+  const d = coreSignedDistance(x, z);
+  if (d < -FAR_CELL_M * 1.5) y -= 60;
+  else if (d < 0) y -= 3;
+  return y;
+}
+
+/** Exact far-mesh surface height (same triangulation as the drawn mesh). */
+export function farSurfaceHeight(x: number, z: number): number {
+  const fx = (x + FAR_EXTENT_M) / FAR_CELL_M;
+  const fz = (z + FAR_EXTENT_M) / FAR_CELL_M;
+  const c = Math.min(FAR_N - 2, Math.max(0, Math.floor(fx)));
+  const r = Math.min(FAR_N - 2, Math.max(0, Math.floor(fz)));
+  const u = Math.min(1, Math.max(0, fx - c));
+  const v = Math.min(1, Math.max(0, fz - r));
+  const a = farVertexHeight(c, r);
+  const b = farVertexHeight(c + 1, r);
+  const d = farVertexHeight(c, r + 1);
+  const e = farVertexHeight(c + 1, r + 1);
+  if ((r + c) % 2 === 0) {
+    // Diagonal b–d.
+    return u + v <= 1 ? a + (b - a) * u + (d - a) * v : e + (d - e) * (1 - u) + (b - e) * (1 - v);
+  }
+  // Diagonal a–e.
+  return u >= v ? a + (b - a) * u + (e - b) * v : a + (d - a) * v + (e - d) * u;
+}
+
+/**
+ * Far ranges: one coarse, flat-shaded grid over ±9.5 km whose vertices
+ * inside the core sink below the baked terrain. Albedo: snow, grey rock on
+ * steep facets, dark forest tint on low gentle valleys.
+ */
+function buildFarTerrain(material: THREE.Material): THREE.Mesh {
+  const n = FAR_N;
+  const CELL = FAR_CELL_M;
+  const EXTENT = FAR_EXTENT_M;
+  const positions = new Float32Array(n * n * 3);
+  const colors = new Float32Array(n * n * 3);
+  const heightsFar = new Float32Array(n * n);
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) heightsFar[r * n + c] = farVertexHeight(c, r);
+  }
+  const color = new THREE.Color();
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      const k = r * n + c;
+      const x = -EXTENT + c * CELL;
+      const z = -EXTENT + r * CELL;
+      const y = heightsFar[k]!;
+      positions[k * 3] = x;
+      positions[k * 3 + 1] = y;
+      positions[k * 3 + 2] = z;
+      const hx =
+        heightsFar[r * n + Math.min(n - 1, c + 1)]! - heightsFar[r * n + Math.max(0, c - 1)]!;
+      const hz =
+        heightsFar[Math.min(n - 1, r + 1) * n + c]! - heightsFar[Math.max(0, r - 1) * n + c]!;
+      const slopeDeg = Math.atan(Math.hypot(hx, hz) / (2 * CELL)) * (180 / Math.PI);
+      const nz = fbm(x / 500, z / 500, 2, 61);
+      color.copy(SNOW);
+      const forest = (1 - smoothstep(260, 520, y + nz * 140)) * (1 - smoothstep(24, 34, slopeDeg));
+      color.lerp(FAR_FOREST, 0.6 * forest * smoothstep(-0.2, 0.3, nz + 0.25));
+      color.lerp(nz > 0.1 ? ROCK_WARM : ROCK, 0.8 * smoothstep(38, 50, slopeDeg + nz * 10));
+      colors[k * 3] = color.r;
+      colors[k * 3 + 1] = color.g;
+      colors[k * 3 + 2] = color.b;
+    }
+  }
+  const indices: number[] = [];
+  for (let r = 0; r < n - 1; r++) {
+    for (let c = 0; c < n - 1; c++) {
+      const a = r * n + c;
+      const b = a + 1;
+      const d = a + n;
+      const e = d + 1;
+      if ((r + c) % 2 === 0) indices.push(a, d, b, b, d, e);
+      else indices.push(a, d, e, a, e, b);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geometry.setAttribute('groom', new THREE.BufferAttribute(new Float32Array(n * n), 1));
+  geometry.setAttribute('gdir', new THREE.BufferAttribute(new Float32Array(n * n * 2), 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'far-ranges';
+  mesh.receiveShadow = false;
+  mesh.castShadow = false;
+  return mesh;
+}
+
+/** Crystal Lake: frozen, faceted blue ice sitting on the flattened basin. */
+function buildLake(): THREE.Mesh {
+  const shape = new THREE.Shape();
+  const SEG = 48;
+  for (let i = 0; i <= SEG; i++) {
+    const a = (i / SEG) * Math.PI * 2;
+    const wobble = 1 + fbm(Math.cos(a) * 2, Math.sin(a) * 2, 2, 71) * 0.06;
+    const x = Math.cos(a) * LAKE.rx * 1.02 * wobble;
+    const y = Math.sin(a) * LAKE.rz * 1.02 * wobble;
+    if (i === 0) shape.moveTo(x, y);
+    else shape.lineTo(x, y);
+  }
+  const geometry = new THREE.ShapeGeometry(shape, 6);
+  geometry.rotateX(-Math.PI / 2);
+  // Shape y → −z after rotation; mirror back so +y maps to +z.
+  geometry.scale(1, 1, -1);
+  geometry.translate(LAKE.x, LAKE_Y + 0.12, LAKE.z);
+  const colors: number[] = [];
+  const pos = geometry.attributes.position!;
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const t = fbm(pos.getX(i) / 60, pos.getZ(i) / 60, 2, 73);
+    c.setRGB(0.55 + t * 0.08, 0.78 + t * 0.06, 0.95);
+    colors.push(c.r, c.g, c.b);
+  }
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.18,
+    metalness: 0.05,
+    flatShading: true,
+    transparent: false,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'crystal-lake';
+  mesh.receiveShadow = true;
+  return mesh;
+}

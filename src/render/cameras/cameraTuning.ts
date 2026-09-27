@@ -35,7 +35,7 @@ export const FOV_CURVE: readonly (readonly [number, number])[] = [
  * reads large against compressed background peaks. Keeps the curve's speed
  * response intact. 0.9 → effective sweep ≈ 13.5° across the curve.
  */
-export const FOV_FRAMING_SCALE = 0.9;
+export const FOV_FRAMING_SCALE = 1.0;
 
 export function fovCurveKmh(speedKmh: number): number {
   return curveAt(FOV_CURVE, speedKmh);
@@ -110,8 +110,8 @@ export const CAMERA_TUNING = {
   // ChaseCamera (the spring state advances by a low-passed posVel × 2/ω ×
   // this fraction) — the r36 trick of shortening the desired offset was
   // inert above ~5.5 m/s once minFollowDist floored it.
-  behindDist: 3.6,
-  upDist: 2.0,
+  behindDist: 5.4,
+  upDist: 2.7,
   /** Fraction of the spring follow lag cancelled by feed-forward (0..1). */
   speedFollowCompensation: 1.0,
   /** 1/s — low-pass rate of the feed-forward velocity (lens-shake guard). */

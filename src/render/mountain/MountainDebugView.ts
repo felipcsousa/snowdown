@@ -11,6 +11,7 @@ const DIFFICULTY_LINE: Record<string, number> = {
   blue: 0x4dabf7,
   red: 0xff6b6b,
   black: 0x111111,
+  orange: 0xff922b,
 };
 
 const REGION_COLOR: Record<string, number> = {
@@ -78,6 +79,7 @@ export class MountainDebugView {
       blue: '#4dabf7',
       red: '#ff6b6b',
       black: '#999999',
+      orange: '#ff922b',
     };
 
     for (const piste of definition.pistes) {

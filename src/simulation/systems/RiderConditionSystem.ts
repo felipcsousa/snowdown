@@ -27,6 +27,14 @@ export function evaluateFallTriggers(
     );
     if (impact >= tuning.fallImpactMs) return true;
   }
+  // Obstacle crash (trees, rocks, buildings): horizontal speed wiped out in
+  // a single tick — no snowboard force can brake that hard.
+  // Landing ticks are judged by the impact clause above only.
+  if (prev.grounded) {
+    const prevH = Math.hypot(prev.velocity.x, prev.velocity.z);
+    const currH = Math.hypot(curr.velocity.x, curr.velocity.z);
+    if (prevH - currH >= tuning.crashSpeedDropMs) return true;
+  }
   return instabilitySec >= tuning.fallSkidMinSec;
 }
 
@@ -63,13 +71,13 @@ export class RiderConditionSystem {
   constructor(private readonly tuning: SnowboardTuning = DEFAULT_TUNING) {}
 
   /** Called after surface follow, before mountain systems, while RIDING. */
-  update(prev: Readonly<PlayerState>, curr: PlayerState, dtSec: number): void {
+  update(prev: Readonly<PlayerState>, curr: PlayerState, dtSec: number, forcedFall = false): void {
     curr.conditionSec += dtSec;
 
     switch (curr.condition) {
       case 'RIDING':
         this.instabilitySec = skidInstability(curr, this.tuning) ? this.instabilitySec + dtSec : 0;
-        if (evaluateFallTriggers(prev, curr, this.instabilitySec, this.tuning)) {
+        if (forcedFall || evaluateFallTriggers(prev, curr, this.instabilitySec, this.tuning)) {
           this.transition(curr, 'FALLEN');
         }
         break;

@@ -13,6 +13,7 @@ const DIFFICULTY_BG: Record<PisteDifficulty, string> = {
   blue: '#1971c2',
   red: '#e03131',
   black: '#212529',
+  orange: '#f08c00',
 };
 
 const POST_HEIGHT = 1.7;

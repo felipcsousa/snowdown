@@ -19,7 +19,7 @@ export interface MountainDefinition {
   signs: SignDefinition[];
 }
 
-export type PisteDifficulty = 'green' | 'blue' | 'red' | 'black';
+export type PisteDifficulty = 'green' | 'blue' | 'red' | 'black' | 'orange';
 
 /**
  * A piste is SEMANTIC information over the world, not a corridor the player

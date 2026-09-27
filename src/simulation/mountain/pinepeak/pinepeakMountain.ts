@@ -1,0 +1,260 @@
+import type {
+  LiftDefinition,
+  MountainDefinition,
+  PisteDefinition,
+  RegionDefinition,
+  SignDefinition,
+  SpawnPointDefinition,
+} from '../MountainDefinition';
+import { towerIndicesAlong } from '../LiftPath';
+import type { Vec3 } from '../../state/Vec3';
+import { bakePinePeakTerrain, type PinePeakTerrain, type PisteProfile } from './pinepeakTerrain';
+import { ANCHORS, LIFTS, PISTES, VILLAGE, type LiftLayout, type XZ } from './pinepeakLayout';
+
+/**
+ * PinePeak MountainDefinition (the semantic layer every system consumes):
+ * pistes from the groomed profiles, lifts whose cable is computed over the
+ * baked terrain (towers + clearance), and the start → finish graph of the
+ * trail map:
+ *
+ *   Summit ── Summit Line (red) ─────────────────────────▶ Village
+ *          ├─ Pine Traverse (blue) ─▶ Pine base ─ Lake Route (green) ─▶ Village
+ *          └─ Ridge Run (black) ──▶ Ridge base ─ Village Descent (orange) ─▶ Village
+ *   Village ─ Summit Express ─▶ Summit · Pine base ─ Pine Lift ─▶ Pine top
+ *   Ridge base ─ Ridge Lift ─▶ Ridge top
+ */
+
+export const PINEPEAK_IDS = {
+  spawnSummit: 'spawn-summit',
+  finishVillage: 'finish-village',
+  finishPineBase: 'finish-pine-base',
+  finishRidgeBase: 'finish-ridge-base',
+} as const;
+
+/** Chair hanger geometry offset: seat just below the rider's hips. */
+export const CHAIR_SEAT_OFFSET_Y = -0.45;
+const SEAT_DROP_M = CHAIR_SEAT_OFFSET_Y + 2.25;
+const LIFT_SAMPLE_M = 14;
+const TOWER_CLEARANCE_M = 11;
+const MIN_SEAT_CLEARANCE_M = 3.5;
+
+export interface PinePeakMountain {
+  definition: MountainDefinition;
+  terrain: PinePeakTerrain;
+}
+
+function yawToward(from: XZ, to: XZ): number {
+  // 0° faces −Z; velocity = (sin yaw, −cos yaw).
+  return (Math.atan2(to.x - from.x, -(to.z - from.z)) * 180) / Math.PI;
+}
+
+function sampleAt(profile: PisteProfile, s: number): { x: number; y: number; z: number } {
+  const samples = profile.samples;
+  for (const p of samples) if (p.s >= s) return p;
+  return samples[samples.length - 1]!;
+}
+
+/** Cable polyline over the terrain: towers every ~110 m, chord clearance. */
+export function computeLiftPath(
+  layout: LiftLayout,
+  heightAt: (x: number, z: number) => number,
+): Vec3[] {
+  const a = layout.bottomStation;
+  const b = layout.topStation;
+  const length = Math.hypot(b.x - a.x, b.z - a.z);
+  const segments = Math.max(2, Math.round(length / LIFT_SAMPLE_M));
+  const count = segments + 1;
+  const ground: number[] = [];
+  const xs: number[] = [];
+  const zs: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const t = i / segments;
+    xs.push(a.x + (b.x - a.x) * t);
+    zs.push(a.z + (b.z - a.z) * t);
+    ground.push(heightAt(xs[i]!, zs[i]!));
+  }
+  // Knots: stations (seat at rider height) + towers.
+  const knots = [0, ...towerIndicesAlong(count), count - 1];
+  const knotY = new Map<number, number>();
+  knotY.set(0, ground[0]! + 1 + SEAT_DROP_M);
+  knotY.set(count - 1, ground[count - 1]! + 1 + SEAT_DROP_M);
+  for (const k of knots.slice(1, -1)) {
+    // The first tower out of each station stays low (gentle climb-out).
+    const edge = k <= 1 || k >= count - 2;
+    knotY.set(k, ground[k]! + (edge ? 6 : TOWER_CLEARANCE_M));
+  }
+  const y = new Array<number>(count).fill(0);
+  for (let pass = 0; pass < 8; pass++) {
+    let raised = false;
+    for (let j = 0; j < knots.length - 1; j++) {
+      const k0 = knots[j]!;
+      const k1 = knots[j + 1]!;
+      const y0 = knotY.get(k0)!;
+      const y1 = knotY.get(k1)!;
+      let worst = 0;
+      for (let i = k0; i <= k1; i++) {
+        const t = k1 === k0 ? 0 : (i - k0) / (k1 - k0);
+        y[i] = y0 + (y1 - y0) * t;
+        // Station knots are exempt: the rider boards/leaves at ground level.
+        if (i === 0 || i === count - 1 || (i > 0 && i < 2) || i > count - 3) continue;
+        const seatClear = y[i]! - SEAT_DROP_M - ground[i]!;
+        worst = Math.max(worst, MIN_SEAT_CLEARANCE_M - seatClear);
+      }
+      if (worst > 0) {
+        raised = true;
+        if (k0 !== 0) knotY.set(k0, y0 + worst);
+        if (k1 !== count - 1) knotY.set(k1, y1 + worst);
+      }
+    }
+    if (!raised) break;
+  }
+  return xs.map((x, i) => ({ x, y: y[i]!, z: zs[i]! }));
+}
+
+export function buildPinePeakMountain(
+  terrain: PinePeakTerrain = bakePinePeakTerrain(),
+): PinePeakMountain {
+  const heightAt = terrain.heightAt;
+  const profiles = new Map(terrain.pisteProfiles.map((p) => [p.id, p] as const));
+  const anchor = (id: string) => ANCHORS.find((a) => a.id === id)!;
+
+  const regions: RegionDefinition[] = [];
+  const spawnPoints: SpawnPointDefinition[] = [];
+  const pistes: PisteDefinition[] = [];
+  const signs: SignDefinition[] = [];
+
+  // --- finishes ---
+  regions.push({
+    id: PINEPEAK_IDS.finishVillage,
+    kind: 'run-finish',
+    position: { x: VILLAGE.x, y: terrain.anchorY.village, z: VILLAGE.z + 40 },
+    radius: VILLAGE.radius + 20,
+  });
+  for (const [id, anchorId] of [
+    [PINEPEAK_IDS.finishPineBase, 'pine-base'],
+    [PINEPEAK_IDS.finishRidgeBase, 'ridge-base'],
+  ] as const) {
+    const a = anchor(anchorId);
+    regions.push({
+      id,
+      kind: 'run-finish',
+      position: { x: a.x, y: terrain.anchorY[anchorId], z: a.z },
+      radius: a.radius + 14,
+    });
+  }
+
+  const finishesFor: Record<string, string[]> = {
+    'summit-line': [PINEPEAK_IDS.finishVillage],
+    'pine-traverse': [PINEPEAK_IDS.finishPineBase, PINEPEAK_IDS.finishVillage],
+    'ridge-run': [PINEPEAK_IDS.finishRidgeBase, PINEPEAK_IDS.finishVillage],
+    'lake-route': [PINEPEAK_IDS.finishVillage],
+    'village-descent': [PINEPEAK_IDS.finishVillage],
+  };
+
+  // --- pistes + start gates ---
+  for (const layout of PISTES) {
+    const profile = profiles.get(layout.id)!;
+    // Start gate ~70 m in (clear of plazas/boarding pads that share the top).
+    const gate = sampleAt(profile, layout.from === 'summit' ? 60 : 75);
+    const startId = `start-${layout.id}`;
+    regions.push({
+      id: startId,
+      kind: 'run-start',
+      position: { x: gate.x, y: gate.y, z: gate.z },
+      radius: profile.halfWidth + 6,
+      finishRegionIds: finishesFor[layout.id]!,
+    });
+    const centerline: Vec3[] = [];
+    for (let i = 0; i < profile.samples.length; i += 3) {
+      const p = profile.samples[i]!;
+      centerline.push({ x: p.x, y: heightAt(p.x, p.z), z: p.z });
+    }
+    const last = profile.samples[profile.samples.length - 1]!;
+    centerline.push({ x: last.x, y: heightAt(last.x, last.z), z: last.z });
+    pistes.push({
+      id: layout.id,
+      name: layout.name,
+      difficulty: layout.difficulty,
+      centerline,
+      width: layout.width,
+      startRegionId: startId,
+    });
+    // Trail sign beside the top of each piste.
+    const first = profile.samples[Math.min(profile.samples.length - 1, 6)]!;
+    const next = profile.samples[Math.min(profile.samples.length - 1, 10)]!;
+    const dx = next.x - first.x;
+    const dz = next.z - first.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const sx = first.x + (-dz / len) * (profile.halfWidth + 3);
+    const sz = first.z + (dx / len) * (profile.halfWidth + 3);
+    signs.push({
+      position: { x: sx, y: heightAt(sx, sz), z: sz },
+      yawDeg: yawToward(first, next) + 180,
+      label: layout.name,
+      difficulty: layout.difficulty,
+    });
+  }
+
+  // --- spawns ---
+  const summit = anchor('summit');
+  const summitSpawn = { x: summit.x + 4, z: summit.z - 18 };
+  spawnPoints.push({
+    id: PINEPEAK_IDS.spawnSummit,
+    position: {
+      x: summitSpawn.x,
+      y: heightAt(summitSpawn.x, summitSpawn.z) + 1.2,
+      z: summitSpawn.z,
+    },
+    yawDeg: yawToward(summitSpawn, { x: -24, z: 790 }),
+  });
+
+  // --- lifts ---
+  const lifts: LiftDefinition[] = [];
+  for (const layout of LIFTS) {
+    const path = computeLiftPath(layout, heightAt);
+    const exitId = `exit-${layout.id}`;
+    spawnPoints.push({
+      id: exitId,
+      position: {
+        x: layout.exit.x,
+        y: heightAt(layout.exit.x, layout.exit.z) + 1.1,
+        z: layout.exit.z,
+      },
+      yawDeg: yawToward(layout.exit, layout.exit.toward),
+    });
+    const boardingId = `board-${layout.id}`;
+    const bottom = path[0]!;
+    regions.push({
+      id: boardingId,
+      kind: 'lift-boarding',
+      position: { x: bottom.x, y: heightAt(bottom.x, bottom.z), z: bottom.z },
+      radius: 16,
+    });
+    const top = path[path.length - 1]!;
+    lifts.push({
+      id: layout.id,
+      name: layout.name,
+      type: 'chairlift',
+      path,
+      bottomStation: { x: bottom.x, y: heightAt(bottom.x, bottom.z), z: bottom.z },
+      topStation: { x: top.x, y: heightAt(top.x, top.z), z: top.z },
+      speedMetersPerSecond: layout.speedMs,
+      boardingRegionId: boardingId,
+      exitSpawnId: exitId,
+      seatDropM: SEAT_DROP_M,
+    });
+  }
+
+  return {
+    terrain,
+    definition: {
+      id: 'pinepeak',
+      name: 'PinePeak Mountain Resort',
+      spawnPoints,
+      pistes,
+      lifts,
+      regions,
+      signs,
+    },
+  };
+}

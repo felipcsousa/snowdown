@@ -1,0 +1,451 @@
+import { createTerrainGrid, terrainHeightAt, type TerrainGrid } from '../TerrainGrid';
+import { fbm, mix, ridged, smoothstep } from './noise';
+import {
+  ANCHORS,
+  CONNECTORS,
+  CORE_BOUNDS,
+  LAKE,
+  LAKE_Y,
+  PISTES,
+  SUMMIT_PLAZA,
+  VILLAGE,
+  type AnchorId,
+  type XZ,
+} from './pinepeakLayout';
+import type { PisteDifficulty } from '../MountainDefinition';
+
+/**
+ * PinePeak terrain bake (pure, deterministic): ONE analytic height function
+ * describes the whole world — the playable massif, its containment walls and
+ * the far low-poly ranges — and the playable core is baked into a 5 m
+ * heightfield where the pistes are groomed in (flat cross-section, smooth
+ * monotone fall line). Physics, rendering, tree placement and tests all read
+ * the same grid.
+ */
+
+export const CELL_SIZE_M = 5;
+
+/** Groomed profile along one piste (world samples every ~4 m). */
+export interface PisteProfile {
+  id: string;
+  /** Samples top → bottom: position (y = groomed surface) + arc length. */
+  samples: Array<{ x: number; y: number; z: number; s: number }>;
+  halfWidth: number;
+}
+
+export interface PinePeakTerrain {
+  grid: TerrainGrid;
+  /** 0..1 groomed weight per grid point (pistes, cat-tracks, plazas). */
+  groom: Float32Array;
+  /** Unit fall-line direction of the nearest groomed corridor (corduroy). */
+  groomDirX: Float32Array;
+  groomDirZ: Float32Array;
+  /** 0..1 — 1 = keep clear of trees/rocks (corridors + shoulders). */
+  clearing: Float32Array;
+  anchorY: Record<AnchorId, number>;
+  pisteProfiles: PisteProfile[];
+  /** Bilinear height over the baked core (clamped at the border). */
+  heightAt(x: number, z: number): number;
+}
+
+// ---------------------------------------------------------------------------
+// Analytic base terrain (also used for the far ranges outside the core).
+// ---------------------------------------------------------------------------
+
+/** Signed distance (m) outside the playable core box (negative inside). */
+export function coreSignedDistance(x: number, z: number): number {
+  const dx = Math.max(CORE_BOUNDS.minX - x, x - CORE_BOUNDS.maxX);
+  const dz = Math.max(CORE_BOUNDS.minZ - z, z - CORE_BOUNDS.maxZ);
+  if (dx > 0 && dz > 0) return Math.hypot(dx, dz);
+  return Math.max(dx, dz);
+}
+
+/** Main fall-line profile: summit plateau → Base Village. */
+function massifProfile(z: number): number {
+  const t = Math.min(1, Math.max(0, (z + 950) / 1812));
+  return 598 * Math.pow(t, 1.32);
+}
+
+/** Playable massif (no walls, no far ranges). */
+function massifHeight(x: number, z: number): number {
+  let h = massifProfile(z);
+  // Peak shape: the summit shoulders fall away east/west near the top.
+  h -= 150 * (x / 1100) ** 2 * smoothstep(-500, 900, z);
+  // Summit dome.
+  const dSummit = Math.hypot(x - SUMMIT_PLAZA.x, z - SUMMIT_PLAZA.z);
+  h += 44 * Math.exp(-((dSummit / 240) ** 2));
+  // Forested spurs running down the fall line (pistes sit in the gullies).
+  const spurs = ridged(x / 300, z / 820, 3, 19) - 0.42;
+  h += spurs * 60 * smoothstep(-760, -300, z) * (1 - smoothstep(700, 900, z));
+  // Rolling snow + mounds.
+  h += fbm(x / 260, z / 260, 4, 11) * 12;
+  h += fbm(x / 90, z / 90, 2, 17) * 2.2;
+  // Rocky crests at altitude.
+  h += (ridged(x / 330, z / 330, 4, 23) - 0.35) * 70 * smoothstep(400, 580, h);
+  return h;
+}
+
+/** Warped distance to the core rim (negative inside): no straight walls. */
+function rimDistance(x: number, z: number): number {
+  return coreSignedDistance(x, z) + 130 + fbm(x / 700, z / 700, 3, 29) * 150;
+}
+
+/** Surrounding ranges: a ring of peaks hugging the rim, higher far away. */
+function rangeHeight(x: number, z: number, rim: number): number {
+  const r = ridged(x / 1700, z / 1700, 3, 41);
+  const r2 = ridged(x / 650, z / 650, 2, 43);
+  // South opens into a valley before the distant southern range rises.
+  const south = smoothstep(-900, -1500, z);
+  const ringStart = mix(-150, 2200, south);
+  const lift = smoothstep(ringStart - 450, ringStart + 550, rim);
+  const valley = 10 + fbm(x / 1800, z / 1800, 3, 47) * 40;
+  // Rim peaks stay modest; the tall ranges stand kilometres away.
+  const far = smoothstep(800, 4000, rim);
+  const peaks = 240 + (380 + 480 * far) * Math.pow(r, 1.7) + 110 * r2;
+  return valley + peaks * lift;
+}
+
+/** Whole-world analytic height: massif inside, ranges rising beyond the rim. */
+export function baseHeight(x: number, z: number): number {
+  const rim = rimDistance(x, z);
+  const w = smoothstep(-300, 300, rim);
+  const inner = w < 1 ? massifHeight(x, z) : 0;
+  const outer = w > 0 ? rangeHeight(x, z, rim) : 0;
+  // Southern snow berm past the village: the valley stays contained.
+  return mix(inner, outer, w) + 45 * smoothstep(-1150, -1285, z);
+}
+
+// ---------------------------------------------------------------------------
+// Curves
+// ---------------------------------------------------------------------------
+
+/** Catmull-Rom through the control points, resampled every `step` meters. */
+export function sampleCurve(points: readonly XZ[], step: number): XZ[] {
+  const dense: XZ[] = [];
+  const n = points.length;
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)]!;
+    const p1 = points[i]!;
+    const p2 = points[i + 1]!;
+    const p3 = points[Math.min(n - 1, i + 2)]!;
+    const segLen = Math.hypot(p2.x - p1.x, p2.z - p1.z);
+    const sub = Math.max(2, Math.ceil(segLen / 1.5));
+    for (let k = 0; k < sub; k++) {
+      const t = k / sub;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const cr = (a: number, b: number, c: number, d: number): number =>
+        0.5 *
+        (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+      dense.push({ x: cr(p0.x, p1.x, p2.x, p3.x), z: cr(p0.z, p1.z, p2.z, p3.z) });
+    }
+  }
+  dense.push({ ...points[n - 1]! });
+
+  // Arc-length resample.
+  const out: XZ[] = [{ ...dense[0]! }];
+  let carried = 0;
+  for (let i = 1; i < dense.length; i++) {
+    const a = dense[i - 1]!;
+    const b = dense[i]!;
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    let pos = step - carried;
+    while (pos <= len) {
+      const t = pos / len;
+      out.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+      pos += step;
+    }
+    carried = len - (pos - step);
+  }
+  const last = dense[dense.length - 1]!;
+  const tail = out[out.length - 1]!;
+  if (Math.hypot(last.x - tail.x, last.z - tail.z) > step * 0.4) out.push({ ...last });
+  return out;
+}
+
+function smoothArray(values: Float64Array, radius: number, passes: number): void {
+  const n = values.length;
+  const tmp = new Float64Array(n);
+  for (let p = 0; p < passes; p++) {
+    for (let i = 0; i < n; i++) {
+      let sum = 0;
+      let count = 0;
+      for (let k = -radius; k <= radius; k++) {
+        const j = Math.min(n - 1, Math.max(0, i + k));
+        sum += values[j]!;
+        count++;
+      }
+      tmp[i] = sum / count;
+    }
+    values.set(tmp);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Bake
+// ---------------------------------------------------------------------------
+
+const SAMPLE_STEP_M = 4;
+const SHOULDER_M = 30;
+/** Minimum groomed fall-line drop (m per m) — no flats that trap a rider. */
+const MIN_GRADE = 0.045;
+/** Steepest groomed pitch per difficulty (deg) — the challenge ladder. */
+const MAX_GRADE_DEG: Record<PisteDifficulty, number> = {
+  green: 15,
+  orange: 18,
+  blue: 24,
+  red: 30,
+  black: 36,
+};
+
+interface Corridor {
+  pisteIndex: number; // −1 = connector
+  samples: XZ[];
+  profile: Float64Array;
+  halfWidth: number;
+}
+
+export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
+  const cols = Math.floor((CORE_BOUNDS.maxX - CORE_BOUNDS.minX) / cellSize) + 1;
+  const rows = Math.floor((CORE_BOUNDS.maxZ - CORE_BOUNDS.minZ) / cellSize) + 1;
+  const grid = createTerrainGrid(cols, rows, cellSize, CORE_BOUNDS.minX, CORE_BOUNDS.minZ);
+  const count = cols * rows;
+  const h = grid.heights;
+
+  for (let row = 0; row < rows; row++) {
+    const z = CORE_BOUNDS.minZ + row * cellSize;
+    for (let col = 0; col < cols; col++) {
+      h[row * cols + col] = baseHeight(CORE_BOUNDS.minX + col * cellSize, z);
+    }
+  }
+
+  const sample = (x: number, z: number): number => terrainHeightAt(grid, x, z);
+
+  // --- anchors: flat pads (plazas, stations) ---
+  const anchorY = {} as Record<AnchorId, number>;
+  for (const anchor of ANCHORS) {
+    let y = anchor.fixedY;
+    if (y === null) {
+      let sum = 0;
+      let n = 0;
+      for (let a = 0; a < 12; a++) {
+        const ang = (a / 12) * Math.PI * 2;
+        sum += sample(
+          anchor.x + Math.cos(ang) * anchor.radius * 0.7,
+          anchor.z + Math.sin(ang) * anchor.radius * 0.7,
+        );
+        n++;
+      }
+      y = sum / n;
+    }
+    anchorY[anchor.id] = y;
+  }
+  for (const anchor of ANCHORS) {
+    stampDisc(grid, anchor.x, anchor.z, anchor.radius, anchor.radius + 45, anchorY[anchor.id]);
+  }
+
+  // --- groomed corridors ---
+  const corridors: Corridor[] = [];
+  const pisteProfiles: PisteProfile[] = [];
+  PISTES.forEach((piste, index) => {
+    const samples = sampleCurve(piste.points, SAMPLE_STEP_M);
+    const maxGrade = Math.tan((MAX_GRADE_DEG[piste.difficulty] * Math.PI) / 180);
+    const profile = groomedProfile(
+      samples,
+      sample,
+      anchorY[piste.from],
+      anchorY[piste.to],
+      maxGrade,
+    );
+    corridors.push({ pisteIndex: index, samples, profile, halfWidth: piste.width / 2 });
+    let s = 0;
+    pisteProfiles.push({
+      id: piste.id,
+      halfWidth: piste.width / 2,
+      samples: samples.map((p, i) => {
+        if (i > 0) s += Math.hypot(p.x - samples[i - 1]!.x, p.z - samples[i - 1]!.z);
+        return { x: p.x, y: profile[i]!, z: p.z, s };
+      }),
+    });
+  });
+  for (const connector of CONNECTORS) {
+    const samples = sampleCurve(connector.points, SAMPLE_STEP_M);
+    const endY = sample(samples[samples.length - 1]!.x, samples[samples.length - 1]!.z);
+    const profile = groomedProfile(samples, sample, anchorY[connector.from], endY, Math.tan(0.35));
+    corridors.push({ pisteIndex: -1, samples, profile, halfWidth: connector.width / 2 });
+  }
+
+  const sumWT = new Float64Array(count);
+  const sumW = new Float64Array(count);
+  const maxW = new Float32Array(count);
+  const groom = new Float32Array(count);
+  const groomDirX = new Float32Array(count);
+  const groomDirZ = new Float32Array(count).fill(-1);
+  const clearing = new Float32Array(count);
+  const bestD = new Float32Array(count);
+  const bestIdx = new Int32Array(count);
+
+  for (const corridor of corridors) {
+    bestD.fill(Number.POSITIVE_INFINITY);
+    const reach = corridor.halfWidth + SHOULDER_M;
+    const rCells = Math.ceil(reach / cellSize);
+    corridor.samples.forEach((p, i) => {
+      const c0 = Math.round((p.x - grid.originX) / cellSize);
+      const r0 = Math.round((p.z - grid.originZ) / cellSize);
+      for (let r = Math.max(0, r0 - rCells); r <= Math.min(rows - 1, r0 + rCells); r++) {
+        const wz = grid.originZ + r * cellSize - p.z;
+        for (let c = Math.max(0, c0 - rCells); c <= Math.min(cols - 1, c0 + rCells); c++) {
+          const wx = grid.originX + c * cellSize - p.x;
+          const d = Math.hypot(wx, wz);
+          const k = r * cols + c;
+          if (d < bestD[k]!) {
+            bestD[k] = d;
+            bestIdx[k] = i;
+          }
+        }
+      }
+    });
+    const n = corridor.samples.length;
+    for (let k = 0; k < count; k++) {
+      const d = bestD[k]!;
+      if (d > reach) continue;
+      const i = bestIdx[k]!;
+      const w = 1 - smoothstep(corridor.halfWidth, reach, d);
+      sumWT[k] = sumWT[k]! + w * corridor.profile[i]!;
+      sumW[k] = sumW[k]! + w;
+      if (w > maxW[k]!) maxW[k] = w;
+      const g = 1 - smoothstep(corridor.halfWidth - 1, corridor.halfWidth + 5, d);
+      if (g > groom[k]!) {
+        groom[k] = g;
+        const a = corridor.samples[Math.max(0, i - 2)]!;
+        const b = corridor.samples[Math.min(n - 1, i + 2)]!;
+        const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        groomDirX[k] = (b.x - a.x) / len;
+        groomDirZ[k] = (b.z - a.z) / len;
+        if (corridor.pisteIndex >= 0 && g > 0.5) grid.groomed[k] = corridor.pisteIndex + 1;
+      }
+      const clear = 1 - smoothstep(corridor.halfWidth + 5, corridor.halfWidth + 12, d);
+      if (clear > clearing[k]!) clearing[k] = clear;
+    }
+  }
+  for (let k = 0; k < count; k++) {
+    if (sumW[k]! > 0) h[k] = mix(h[k]!, sumWT[k]! / sumW[k]!, maxW[k]!);
+  }
+
+  // --- plazas are groomed too; the lake is flat ice ---
+  for (let row = 0; row < rows; row++) {
+    const z = grid.originZ + row * cellSize;
+    for (let col = 0; col < cols; col++) {
+      const x = grid.originX + col * cellSize;
+      const k = row * cols + col;
+      for (const anchor of ANCHORS) {
+        const d = Math.hypot(x - anchor.x, z - anchor.z);
+        const g = 1 - smoothstep(anchor.radius - 4, anchor.radius + 6, d);
+        if (g > groom[k]!) groom[k] = g;
+        const clear = 1 - smoothstep(anchor.radius + 8, anchor.radius + 22, d);
+        if (clear > clearing[k]!) clearing[k] = clear;
+      }
+      const e = Math.hypot((x - LAKE.x) / LAKE.rx, (z - LAKE.z) / LAKE.rz);
+      if (e < 1.5) {
+        h[k] = mix(h[k]!, LAKE_Y, 1 - smoothstep(0.92, 1.45, e));
+        const clear = 1 - smoothstep(1.02, 1.18, e);
+        if (clear > clearing[k]!) clearing[k] = clear;
+      }
+      const dv = Math.hypot(x - VILLAGE.x, z - VILLAGE.z);
+      const clearV = 1 - smoothstep(VILLAGE.radius + 30, VILLAGE.radius + 60, dv);
+      if (clearV > clearing[k]!) clearing[k] = clearV;
+    }
+  }
+
+  return {
+    grid,
+    groom,
+    groomDirX,
+    groomDirZ,
+    clearing,
+    anchorY,
+    pisteProfiles,
+    heightAt: (x, z) => terrainHeightAt(grid, x, z),
+  };
+}
+
+/** Smoothed, monotone-descending groomed profile pinned to its anchors. */
+function groomedProfile(
+  samples: readonly XZ[],
+  heightAt: (x: number, z: number) => number,
+  startY: number,
+  endY: number,
+  maxGrade: number,
+): Float64Array {
+  const n = samples.length;
+  const profile = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    // Average across the corridor so sidehills settle mid-way (cut + fill).
+    const p = samples[i]!;
+    const a = samples[Math.max(0, i - 1)]!;
+    const b = samples[Math.min(n - 1, i + 1)]!;
+    const tx = b.x - a.x;
+    const tz = b.z - a.z;
+    const len = Math.hypot(tx, tz) || 1;
+    const nx = -tz / len;
+    const nz = tx / len;
+    let sum = 0;
+    for (const o of [-14, -7, 0, 7, 14]) sum += heightAt(p.x + nx * o, p.z + nz * o);
+    profile[i] = sum / 5;
+  }
+  smoothArray(profile, 9, 4);
+  // Pin both ends onto their pads, easing over the first/last ~50 m.
+  const ease = Math.min(n - 1, Math.round(50 / SAMPLE_STEP_M));
+  for (let i = 0; i <= ease; i++) {
+    const w = 1 - smoothstep(0, ease, i);
+    profile[i] = mix(profile[i]!, startY, w);
+    profile[n - 1 - i] = mix(profile[n - 1 - i]!, endY, w);
+  }
+  // Grade band [MIN_GRADE, maxGrade]: forward pass from the start pad, then
+  // a backward pass from the end pad; a few rounds settle both pins
+  // (steep raw pitches become fill, flats become cut).
+  const ds = new Float64Array(n);
+  for (let i = 1; i < n; i++) {
+    ds[i] = Math.hypot(samples[i]!.x - samples[i - 1]!.x, samples[i]!.z - samples[i - 1]!.z);
+  }
+  for (let round = 0; round < 4; round++) {
+    profile[0] = startY;
+    for (let i = 1; i < n; i++) {
+      const lo = profile[i - 1]! - maxGrade * ds[i]!;
+      const hi = profile[i - 1]! - MIN_GRADE * ds[i]!;
+      profile[i] = Math.min(hi, Math.max(lo, profile[i]!));
+    }
+    profile[n - 1] = endY;
+    for (let i = n - 2; i >= 0; i--) {
+      const lo = profile[i + 1]! + MIN_GRADE * ds[i + 1]!;
+      const hi = profile[i + 1]! + maxGrade * ds[i + 1]!;
+      profile[i] = Math.min(hi, Math.max(lo, profile[i]!));
+    }
+  }
+  smoothArray(profile, 2, 2);
+  return profile;
+}
+
+/** Flattens a disc to `y`, blending back to the terrain by `outer`. */
+function stampDisc(
+  grid: TerrainGrid,
+  cx: number,
+  cz: number,
+  inner: number,
+  outer: number,
+  y: number,
+): void {
+  const { cols, rows, cellSize } = grid;
+  const c0 = Math.max(0, Math.floor((cx - outer - grid.originX) / cellSize));
+  const c1 = Math.min(cols - 1, Math.ceil((cx + outer - grid.originX) / cellSize));
+  const r0 = Math.max(0, Math.floor((cz - outer - grid.originZ) / cellSize));
+  const r1 = Math.min(rows - 1, Math.ceil((cz + outer - grid.originZ) / cellSize));
+  for (let r = r0; r <= r1; r++) {
+    for (let c = c0; c <= c1; c++) {
+      const d = Math.hypot(grid.originX + c * cellSize - cx, grid.originZ + r * cellSize - cz);
+      const w = 1 - smoothstep(inner, outer, d);
+      const k = r * cols + c;
+      grid.heights[k] = mix(grid.heights[k]!, y, w);
+    }
+  }
+}

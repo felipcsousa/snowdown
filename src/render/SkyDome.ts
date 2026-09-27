@@ -21,7 +21,7 @@ export const HORIZON_COLOR = new THREE.Color(0x9fc6ec);
 // B/C contradict themselves: disc on one side, cast shadows on the other.
 // With the sun south-west the disc reads in the hero/summit frames, the
 // village cirque gets warm light, and every shadow agrees with the disc.
-export const SUN_DIR = new THREE.Vector3(-0.58, 0.27, -0.62).normalize();
+export const SUN_DIR = new THREE.Vector3(-0.55, 0.52, -0.66).normalize();
 
 const VERTEX = /* glsl */ `
   varying vec3 vDir;

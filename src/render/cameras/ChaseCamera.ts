@@ -15,6 +15,8 @@ export interface CameraFrameInput {
   groundPoint: Vec3;
   /** Signed edge angle (deg) — drives the camera roll. */
   edgeAngleDeg: number;
+  /** Riding a chairlift: wider, higher framing, no landing anticipation. */
+  onLift?: boolean;
 }
 
 /**
@@ -61,6 +63,8 @@ export class ChaseCamera {
   /** Parity flag: the terrain probe runs every 2nd frame, reusing the hit. */
   private probeFrame = 0;
   private lastProbeHit: number | null = null;
+  /** Eased 0..1 blend into the chairlift framing. */
+  private liftBlend = 0;
 
   constructor(aspect: number) {
     // Far 9000: the El Colorado world spans ~4 km (P9); the summit must stay
@@ -103,14 +107,16 @@ export class ChaseCamera {
     // camera held 2.3 + 0.27·v m — 10 m at 90 km/h). The lag is cancelled by
     // FEED-FORWARD: a render-only lead of the low-passed player velocity ×
     // lag fraction (never written into the spring state — see ffVel note).
-    const followDist = t.behindDist;
+    const onLift = input.onLift === true;
+    this.liftBlend += ((onLift ? 1 : 0) - this.liftBlend) * Math.min(1, dt * 1.5);
+    const followDist = t.behindDist + this.liftBlend * 3.2;
     const lagSec = (2 / Math.sqrt(t.stiffnessH)) * t.speedFollowCompensation;
     const behindX = -Math.sin(heading) * followDist;
     const behindZ = Math.cos(heading) * followDist;
 
     const desired = this.tmpA.set(
       input.position.x + behindX,
-      input.position.y + t.upDist,
+      input.position.y + t.upDist + this.liftBlend * 1.6,
       input.position.z + behindZ,
     );
 
@@ -168,7 +174,7 @@ export class ChaseCamera {
     // spring's downward recovery is killed — otherwise spring and clamp fight
     // at frame frequency and the lens bounces.
     const minY = input.groundPoint.y + t.groundClearance;
-    if (this.pos.y < minY) {
+    if (!onLift && this.pos.y < minY) {
       this.pos.y = minY;
       if (this.posVel.y < 0) this.posVel.y = 0;
     }
@@ -211,7 +217,15 @@ export class ChaseCamera {
       );
       this.tmpB.lerp(this.tmpC, blendW);
     }
-    if (!input.grounded && input.airtimeSec > t.anticipationStartAir) {
+    if (onLift) {
+      // Look up the line: the mountain and the pistes you're about to ride.
+      this.tmpC.set(
+        input.position.x + Math.sin(input.yaw) * 30,
+        input.position.y + 6,
+        input.position.z - Math.cos(input.yaw) * 30,
+      );
+      this.tmpB.lerp(this.tmpC, this.liftBlend);
+    } else if (!input.grounded && input.airtimeSec > t.anticipationStartAir) {
       const w =
         smoothstep(input.airtimeSec, t.anticipationStartAir, t.anticipationFullAir) *
         t.anticipationWeight;

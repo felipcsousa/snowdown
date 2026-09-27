@@ -1,0 +1,300 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { LiftDefinition } from '../../../simulation/mountain/MountainDefinition';
+import type { PinePeakTerrain } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
+import { baseHeight } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
+import { fbm, hash01, smoothstep } from '../../../simulation/mountain/pinepeak/noise';
+import { CORE_BOUNDS, LAKE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import { farSurfaceHeight } from './pinepeakTerrainMesh';
+
+/**
+ * PinePeak forests: dense stands of low-poly, snow-tipped conifers on the
+ * massif (with trunk colliders — trees are the main off-piste hazard) and a
+ * lighter carpet over the surrounding ranges. Instances are bucketed into
+ * spatial tiles so the camera and the shadow camera cull whole tiles, and
+ * each tile swaps a detailed / impostor-cone LOD by distance.
+ */
+
+const TILE_M = 300;
+const LOD_NEAR_M = 520;
+const CORE_SPACING_M = 7.5;
+const FAR_SPACING_M = 16;
+
+export interface TreeInstance {
+  x: number;
+  y: number;
+  z: number;
+  scale: number;
+}
+
+const GREEN = new THREE.Color(0x1d4634);
+const GREEN_LIGHT = new THREE.Color(0x2c5e43);
+const SNOW = new THREE.Color(0xf2f6fb);
+const TRUNK = new THREE.Color(0x5b3f2c);
+
+function paint(
+  geo: THREE.BufferGeometry,
+  color: THREE.Color | ((y: number) => THREE.Color),
+): THREE.BufferGeometry {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  const pos = g.attributes.position!;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const c = typeof color === 'function' ? color(pos.getY(i)) : color;
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  g.deleteAttribute('uv');
+  return g;
+}
+
+/** Detailed pine (~9 m at scale 1): trunk + three tiers with snow caps. */
+export function makePineGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const trunk = new THREE.CylinderGeometry(0.28, 0.4, 2.2, 5);
+  trunk.translate(0, 1.1, 0);
+  parts.push(paint(trunk, TRUNK));
+  const tiers: Array<[number, number, number]> = [
+    [2.9, 4.4, 1.5],
+    [2.25, 3.8, 3.6],
+    [1.55, 3.4, 5.6],
+  ];
+  tiers.forEach(([r, h, y], i) => {
+    const tier = new THREE.ConeGeometry(r, h, 7, 1, false);
+    tier.rotateY(i * 0.45);
+    tier.translate(0, y + h / 2, 0);
+    parts.push(paint(tier, i === 1 ? GREEN_LIGHT : GREEN));
+    // Snow cap sitting on the tier's upper third + a thin snowy skirt tip.
+    const cap = new THREE.ConeGeometry(r * 0.46, h * 0.42, 7, 1, true);
+    cap.rotateY(i * 0.45);
+    cap.translate(0, y + h - h * 0.21 + 0.05, 0);
+    parts.push(paint(cap, SNOW));
+  });
+  const merged = mergeGeometries(parts)!;
+  for (const p of parts) p.dispose();
+  merged.computeVertexNormals();
+  return merged;
+}
+
+/** Distant impostor: one cone, snowy tip. */
+function makeFarPineGeometry(): THREE.BufferGeometry {
+  const cone = new THREE.ConeGeometry(2.6, 8.4, 6, 1, true);
+  cone.translate(0, 4.2 + 0.8, 0);
+  const g = paint(cone, (y) => (y > 7.2 ? SNOW : GREEN));
+  g.computeVertexNormals();
+  return g;
+}
+
+function distToSegment(
+  px: number,
+  pz: number,
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz)));
+  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+}
+
+/** Deterministic tree placement over the massif (collidable) and ranges. */
+export function placeTrees(
+  terrain: PinePeakTerrain,
+  lifts: readonly LiftDefinition[],
+  keepOut: ReadonlyArray<{ x: number; z: number; radius: number }> = [],
+): { core: TreeInstance[]; far: TreeInstance[] } {
+  const { grid } = terrain;
+  const core: TreeInstance[] = [];
+  const liftSegs = lifts.map((l) => {
+    const a = l.path[0]!;
+    const b = l.path[l.path.length - 1]!;
+    return [a.x, a.z, b.x, b.z] as const;
+  });
+
+  const cols = Math.floor((CORE_BOUNDS.maxX - CORE_BOUNDS.minX) / CORE_SPACING_M);
+  const rows = Math.floor((CORE_BOUNDS.maxZ - CORE_BOUNDS.minZ) / CORE_SPACING_M);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const x = CORE_BOUNDS.minX + (c + 0.1 + hash01(c, r, 3) * 0.8) * CORE_SPACING_M;
+      const z = CORE_BOUNDS.minZ + (r + 0.1 + hash01(c, r, 5) * 0.8) * CORE_SPACING_M;
+      const gc = Math.round((x - grid.originX) / grid.cellSize);
+      const gr = Math.round((z - grid.originZ) / grid.cellSize);
+      if (gc < 1 || gr < 1 || gc >= grid.cols - 1 || gr >= grid.rows - 1) continue;
+      const k = gr * grid.cols + gc;
+      const clearing = terrain.clearing[k]!;
+      if (clearing > 0.6) continue;
+      const y = terrain.heightAt(x, z);
+      const hx = grid.heights[k + 1]! - grid.heights[k - 1]!;
+      const hz = grid.heights[k + grid.cols]! - grid.heights[k - grid.cols]!;
+      const slopeDeg = Math.atan(Math.hypot(hx, hz) / (2 * grid.cellSize)) * 57.2958;
+      // Stands: clumpy density field, thinning with altitude and steepness.
+      const stand = fbm(x / 340, z / 340, 3, 81);
+      const detail = fbm(x / 60, z / 60, 2, 83);
+      let density = smoothstep(-0.2, 0.3, stand + detail * 0.3);
+      density *= 1 - smoothstep(520, 600, y + detail * 40);
+      density *= 1 - smoothstep(34, 44, slopeDeg);
+      density *= 1 - clearing;
+      if (Math.hypot((x - LAKE.x) / LAKE.rx, (z - LAKE.z) / LAKE.rz) < 1.25) continue;
+      if (liftSegs.some(([ax, az, bx, bz]) => distToSegment(x, z, ax, az, bx, bz) < 13)) continue;
+      if (keepOut.some((o) => Math.hypot(x - o.x, z - o.z) < o.radius)) continue;
+      if (hash01(c, r, 7) > density * 0.9) continue;
+      const scale = 0.75 + hash01(c, r, 9) * 0.7 + (1 - smoothstep(0, 450, y)) * 0.15;
+      core.push({ x, y: y - 0.25, z, scale });
+    }
+  }
+
+  // Surrounding ranges: sparse-looking carpet (non-collidable).
+  const far: TreeInstance[] = [];
+  const EXT = 4200;
+  const n = Math.floor((EXT * 2) / FAR_SPACING_M);
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      const x = -EXT + (c + hash01(c, r, 13)) * FAR_SPACING_M;
+      const z = -EXT + (r + hash01(c, r, 15)) * FAR_SPACING_M;
+      if (
+        x > CORE_BOUNDS.minX - 20 &&
+        x < CORE_BOUNDS.maxX + 20 &&
+        z > CORE_BOUNDS.minZ - 20 &&
+        z < CORE_BOUNDS.maxZ + 20
+      ) {
+        continue;
+      }
+      const y = baseHeight(x, z);
+      const slope =
+        Math.hypot(
+          baseHeight(x + 8, z) - baseHeight(x - 8, z),
+          baseHeight(x, z + 8) - baseHeight(x, z - 8),
+        ) / 16;
+      const stand = fbm(x / 420, z / 420, 3, 91);
+      let density = smoothstep(-0.3, 0.15, stand);
+      density *= 1 - smoothstep(380, 560, y + stand * 80);
+      density *= 1 - smoothstep(0.5, 0.75, slope);
+      if (hash01(c, r, 17) > density * 0.85) continue;
+      far.push({ x, y: farSurfaceHeight(x, z) - 0.6, z, scale: 1.1 + hash01(c, r, 19) * 0.8 });
+    }
+  }
+  return { core, far };
+}
+
+interface Tile {
+  center: THREE.Vector3;
+  near: THREE.InstancedMesh | null;
+  far: THREE.InstancedMesh;
+}
+
+export interface ForestVisuals {
+  group: THREE.Group;
+  update(camera: THREE.Camera): void;
+  dispose(): void;
+}
+
+export function buildForest(trees: { core: TreeInstance[]; far: TreeInstance[] }): ForestVisuals {
+  const group = new THREE.Group();
+  group.name = 'pinepeak-forest';
+  const nearGeo = makePineGeometry();
+  const farGeo = makeFarPineGeometry();
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    flatShading: true,
+    roughness: 0.92,
+    metalness: 0,
+  });
+
+  const buckets = new Map<string, TreeInstance[]>();
+  const bucketsFarOnly = new Map<string, TreeInstance[]>();
+  const keyOf = (t: TreeInstance): string =>
+    `${Math.floor(t.x / TILE_M)}:${Math.floor(t.z / TILE_M)}`;
+  for (const t of trees.core) {
+    const key = keyOf(t);
+    let list = buckets.get(key);
+    if (!list) buckets.set(key, (list = []));
+    list.push(t);
+  }
+  for (const t of trees.far) {
+    const key = keyOf(t);
+    let list = bucketsFarOnly.get(key);
+    if (!list) bucketsFarOnly.set(key, (list = []));
+    list.push(t);
+  }
+
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const s = new THREE.Vector3();
+  const p = new THREE.Vector3();
+  const tint = new THREE.Color();
+  const fill = (mesh: THREE.InstancedMesh, list: readonly TreeInstance[]): void => {
+    list.forEach((t, i) => {
+      const h = hash01(Math.round(t.x * 10), Math.round(t.z * 10), 29);
+      e.set(0, h * Math.PI * 2, 0);
+      q.setFromEuler(e);
+      s.set(t.scale * (0.9 + h * 0.2), t.scale, t.scale * (0.9 + h * 0.2));
+      p.set(t.x, t.y, t.z);
+      m.compose(p, q, s);
+      mesh.setMatrixAt(i, m);
+      const v = 0.86 + h * 0.22;
+      tint.setRGB(v, v * (0.98 + h * 0.04), v);
+      mesh.setColorAt(i, tint);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  };
+
+  const tiles: Tile[] = [];
+  const makeTile = (list: TreeInstance[], collidable: boolean): void => {
+    const center = new THREE.Vector3();
+    for (const t of list) center.add(p.set(t.x, t.y, t.z));
+    center.divideScalar(list.length);
+    const far = new THREE.InstancedMesh(farGeo, material, list.length);
+    fill(far, list);
+    far.castShadow = false;
+    far.receiveShadow = false;
+    group.add(far);
+    let near: THREE.InstancedMesh | null = null;
+    if (collidable) {
+      near = new THREE.InstancedMesh(nearGeo, material, list.length);
+      fill(near, list);
+      near.castShadow = true;
+      near.receiveShadow = true;
+      near.visible = false;
+      group.add(near);
+    }
+    tiles.push({ center, near, far });
+  };
+  for (const list of buckets.values()) makeTile(list, true);
+  for (const list of bucketsFarOnly.values()) makeTile(list, false);
+
+  let lastX = Number.NaN;
+  let lastZ = Number.NaN;
+  return {
+    group,
+    update(camera) {
+      const cx = camera.position.x;
+      const cz = camera.position.z;
+      if (Math.abs(cx - lastX) < 8 && Math.abs(cz - lastZ) < 8) return;
+      lastX = cx;
+      lastZ = cz;
+      for (const tile of tiles) {
+        if (!tile.near) continue;
+        const near = Math.hypot(tile.center.x - cx, tile.center.z - cz) < LOD_NEAR_M;
+        tile.near.visible = near;
+        tile.far.visible = !near;
+      }
+    },
+    dispose() {
+      nearGeo.dispose();
+      farGeo.dispose();
+      material.dispose();
+      for (const tile of tiles) {
+        tile.near?.dispose();
+        tile.far.dispose();
+      }
+      group.removeFromParent();
+    },
+  };
+}

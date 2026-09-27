@@ -21,12 +21,32 @@ import { buildPisteMarkers } from './mountain/PisteMarkers';
 import { addCumulusField, type CumulusField } from './mountain/CloudSea';
 import { SnowSpray } from './objects/SnowSpray';
 import { disposeObject3D } from './disposeObject3D';
+import { PINEPEAK_CHAIR_SYNC_DIST_M } from './mountain/pinepeak/pinepeakLifts';
 
 /** Optional debug visualization payload (gizmos read sim + input state). */
 export type DebugFrameData = Omit<DebugGizmoData, 'position'>;
 
 export interface FrameVisuals {
   debug?: DebugFrameData;
+}
+
+/** Chair sink of one lift (procedural worlds own their lift visuals). */
+export interface LiftChairView {
+  readonly centroid: THREE.Vector3;
+  update(poses: readonly ChairPose[]): void;
+}
+
+/**
+ * A fully-assembled procedural world (PinePeak): the bundle builds every
+ * object; the renderer only mounts it, feeds chair poses and calls the
+ * per-frame hook (LOD / culling toggles against the active camera).
+ */
+export interface WorldVisuals {
+  readonly root: THREE.Object3D;
+  readonly lifts: ReadonlyMap<string, LiftChairView>;
+  readonly bounds: { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number };
+  update?(camera: THREE.Camera): void;
+  dispose(): void;
 }
 
 /** Presentation-only bank; board frame itself follows the ground normal. */
@@ -51,6 +71,9 @@ export class Renderer {
   private readonly camera: ChaseCamera;
   private readonly debugGizmos = new DebugGizmos();
   private readonly interpolated: Vec3 = { x: 0, y: 0, z: 0 };
+  private readonly seatForward: Vec3 = { x: 0, y: 0, z: -1 };
+  private readonly seatRight: Vec3 = { x: 1, y: 0, z: 0 };
+  private readonly seatUp: Vec3 = { x: 0, y: 1, z: 0 };
   private readonly resizeObserver: ResizeObserver;
   private containerSize = { width: 1, height: 1 };
 
@@ -72,6 +95,7 @@ export class Renderer {
   private readonly fogRestore: FogRestore;
   private pisteMarkers: THREE.Group | null = null;
   private cloudSea: CumulusField | null = null;
+  private world: WorldVisuals | null = null;
   private readonly spray = new SnowSpray();
   private readonly sprayOrigin = new THREE.Vector3();
   private readonly sprayVelocity = new THREE.Vector3();
@@ -139,11 +163,22 @@ export class Renderer {
     lerpVec3(previous.player.position, current.player.position, alpha, this.interpolated);
 
     const player = current.player;
+    // On the chair the board frame is stale (no snowboard physics): pose the
+    // rider from the chair heading and sit them down.
+    const seated = current.transport.status === 'ON_LIFT';
+    if (seated) {
+      const yaw = player.yaw;
+      this.seatForward.x = Math.sin(yaw);
+      this.seatForward.z = -Math.cos(yaw);
+      this.seatRight.x = Math.cos(yaw);
+      this.seatRight.z = Math.sin(yaw);
+    }
+    this.avatar.setSeated(seated);
     this.avatar.setPose(
       this.interpolated,
-      player.boardLateral,
-      player.boardUp,
-      player.boardForward,
+      seated ? this.seatRight : player.boardLateral,
+      seated ? this.seatUp : player.boardUp,
+      seated ? this.seatForward : player.boardForward,
       // P8: a fallen rider loses banking — the board flattens onto the snow
       // (controlAuthority is 0 while FALLEN, ramps back in RECOVERING).
       bankingFromEdge(player.board.edgeAngleDeg * player.controlAuthority, player.grounded),
@@ -166,6 +201,7 @@ export class Renderer {
         airtimeSec: player.airtimeSec,
         groundPoint: player.groundPoint,
         edgeAngleDeg: player.board.edgeAngleDeg,
+        onLift: current.transport.status === 'ON_LIFT',
       },
       this.collisionProbe ?? undefined,
     );
@@ -197,6 +233,7 @@ export class Renderer {
     const elapsed = performance.now() / 1000;
     this.sky?.follow(camera, elapsed);
     updateHorizonMaterials(this.horizonMaterials, camera);
+    this.world?.update?.(camera);
     this.gl.render(this.scene, camera);
   }
 
@@ -273,6 +310,26 @@ export class Renderer {
     this.overviewCamera = this.buildOverviewCamera(terrain.bounds);
   }
 
+  /**
+   * Procedural world (PinePeak): mounts the prebuilt visuals, trail signs,
+   * debug view, cumulus field and the F5 overview framing.
+   */
+  addWorldVisuals(
+    world: WorldVisuals,
+    definition: MountainDefinition,
+    groundY: (x: number, z: number) => number,
+  ): void {
+    this.world = world;
+    this.scene.add(world.root);
+    this.signsGroup = buildSigns(definition.signs, groundY);
+    this.scene.add(this.signsGroup);
+    this.debugView = new MountainDebugView(definition);
+    this.scene.add(this.debugView.group);
+    const b = world.bounds;
+    this.cloudSea = addCumulusField(this.scene, b.maxY, (b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2);
+    this.overviewCamera = this.buildOverviewCamera(b);
+  }
+
   /** Shared world tail: lift visuals, signs, piste markers, debug view. */
   private attachLiftAndSignage(
     definition: MountainDefinition,
@@ -344,6 +401,13 @@ export class Renderer {
    *  against the last interpolated player position (one frame stale — fine at
    *  the 600 m gate scale): far lifts freeze with zero instances drawn. */
   updateLiftChairs(liftId: string, poses: readonly ChairPose[]): void {
+    const worldLift = this.world?.lifts.get(liftId);
+    if (worldLift) {
+      const c = worldLift.centroid;
+      const d2 = (c.x - this.interpolated.x) ** 2 + (c.z - this.interpolated.z) ** 2;
+      if (d2 < PINEPEAK_CHAIR_SYNC_DIST_M * PINEPEAK_CHAIR_SYNC_DIST_M) worldLift.update(poses);
+      return;
+    }
     const visuals = this.liftVisuals.get(liftId);
     if (!visuals) return;
     const c = visuals.chairCentroid;
@@ -431,6 +495,10 @@ export class Renderer {
       (this.terrainMesh.material as THREE.Material).dispose();
       this.scene.remove(this.terrainMesh);
       this.terrainMesh = null;
+    }
+    if (this.world) {
+      this.world.dispose();
+      this.world = null;
     }
     if (this.meshTerrain) {
       this.meshTerrain.dispose();
