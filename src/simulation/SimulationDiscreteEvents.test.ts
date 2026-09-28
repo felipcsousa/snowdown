@@ -148,12 +148,14 @@ describe('Eventos discretos — consumo exatamente uma vez (P12.1 A)', () => {
     expect(sim.state.player.velocity.y).toBeGreaterThan(3);
   });
 
-  it('jump: press em quadro de 2 ticks dispara o pop exatamente uma vez', () => {
+  it('jump: toque (press+release) em quadro de 2 ticks dispara o pop exatamente uma vez', () => {
     const sim = makeSim();
     let seq = settle(sim, 90, 0);
 
+    // P20: segurar carrega, soltar dispara — um toque dentro do quadro
+    // enfileira os dois eventos e o pop sai uma vez só.
     const press = neutral(seq++);
-    press.jump = true;
+    press.jump = false;
     press.jumpPressed = true;
     sim.applyInput(press);
     const pops: number[] = [];

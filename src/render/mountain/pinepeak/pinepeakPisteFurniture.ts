@@ -91,6 +91,8 @@ export interface FurnitureVisuals {
   group: THREE.Group;
   /** Advances the flag wave clock. */
   update(dtSec: number): void;
+  /** The Blender start/finish gates took over (P21): hide the fallbacks. */
+  hideGates(): void;
   dispose(): void;
 }
 
@@ -220,7 +222,10 @@ export function buildPisteFurniture(
     for (const g of [...netParts, ...netPosts]) g.dispose();
   }
 
-  // --- start banners + finish arch ---
+  // --- start banners + finish arch (procedural fallback gates) ---
+  const gates = new THREE.Group();
+  gates.name = 'fallback-gates';
+  group.add(gates);
   for (const piste of definition.pistes) {
     const region = definition.regions.find((r) => r.id === piste.startRegionId);
     if (!region) continue;
@@ -235,7 +240,7 @@ export function buildPisteFurniture(
     const next = profile.samples[Math.min(profile.samples.length - 1, idx + 3)]!;
     const bg = difficultyCss(piste.difficulty);
     addArch(
-      group,
+      gates,
       disposables,
       near,
       next,
@@ -247,7 +252,7 @@ export function buildPisteFurniture(
   const fx = VILLAGE.x;
   const fz = VILLAGE.z + VILLAGE.radius * 0.72;
   addArch(
-    group,
+    gates,
     disposables,
     { x: fx, z: fz },
     { x: fx, z: fz - 5 },
@@ -260,6 +265,9 @@ export function buildPisteFurniture(
     group,
     update(dtSec: number) {
       FLAG_TIME.value += dtSec;
+    },
+    hideGates() {
+      gates.visible = false;
     },
     dispose() {
       for (const d of disposables) d.dispose();

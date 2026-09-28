@@ -110,6 +110,17 @@ export const pinepeakLibraryManifest: readonly AssetEntry[] = [
   },
 ];
 
+/** P21 mountain language (tools/blender/build_park_library.py): signs,
+ *  gates, corral, rope lines, flags, trail markers, snowbanks. Optional —
+ *  loaded apart so a failure never costs the conifers and lifts. */
+export const parkLibraryManifest: readonly AssetEntry[] = [
+  {
+    id: 'park-library',
+    type: 'glb',
+    url: 'assets/pinepeak/park-library.glb',
+  },
+];
+
 /** Path (relative to base) of the Blender-authored DREAM asset library. */
 export const DREAM_ASSET_DIR = 'assets/dream';
 

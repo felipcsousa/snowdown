@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { RIDER_CLIPS, riderAnimTargets, type RiderAnimInput } from './riderAnimation';
+import {
+  RIDER_CLIPS,
+  clipBlendRate,
+  riderAnimTargets,
+  type RiderAnimInput,
+} from './riderAnimation';
 
 const base: RiderAnimInput = {
   seated: false,
@@ -8,7 +13,8 @@ const base: RiderAnimInput = {
   grounded: true,
   airtimeSec: 0,
   grabbing: false,
-  speedMs: 12,
+  // Cruising below the speed crouch: the stance is the plain ride loop.
+  speedMs: 6,
   edgeAngleDeg: 0,
   edgePressure: 0,
   brake: 0,
@@ -143,8 +149,66 @@ describe('riderAnimTargets', () => {
     expect(riderAnimTargets({ ...base, onFoot: true, speedMs: 0 }).weights.stand_carry).toBe(1);
   });
 
+  it('speed sinks the stance into a crouch without any tuck input', () => {
+    const slow = riderAnimTargets(base).weights;
+    const fast = riderAnimTargets({ ...base, speedMs: 24 }).weights;
+    expect(slow.tuck).toBe(0);
+    expect(fast.tuck).toBeGreaterThan(0.25);
+    expect(fast.ride).toBeLessThan(0.75);
+  });
+
+  it('a washing-out edge reads as a skid: heel → brake pose, toe → deep toe carve', () => {
+    const heel = riderAnimTargets({ ...base, edgeAngleDeg: -10, skid: 1 }).weights;
+    expect(heel.brake).toBeGreaterThan(0.6);
+    const toe = riderAnimTargets({ ...base, edgeAngleDeg: 10, skid: 1 }).weights;
+    expect(toe.carve_toe).toBeGreaterThan(0.6);
+    expect(toe.brake).toBe(0);
+  });
+
+  it('a pop goes straight to the air pose (no hop delay)', () => {
+    const w = riderAnimTargets({ ...base, grounded: false, airtimeSec: 0.04, verticalSpeedMs: 4 });
+    expect(w.weights.air).toBe(1);
+  });
+
+  it('falling toward close snow, the legs come out of the air pose to spot the landing', () => {
+    const air = { ...base, grounded: false, airtimeSec: 0.8, verticalSpeedMs: -6 };
+    expect(riderAnimTargets({ ...air, heightAboveGround: 4 }).weights.air).toBe(1);
+    const near = riderAnimTargets({ ...air, heightAboveGround: 0.5 }).weights;
+    expect(near.ride).toBeGreaterThan(0.8);
+    expect(near.air + near.ride).toBeCloseTo(1, 6);
+  });
+
   it('seated overrides everything', () => {
     const w = riderAnimTargets({ ...base, seated: true, condition: 'FALLEN' }).weights;
     expect(w.seated).toBe(1);
+  });
+});
+
+describe('clipBlendRate', () => {
+  const riding = { condition: 'RIDING' as const, conditionSec: 5, grounded: true, speedMs: 10 };
+
+  it('touchdown pulls out of the air far faster than takeoff blends in', () => {
+    expect(clipBlendRate('air', false, riding)).toBeGreaterThan(
+      2 * clipBlendRate('air', true, riding),
+    );
+  });
+
+  it('a brake bites fast and releases slowly', () => {
+    expect(clipBlendRate('brake', true, riding)).toBeGreaterThan(
+      clipBlendRate('brake', false, riding),
+    );
+  });
+
+  it('edge changes quicken with speed', () => {
+    expect(clipBlendRate('carve_toe', true, { ...riding, speedMs: 20 })).toBeGreaterThan(
+      clipBlendRate('carve_toe', true, { ...riding, speedMs: 2 }),
+    );
+  });
+
+  it('the landing absorption and a fall snap in', () => {
+    expect(clipBlendRate('tuck', true, { ...riding, landing: 0.8 })).toBeGreaterThanOrEqual(18);
+    expect(
+      clipBlendRate('ride', false, { ...riding, condition: 'FALLEN', conditionSec: 0.1 }),
+    ).toBeGreaterThanOrEqual(18);
   });
 });

@@ -79,3 +79,24 @@
 - `LIFT_CHAIR` e `LIFT_TERMINAL` (build_pinepeak_library.py) ganharam
   almofadas chanfradas (`soft_box`), carro do grip com rodas, nariz de vidro,
   nervuras e sala de motor; mesmos frames/origens de antes.
+
+## Estado P21 (linguagem da montanha)
+
+- Biblioteca modular `tools/blender/build_park_library.py` →
+  `public/assets/pinepeak/park-library.glb` (fonte:
+  `assets/pinepeak/park_library.blend`). Rode headless:
+  `/Applications/Blender.app/Contents/MacOS/Blender -b -P tools/blender/build_park_library.py`
+  (o script apaga a cena antes de construir — não rode numa sessão
+  interativa com outro `.blend` aberto).
+- Templates: `PARK_SIGN`, `START_BOARD`, `START_GATE`, `FINISH_ARCH`,
+  `BARRIER`, `TIMING_HUT`, `FENCE`/`FLAG`/`MARKER` (+ `_LOD1`),
+  `SNOWBANK_A/B/C` (+ `_LOD1`, vertex color). Materiais nomeados: `PARK_*`
+  (laranja/azul ganham leve emissivo em runtime), `FLAG` (tingido por
+  instância), `FACE` = painel com UV que o runtime pinta com canvas
+  (`languageFaces.ts`; UV glTF → `flipY = false`).
+- Carregamento opcional e separado (`parkLibraryManifest`): se falhar, o
+  mundo mantém os pórticos procedurais e nada mais é afetado.
+- Posicionamento é regra, não mão: `mountainLanguage.ts` (puro, testado —
+  orientação dos painéis inclusa); instanciação/LOD em
+  `mountainLanguageMesh.ts` (estáticos assados por material, numerosos
+  instanciados com troca near/far a 150 m e corte a 1,1 km).

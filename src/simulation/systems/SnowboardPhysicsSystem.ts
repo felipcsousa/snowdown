@@ -22,6 +22,7 @@ import {
   type SnowboardTuning,
 } from '../tuning/SnowboardTuning';
 import type { ResolvedControls } from '../controls/ControlTypes';
+import { canPop } from './popPolicy';
 
 function wrapDeg(deg: number): number {
   return ((deg + 540) % 360) - 180;
@@ -215,8 +216,17 @@ export class SnowboardPhysicsSystem {
     // --- 9. drag (tuck analog) + pop + skating ---
     const dragK = this.tuning.drag * (1 - (1 - this.tuning.tuckDragFactor) * controls.tuck01);
     next = scaleVec(next, Math.max(0, 1 - dragK * vecLength(next) * dtSec));
-    if (controls.pop && grounded && control > 0.99) {
-      next = addVec(next, scaleVec(player.boardUp, this.tuning.jumpSpeed));
+    // Pop (P20): the impulse scales with the load and the lip timing; a
+    // release just after the board left the snow still pops (coyote time).
+    if (controls.pop && canPop(player, grounded) && control > 0.99) {
+      // You can't pop while still sinking into the snow: the into-surface
+      // velocity (a landing, a ramp curving up under the board) is spent
+      // first, then the legs extend. Otherwise the pop nets a small rise
+      // the contact retention reads as rolling over a crest and cancels.
+      const up = player.boardUp;
+      const into = next.x * up.x + next.y * up.y + next.z * up.z;
+      if (into < 0) next = addVec(next, scaleVec(up, -into));
+      next = addVec(next, scaleVec(up, this.tuning.jumpSpeed * controls.popScale));
     }
 
     // Skating (P8): propulsion on flats — an impulse along boardForward, not

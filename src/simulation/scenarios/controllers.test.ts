@@ -20,6 +20,7 @@ function resolved(partial: Partial<ResolvedControls>): ResolvedControls {
     brake01: 0,
     tuck01: 0,
     pop: false,
+    popScale: 1,
     skate: false,
     stabilization: 0,
     ...partial,

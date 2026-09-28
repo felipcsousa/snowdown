@@ -1,3 +1,4 @@
+import type { RiderStance } from '../simulation/game/GameSession';
 import type { Simulation } from '../simulation/Simulation';
 import type { MountainDefinition } from '../simulation/mountain/MountainDefinition';
 import { LiftPath } from '../simulation/mountain/LiftPath';
@@ -44,6 +45,8 @@ export interface GameControllerDeps {
   /** Game content of the active mountain; undefined on fixture worlds
    *  (the session still runs — unscored — so tricks/toasts keep working). */
   content: MountainBundle['game'];
+  /** Rider's front foot (names frontside/backside spins). */
+  stance?: RiderStance;
 }
 
 /**
@@ -71,6 +74,10 @@ export class GameController {
     this.renderer = deps.renderer;
     this.records = localRecordStore();
     this.session = new GameSession(content?.pistes ?? [], content?.tokens ?? [], this.records);
+    // FS/BS depend on the front foot.
+    if (deps.stance) this.session.setStance(deps.stance);
+    // Start boards show the personal bests.
+    this.renderer.setPisteRecords((id) => this.records.best(id));
     this.hud = new GameHud(deps.container);
     this.liftLegend = definition.lifts.map((lift) => {
       const lengthM = new LiftPath(lift.path).totalLength;
@@ -125,7 +132,10 @@ export class GameController {
 
   /** Finished run → medal/record/session score (result for the overlay). */
   onRunFinished(run: Parameters<GameSession['onRunFinished']>[0]): RunResult {
-    return this.session.onRunFinished(run);
+    const result = this.session.onRunFinished(run);
+    // A new record repaints its start board.
+    if (result.newRecord) this.renderer.setPisteRecords((id) => this.records.best(id));
+    return result;
   }
 
   dispose(): void {

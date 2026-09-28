@@ -2,8 +2,18 @@ import * as THREE from 'three';
 import type { Vec3 } from '../../simulation/state/Vec3';
 import { cross } from '../../simulation/physics/snowboardMath';
 import { disposeObject3D } from '../disposeObject3D';
-import { bodyEdgeSign, type Stance } from '../stance';
-import { RIDER_CLIPS, riderAnimTargets, type RiderAnimInput, type RiderClip } from './riderAnimation';
+import { bodyEdgeSign, bodyYawSign, type Stance } from '../stance';
+import {
+  RIDER_CLIPS,
+  clipBlendRate,
+  riderAnimTargets,
+  type RiderAnimInput,
+  type RiderClip,
+} from './riderAnimation';
+import { RiderBodyDynamics, noise1, type BodyLayer } from './riderBodyDynamics';
+import { RiderBoneLayer } from './riderBoneLayer';
+import { buildPrimitiveRiderBody } from './primitiveRiderBody';
+import { RiderMorphPose } from './riderMorphPose';
 
 /**
  * Snowboarder avatar. Preferred body: the rigged rider with the Blender clip
@@ -13,6 +23,11 @@ import { RIDER_CLIPS, riderAnimTargets, type RiderAnimInput, type RiderClip } fr
  * oriented by the board frame (X=right, Y=up, Z=−forward). Lean is a purely
  * visual banking hint driven by steering intent. A dark board with an orange
  * tip is always kept under the model (the GLB ships none).
+ *
+ * Body-work lives in sibling modules: primitiveRiderBody.ts (fallback body),
+ * riderMorphPose.ts (fallback pose morphs — never bound on the skinned
+ * rider), riderBoneLayer.ts + riderBodyDynamics.ts (the physics-driven layer
+ * on the rig's bones).
  */
 
 /** Rider total height the GLB is auto-scaled to (bounding box, metres). */
@@ -45,9 +60,8 @@ const SEAT_YAW = Math.PI;
 const SEAT_DROP = 0.26;
 /** Sits forward on the seat: a backpack must clear the backrest (P17). */
 const SEAT_BACK = -0.1;
-/** Blend-weight smoothing rates (1/s): normal, and snapping into a fall. */
-const BLEND_RATE = 8;
-const BLEND_RATE_FAST = 18;
+/** Half-length of the Blender deck along its Z axis (m) — flex profile. */
+const BOARD_HALF_LEN = 0.775;
 /** Boot centre along the ankle→toe-base direction (heel behind the ankle,
  *  toe tip past the toe base): 0.73 lands mid-boot on the Tripo rig. */
 const BOOT_CENTER_T = 0.73;
@@ -62,11 +76,7 @@ const ARM_PIVOT_Y = 0.78;
 const ARM_SPAN = 0.3;
 const ARM_DROP_RAD = 1.0;
 
-const JACKET = 0xf26b25;
-const JACKET_DARK = 0xd95a1c;
-const PANTS = 0x2c3036;
 const DARK = 0x1e2126;
-const SKIN = 0xc99169;
 
 export class SnowboarderAvatar {
   readonly object: THREE.Group;
@@ -77,7 +87,7 @@ export class SnowboarderAvatar {
   /** Board + bindings — kept regardless of which body is displayed. */
   private readonly rig: THREE.Group;
   /** Primitive body (fallback display until the GLB is attached). */
-  private readonly bodyGroup = new THREE.Group();
+  private readonly bodyGroup = buildPrimitiveRiderBody();
   /** Rig footwear — disposed when the GLB rider (with its own boots) lands. */
   private readonly bindings: THREE.Mesh[] = [];
   private readonly boots: THREE.Mesh[] = [];
@@ -90,12 +100,6 @@ export class SnowboarderAvatar {
   /** Clip library actions (skinned rider), keyed by clip name. */
   private readonly clipActions = new Map<RiderClip, THREE.AnimationAction>();
   private animInput: RiderAnimInput | null = null;
-  // All body meshes share two GPU morph weights: no vertex/mesh walk per frame.
-  // GLB-authored pose targets (pose_carve/brake/skate) are appended after these
-  // two and driven from setPose via poseIndices (present only when the rider
-  // GLB ships the pose library).
-  private readonly carveInfluences = [0, 0];
-  private readonly poseIndices: Partial<Record<'carve' | 'brake' | 'skate', number>> = {};
   /** Chairlift seat pose (0..1, eased) — skinned rider only. */
   private seatedTarget = 0;
   private seated = 0;
@@ -117,22 +121,26 @@ export class SnowboarderAvatar {
   /** Uniform scale of the skinned rider (goofy mirrors its chest axis). */
   private skinnedScale = 1;
   private stance: Stance = 'regular';
-  /** Rendered turned 180° over the (symmetric) board: riding tail-first. */
-  private switchRiding = false;
   /** Rig-space shift that centres both boots on the deck (measured once on
    *  the first animated frame — the bbox centre is skewed by the backpack). */
   private footOffset: THREE.Vector3 | null = null;
-  private readonly poseValues = { carve: 0, brake: 0, skate: 0 };
-  private lastPoseMs = 0;
-  /**
-   * Pose-morph strength: the GLB deltas are authored on the Blender-side
-   * stance (arms pre-folded), which the runtime base matches when attached
-   * with `preStanced`. 0.6 reads as a clear carve crouch without detaching
-   * the rider from the board.
-   */
-  // r38: 0.6 -> 0.9 — deep carve/brake pose reads at chase distance like the
-// reference rider's aggressive stance.
-  private static readonly POSE_MORPH_STRENGTH = 0.9;
+  /** Physics-driven body layer over the clip mix (riderBodyDynamics.ts). */
+  private readonly body = new RiderBodyDynamics(7);
+  private bodyLayer: BodyLayer | null = null;
+  /** Pose morphs of the fallback bodies (skinned rider never binds). */
+  private readonly morphs = new RiderMorphPose();
+  /** Model-space application of the body layer on the rig's bones. */
+  private readonly bones = new RiderBoneLayer();
+  /** Visual bank from setPose (rad, + = top toward −X rail). */
+  private leanRad = 0;
+  private clipTime = 0;
+  private readonly smoothedWeights = new Map<RiderClip, number>();
+  /** Deck flex uniforms (shared by the player's cloned deck materials). */
+  private readonly flexUniforms = {
+    uFlex: { value: 0 },
+    uFlexBias: { value: 0 },
+    uTwist: { value: 0 },
+  };
 
   constructor() {
     const root = new THREE.Group();
@@ -142,15 +150,7 @@ export class SnowboarderAvatar {
     this.leanGroup.add(this.rig);
     this.leanGroup.add(this.bodyGroup);
 
-    const jacketMat = new THREE.MeshStandardMaterial({ color: JACKET, roughness: 0.62 });
-    const jacketDarkMat = new THREE.MeshStandardMaterial({ color: JACKET_DARK, roughness: 0.65 });
-    const pantsMat = new THREE.MeshStandardMaterial({ color: PANTS, roughness: 0.72 });
     const darkMat = new THREE.MeshStandardMaterial({ color: DARK, roughness: 0.55 });
-    // Body-only materials (the primitive body is disposed when the GLB rider
-    // attaches — nothing it uses may be shared with the kept board rig).
-    const gloveMat = new THREE.MeshStandardMaterial({ color: DARK, roughness: 0.55 });
-    const packMat = new THREE.MeshStandardMaterial({ color: DARK, roughness: 0.55 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: SKIN, roughness: 0.7 });
     const boardMat = new THREE.MeshStandardMaterial({
       color: 0x1d2026,
       roughness: 0.35,
@@ -203,107 +203,12 @@ export class SnowboarderAvatar {
       this.boots.push(boot);
     }
 
-    // --- primitive body (fallback until the GLB rider is attached) -----------
-    const body = this.bodyGroup;
-    // legs: bent knees, feet planted across the board
-    // hip anchors at ±0.1 x; ankles follow the boots
-    this.buildLeg(body, pantsMat, -0.1, -0.3, 0.2);
-    this.buildLeg(body, pantsMat, 0.1, 0.32, -0.14);
-
-    // --- hips -----------------------------------------------------------------
-    const hips = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.16, 4, 10), pantsMat);
-    hips.scale.set(1.3, 1, 0.95);
-    hips.position.set(0, -0.04, 0.02);
-    hips.rotation.x = 0.3;
-    hips.castShadow = true;
-    body.add(hips);
-
-    // --- torso: jacket, angled down-slope, twisted into the carve ------------
-    const torso = new THREE.Group();
-    torso.position.set(0, 0.06, 0.02);
-    torso.rotation.order = 'YXZ';
-    torso.rotation.y = 0.5; // shoulders rotate toward the fall line
-    torso.rotation.x = 0.38; // lean down the slope
-    body.add(torso);
-
-    const chest = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.3, 5, 12), jacketMat);
-    chest.scale.set(1.35, 1, 0.9);
-    chest.position.y = 0.24;
-    chest.castShadow = true;
-    torso.add(chest);
-
-    // hood bunched at the collar
-    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), jacketDarkMat);
-    hood.scale.set(1.1, 0.7, 0.65);
-    hood.position.set(0, 0.4, 0.13);
-    hood.castShadow = true;
-    torso.add(hood);
-
-    // --- backpack (slim: the sunlit orange chest must read from behind) ------
-    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.34, 0.15), packMat);
-    pack.position.set(0, 0.22, 0.18);
-    pack.castShadow = true;
-    torso.add(pack);
-    const packLid = new THREE.Mesh(
-      new THREE.BoxGeometry(0.22, 0.1, 0.05),
-      new THREE.MeshStandardMaterial({ color: 0x32363c, roughness: 0.7 }),
-    );
-    packLid.position.set(0, 0.34, 0.2);
-    torso.add(packLid);
-    for (const x of [-0.09, 0.09]) {
-      const strap = new THREE.Mesh(
-        new THREE.BoxGeometry(0.05, 0.34, 0.03),
-        new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.8 }),
-      );
-      strap.position.set(x, 0.26, 0.03);
-      strap.rotation.x = -0.25;
-      torso.add(strap);
-    }
-
-    // --- arms: balancing, one out wide, one trailing ---------------------------
-    this.buildArm(torso, jacketMat, jacketDarkMat, gloveMat, -0.235, 0.36, -1.15, -0.5);
-    this.buildArm(torso, jacketMat, jacketDarkMat, gloveMat, 0.235, 0.36, 0.95, -0.2);
-
-    // --- head: helmet, goggles, neck -----------------------------------------
-    const head = new THREE.Group();
-    head.position.set(0, 0.47, 0.05);
-    head.rotation.x = 0.15;
-    torso.add(head);
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.1, 8), skinMat);
-    head.add(neck);
-    const face = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 12), skinMat);
-    face.position.y = 0.14;
-    face.scale.set(0.92, 1, 0.95);
-    face.castShadow = true;
-    head.add(face);
-    const helmet = new THREE.Mesh(
-      new THREE.SphereGeometry(0.128, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
-      new THREE.MeshStandardMaterial({ color: 0x23262c, roughness: 0.4 }),
-    );
-    helmet.position.y = 0.15;
-    helmet.rotation.x = -0.12;
-    helmet.castShadow = true;
-    head.add(helmet);
-    // goggles: mirrored lens at the front + strap around
-    const goggles = new THREE.Mesh(
-      new THREE.BoxGeometry(0.19, 0.06, 0.05),
-      new THREE.MeshStandardMaterial({ color: 0x10151c, roughness: 0.2, metalness: 0.4 }),
-    );
-    goggles.position.set(0, 0.16, -0.09);
-    head.add(goggles);
-    const strap = new THREE.Mesh(
-      new THREE.BoxGeometry(0.25, 0.045, 0.24),
-      new THREE.MeshStandardMaterial({ color: 0x181b20, roughness: 0.8 }),
-    );
-    strap.position.set(0, 0.16, 0.005);
-    head.add(strap);
-
     // --- spray anchor behind the board tail (keeps the deck readable) --------
     this.sprayAnchor = new THREE.Object3D();
     this.sprayAnchor.position.set(0, -0.7, 0.92);
     this.rig.add(this.sprayAnchor);
 
-    this.prepareCarveMorphs(this.bodyGroup, FEET_Y, RIDER_HEIGHT_M, 0, -1, 1, 0);
+    this.morphs.bind(this.bodyGroup, FEET_Y, RIDER_HEIGHT_M, 0, -1, 1, 0);
     this.object = root;
   }
 
@@ -325,7 +230,7 @@ export class SnowboarderAvatar {
     const scale = RIDER_HEIGHT_M / Math.max(size.y, 1e-4);
     // Model +Z is chest-facing. Convert the board's +X rail to model space
     // for the independent, signed upper-body lean morph.
-    this.prepareCarveMorphs(
+    this.morphs.bind(
       gltfScene, box.min.y, size.y, 0, 1, Math.cos(MODEL_YAW), Math.sin(MODEL_YAW),
     );
 
@@ -418,11 +323,16 @@ export class SnowboarderAvatar {
     this.disposeRigFootwear();
     this.rig.add(wrapper);
     this.skinnedWrapper = wrapper;
+    const byName = new Map<string, THREE.Object3D>();
     gltfScene.traverse((o) => {
       if (o.name === 'R_Hand') this.carryHand = o;
       if (o.name === 'L_Foot') this.leftFoot = o;
       if (o.name === 'R_Foot') this.rightFoot = o;
+      byName.set(o.name, o);
     });
+    if (!this.bones.resolve(byName, gltfScene)) {
+      console.warn('SnowboarderAvatar: rig lacks body-layer joints; clips only');
+    }
     this.mixer = new THREE.AnimationMixer(gltfScene);
     const clips = gltfScene.animations ?? [];
     for (const name of RIDER_CLIPS) {
@@ -450,11 +360,6 @@ export class SnowboarderAvatar {
     this.footOffset = null; // boots moved: re-centre them on the deck
   }
 
-  /** Riding tail-first: the Renderer turns the rider around; the clips flip. */
-  setSwitchRiding(on: boolean): void {
-    this.switchRiding = on;
-  }
-
   /** Simulation-derived animation input (see riderAnimation.ts). */
   setAnimState(input: RiderAnimInput): void {
     this.animInput = input;
@@ -462,12 +367,16 @@ export class SnowboarderAvatar {
 
   /** Advances the skinned rider's AnimationMixer (no-op when primitive). */
   updateSkinned(frameDeltaSec: number): void {
-    if (!this.mixer) return;
     const dt = Math.min(0.05, Math.max(0.001, frameDeltaSec));
+    this.clipTime += dt;
+    // Body layer runs for every body (the board flex needs it even before
+    // the rigged rider lands).
+    if (this.animInput) this.updateBodyLayer(this.animInput, dt);
+    if (!this.mixer) return;
     if (this.animInput) {
-      // The clips are authored regular; a goofy (mirrored) or switch rider
-      // has its body on the other rail — flip the edge semantics.
-      const sign = bodyEdgeSign(this.stance, this.switchRiding);
+      // The clips are authored regular; a goofy (mirrored) rider has its body
+      // on the other rail — flip the edge semantics.
+      const sign = bodyEdgeSign(this.stance);
       const input = this.animInput;
       const targets = riderAnimTargets(
         sign > 0
@@ -479,25 +388,89 @@ export class SnowboarderAvatar {
               fallSide: input.fallSide === 'toe' ? 'heel' : 'toe',
             },
       );
-      // Snap into a fall (it reads as an impact), ease everything else.
-      const fast = this.animInput.condition === 'FALLEN' && this.animInput.conditionSec < 0.3;
-      const k = Math.min(1, dt * (fast ? BLEND_RATE_FAST : BLEND_RATE));
+      // Per-clip blend rates (impacts snap, releases ease), then normalise:
+      // a skeleton whose weights sum below 1 sags toward the bind pose.
+      let total = 0;
+      for (const name of this.clipActions.keys()) {
+        const target = targets.weights[name];
+        const cur = this.smoothedWeights.get(name) ?? (name === 'ride' ? 1 : 0);
+        const k = Math.min(1, dt * clipBlendRate(name, target > cur, input));
+        const next = cur + (target - cur) * k;
+        this.smoothedWeights.set(name, next);
+        total += next;
+      }
+      // Microvariation: the loops breathe a little instead of ticking like a
+      // metronome.
+      const rate = targets.loopRate * (1 + 0.06 * noise1(this.clipTime * 0.35, 3));
       for (const [name, action] of this.clipActions) {
-        const cur = action.getEffectiveWeight();
-        action.setEffectiveWeight(cur + (targets.weights[name] - cur) * k);
+        action.setEffectiveWeight((this.smoothedWeights.get(name) ?? 0) / Math.max(total, 1e-4));
         const progress = targets.progress[name];
         if (progress !== undefined) {
           // State-driven clip: time comes from the simulation, not the clock.
           action.timeScale = 0;
           action.time = progress * action.getClip().duration * 0.999;
         } else {
-          action.timeScale = targets.loopRate;
+          action.timeScale = rate;
         }
       }
     }
     this.mixer.update(dt);
     if (!this.footOffset) this.measureFootOffset();
+    this.applyBodyLayer();
     this.applySeat(dt);
+  }
+
+  /** Feeds the physics-driven body layer (body frame) and the board flex. */
+  private updateBodyLayer(input: RiderAnimInput, dt: number): void {
+    const edgeSign = bodyEdgeSign(this.stance);
+    const layer = this.body.update(
+      {
+        active:
+          !input.seated && !input.onFoot && input.condition === 'RIDING',
+        grounded: input.grounded,
+        grabbing: input.grabbing,
+        speedMs: input.speedMs,
+        edgeDeg: input.edgeAngleDeg * edgeSign,
+        edgePressure: input.edgePressure,
+        skid: input.skid ?? 0,
+        roughness: input.roughness ?? 0,
+        vy: input.verticalSpeedMs ?? 0,
+        heightAboveGround: input.heightAboveGround ?? 0,
+        airtimeSec: input.airtimeSec,
+        // Rendered spin is −trickSpin about the rig's up; the mirror flips it.
+        spinRad: -(input.spinRad ?? 0) * bodyYawSign(this.stance),
+        steer: (input.steer ?? 0) * edgeSign,
+        weightFore: input.weightFore ?? 0,
+        brake: input.brake,
+        tuck: input.tuck,
+        // leanRad > 0 tips the rider toward the −X rail; toe is +X for regular.
+        bankRad: -this.leanRad * edgeSign,
+        switchBlend: input.switchBlend ?? 0,
+        popCharge: input.popCharge ?? 0,
+        landingGrade: input.landingGrade,
+        // Jib balance is measured across the box (+ = the box's right): in
+        // the body frame that is the edge sign's rail.
+        jibBalance: (input.jibBalance ?? 0) * edgeSign,
+        onJib: input.onJib ?? false,
+      },
+      dt,
+    );
+    this.bodyLayer = layer;
+    const w = layer.weight;
+    this.flexUniforms.uFlex.value = layer.boardFlexM * w;
+    // Body nose is the rig's −Z for both stances: bias + (tail) = rig +Z.
+    this.flexUniforms.uFlexBias.value = layer.boardFlexBias;
+    this.flexUniforms.uTwist.value = layer.boardTwist * w * edgeSign;
+    // Spray from whichever end trails the travel direction.
+    this.sprayAnchor.position.z = (input.switchBlend ?? 0) > 0.5 ? -0.92 : 0.92;
+  }
+
+  /** Fades the body layer (seat / on foot) and lays it on the bones. */
+  private applyBodyLayer(): void {
+    const layer = this.bodyLayer;
+    if (!layer) return;
+    const w = layer.weight * (1 - this.onFootBlend) * (1 - this.seated);
+    this.bones.apply(layer, w, 1 / Math.max(this.skinnedScale, 1e-4));
   }
 
   /** Mid-boot of both feet in rig space → offset that puts it on the board
@@ -556,10 +529,48 @@ export class SnowboarderAvatar {
       if (o instanceof THREE.Mesh) {
         o.castShadow = true;
         o.receiveShadow = true;
+        // Own materials (the template is shared with the crowd) that flex.
+        o.material = Array.isArray(o.material)
+          ? o.material.map((m) => this.flexMaterial(m))
+          : this.flexMaterial(o.material as THREE.Material);
       }
     });
     this.boardGroup.add(deck);
     this.placeBindings();
+  }
+
+  /**
+   * Deck material that bends in the vertex shader: camber bow (tips rise
+   * under load, biased toward the loaded end) and torsion about the length
+   * axis. Deck space: length along Z (±BOARD_HALF_LEN), top up.
+   */
+  private flexMaterial(source: THREE.Material): THREE.Material {
+    const m = source.clone();
+    const u = this.flexUniforms;
+    m.onBeforeCompile = (shader) => {
+      shader.uniforms.uFlex = u.uFlex;
+      shader.uniforms.uFlexBias = u.uFlexBias;
+      shader.uniforms.uTwist = u.uTwist;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform float uFlex;\nuniform float uFlexBias;\nuniform float uTwist;',
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          {
+            float zn = clamp(transformed.z / ${BOARD_HALF_LEN.toFixed(3)}, -1.0, 1.0);
+            transformed.y += uFlex * zn * zn * (1.0 + uFlexBias * zn);
+            float tw = uTwist * zn;
+            float c = cos(tw);
+            float s = sin(tw);
+            transformed.xy = vec2(c * transformed.x - s * transformed.y, s * transformed.x + c * transformed.y);
+          }`,
+        );
+    };
+    m.customProgramCacheKey = () => 'rider-deck-flex';
+    return m;
   }
 
   private placeBindings(): void {
@@ -714,95 +725,6 @@ export class SnowboarderAvatar {
     });
   }
 
-  /** Bake stance-relative deltas once; boots stay planted below 12% height. */
-  private prepareCarveMorphs(
-    body: THREE.Object3D,
-    feetY: number,
-    height: number,
-    chestX: number,
-    chestZ: number,
-    railX: number,
-    railZ: number,
-  ): void {
-    body.updateWorldMatrix(true, true);
-    const rootInverse = body.matrixWorld.clone().invert();
-    body.traverse((child) => {
-      if (!(child instanceof THREE.Mesh)) return;
-      const geometry = child.geometry;
-      const position = geometry.getAttribute('position');
-      if (!position) return;
-      const toRoot = new THREE.Matrix4().multiplyMatrices(rootInverse, child.matrixWorld);
-      const fromRoot = toRoot.clone().invert();
-      const crouch = new Float32Array(position.count * 3);
-      const lean = new Float32Array(position.count * 3);
-      const v = new THREE.Vector3();
-      const warped = new THREE.Vector3();
-      for (let i = 0; i < position.count; i++) {
-        v.fromBufferAttribute(position, i).applyMatrix4(toRoot);
-        const h = Math.max(0, (v.y - feetY) / Math.max(height, 1e-4));
-        const lower = THREE.MathUtils.smoothstep(h, 0.12, 0.50);
-        const upper = THREE.MathUtils.smoothstep(h, 0.50, 0.88);
-        // Knee goes forward, hip sits back, chest recovers over the board.
-        const knee = Math.sin(Math.PI * THREE.MathUtils.clamp((h - 0.12) / 0.40, 0, 1));
-        const flex = height * (0.095 * knee - 0.055 * lower + 0.065 * upper);
-        warped.copy(v);
-        warped.x += chestX * flex;
-        warped.z += chestZ * flex;
-        warped.y -= height * 0.15 * lower;
-        warped.applyMatrix4(fromRoot);
-        crouch[i * 3] = warped.x - position.getX(i);
-        crouch[i * 3 + 1] = warped.y - position.getY(i);
-        crouch[i * 3 + 2] = warped.z - position.getZ(i);
-        const bank = height * 0.17 * THREE.MathUtils.smoothstep(h, 0.12, 0.95);
-        warped.copy(v);
-        warped.x += railX * bank;
-        warped.z += railZ * bank;
-        warped.applyMatrix4(fromRoot);
-        lean[i * 3] = warped.x - position.getX(i);
-        lean[i * 3 + 1] = warped.y - position.getY(i);
-        lean[i * 3 + 2] = warped.z - position.getZ(i);
-      }
-      geometry.morphTargetsRelative = true;
-      // Preserve morph targets shipped in the GLB (Blender-authored poses)
-      // — the CPU-baked crouch/lean morphs come first, GLB poses follow.
-      // The GLB also ships morph NORMALS per target; the baked morphs are
-      // pure position, so pad zero-delta normals to keep every attribute
-      // list the same length (three.js requires 1:1 counts).
-      const glbPoses = geometry.morphAttributes.position ?? [];
-      const glbNormals = geometry.morphAttributes.normal ?? [];
-      const zeroNormal = new THREE.Float32BufferAttribute(
-        new Float32Array(position.count * 3), 3,
-      );
-      geometry.morphAttributes.position = [
-        new THREE.Float32BufferAttribute(crouch, 3),
-        new THREE.Float32BufferAttribute(lean, 3),
-        ...glbPoses,
-      ];
-      geometry.morphAttributes.normal = [
-        zeroNormal.clone(), zeroNormal.clone(), ...glbNormals,
-      ];
-      child.updateMorphTargets();
-      if (child.morphTargetInfluences) {
-        while (this.carveInfluences.length < child.morphTargetInfluences.length) {
-          this.carveInfluences.push(0);
-        }
-        child.morphTargetInfluences = this.carveInfluences;
-      }
-      const dict = child.morphTargetDictionary;
-      if (dict) {
-        for (const [pose, key] of [
-          ['carve', 'pose_carve'], ['brake', 'pose_brake'], ['skate', 'pose_skate'],
-        ] as const) {
-          if (dict[key] !== undefined) this.poseIndices[pose] = dict[key];
-        }
-      }
-      geometry.computeBoundingBox();
-      geometry.computeBoundingSphere();
-      // The signed lean can also extend on the negative side of the target.
-      if (geometry.boundingSphere) geometry.boundingSphere.radius += height * 0.17;
-    });
-  }
-
   /** Removes and frees the primitive fallback body (board stays). */
   private disposePrimitiveBody(): void {
     disposeObject3D(this.bodyGroup);
@@ -813,68 +735,6 @@ export class SnowboarderAvatar {
     for (const mesh of [...this.bindings, ...this.boots]) disposeObject3D(mesh);
     this.bindings.length = 0;
     this.boots.length = 0;
-  }
-
-  /** One bent leg: hip → knee → ankle, feet across the board. */
-  private buildLeg(
-    parent: THREE.Group,
-    material: THREE.MeshStandardMaterial,
-    hipX: number,
-    ankleZ: number,
-    kneeZOffset: number,
-  ): void {
-    const hip = new THREE.Vector3(hipX, -0.08, 0.02);
-    const knee = new THREE.Vector3(hipX * 1.5, -0.36, kneeZOffset);
-    const ankle = new THREE.Vector3(hipX * 0.6, -0.56, ankleZ);
-    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.2, 4, 8), material);
-    thigh.position.copy(hip).add(knee).multiplyScalar(0.5);
-    thigh.quaternion.setFromUnitVectors(
-      new THREE.Vector3(0, 1, 0),
-      knee.clone().sub(hip).normalize().negate(),
-    );
-    thigh.castShadow = true;
-    parent.add(thigh);
-    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.18, 4, 8), material);
-    shin.position.copy(knee).add(ankle).multiplyScalar(0.5);
-    shin.quaternion.setFromUnitVectors(
-      new THREE.Vector3(0, 1, 0),
-      ankle.clone().sub(knee).normalize().negate(),
-    );
-    shin.castShadow = true;
-    parent.add(shin);
-  }
-
-  /** One arm: shoulder pivot, upper + forearm with elbow bend, glove. */
-  private buildArm(
-    parent: THREE.Group,
-    jacket: THREE.MeshStandardMaterial,
-    cuff: THREE.MeshStandardMaterial,
-    glove: THREE.MeshStandardMaterial,
-    x: number,
-    y: number,
-    shoulderZRot: number,
-    elbowBend: number,
-  ): void {
-    const shoulder = new THREE.Group();
-    shoulder.position.set(x, y, 0.02);
-    shoulder.rotation.z = shoulderZRot;
-    parent.add(shoulder);
-    const upper = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.18, 4, 8), jacket);
-    upper.position.y = -0.15;
-    upper.castShadow = true;
-    shoulder.add(upper);
-    const elbow = new THREE.Group();
-    elbow.position.y = -0.3;
-    elbow.rotation.x = elbowBend;
-    shoulder.add(elbow);
-    const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.16, 4, 8), cuff);
-    forearm.position.y = -0.13;
-    forearm.castShadow = true;
-    elbow.add(forearm);
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), glove);
-    hand.position.y = -0.27;
-    hand.castShadow = true;
-    elbow.add(hand);
   }
 
   setPose(
@@ -890,6 +750,7 @@ export class SnowboarderAvatar {
     this.object.quaternion.setFromRotationMatrix(this.basis);
     this.object.position.set(position.x, position.y, position.z);
     this.leanGroup.rotation.z = leanRad;
+    this.leanRad = leanRad;
     // Bank about the board top, not the pelvis. Lift by the half-width of
     // the deck so the loaded edge stays above the unmodified snow surface.
     this.leanGroup.position.set(
@@ -897,41 +758,10 @@ export class SnowboarderAvatar {
       FEET_Y * (1 - Math.cos(leanRad)) + 0.16 * Math.abs(Math.sin(leanRad)),
       0,
     );
-    const motion = THREE.MathUtils.smoothstep(speed, 1.5, 10);
-    const edge = Math.min(1, Math.abs(leanRad) / 0.62);
-    const load = THREE.MathUtils.clamp(edgePressure, 0, 1);
-    const authority = grounded ? THREE.MathUtils.clamp(controlAuthority, 0, 1) : 0;
-    // r42: deeper base tuck and faster edge ramp — the reference rider is
-    // visibly crouched the whole descent, not only at peak edge.
-    this.carveInfluences[0] = authority * (0.22 + motion * (0.30 + edge * 0.55 + load * 0.30));
-    this.carveInfluences[1] = -Math.sign(leanRad) * edge * motion * authority * (0.65 + load * 0.35);
+    // Fallback-body pose morphs (a no-op on the skinned rider, which never
+    // binds them — its pose comes from the clips + the body layer).
+    this.morphs.update(leanRad, speed, edgePressure, grounded, controlAuthority, drive);
     this.sprayAnchor.position.x = -Math.sign(leanRad) * 0.16;
-
-    // --- GLB-authored pose morphs (carve tuck / brake crouch / skate push) ---
-    const hasPoses = this.poseIndices.carve !== undefined
-      || this.poseIndices.brake !== undefined || this.poseIndices.skate !== undefined;
-    if (hasPoses) {
-      const now = performance.now();
-      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastPoseMs) / 1000));
-      this.lastPoseMs = now;
-      const smooth = (cur: number, target: number): number =>
-        cur + (target - cur) * Math.min(1, dt * 7);
-      this.poseValues.carve = smooth(
-        this.poseValues.carve,
-        authority * Math.min(1, Math.abs(leanRad) / 0.45) * Math.min(1, speed / 10),
-      );
-      this.poseValues.brake = smooth(this.poseValues.brake, authority * Math.min(1, drive?.brake ?? 0));
-      this.poseValues.skate = smooth(this.poseValues.skate, authority * Math.min(1, drive?.skate ?? 0));
-      if (this.poseIndices.carve !== undefined) {
-        this.carveInfluences[this.poseIndices.carve] = this.poseValues.carve * SnowboarderAvatar.POSE_MORPH_STRENGTH;
-      }
-      if (this.poseIndices.brake !== undefined) {
-        this.carveInfluences[this.poseIndices.brake] = this.poseValues.brake * SnowboarderAvatar.POSE_MORPH_STRENGTH;
-      }
-      if (this.poseIndices.skate !== undefined) {
-        this.carveInfluences[this.poseIndices.skate] = this.poseValues.skate * SnowboarderAvatar.POSE_MORPH_STRENGTH;
-      }
-    }
   }
 
   /** World position of the board-tail spray anchor (matrix updated here). */

@@ -4,8 +4,18 @@ import { InputManager } from '../input/InputManager';
 import { KeyboardInput } from '../input/KeyboardInput';
 import { RapierPhysicsAdapter } from '../physics/RapierPhysicsAdapter';
 import { Renderer } from '../render/Renderer';
-import { WindAudio } from '../render/feedback/WindAudio';
-import { SnowAudio } from '../render/feedback/SnowAudio';
+import { RideAudio } from '../audio/RideAudio';
+import type { Vec3 } from '../simulation/state/Vec3';
+import { travelAlong } from '../simulation/physics/snowboardMath';
+import {
+  EdgeChangeDetector,
+  crowdProximity,
+  detectPop,
+  iceField,
+  nearestTowerDistance,
+  surfaceMix,
+  type CrowdSpot,
+} from '../audio/rideAudioMix';
 import { nextTimeOfDay } from '../render/timeOfDay';
 import { loadStance } from '../render/stance';
 import { bakePinePeak } from './pinepeakBake';
@@ -56,9 +66,11 @@ import { AssetManager } from '../assets/AssetManager';
 import {
   dreamLibraryManifest,
   pinepeakLibraryManifest,
+  parkLibraryManifest,
   snowboardManifest,
 } from '../assets/AssetManifest';
 import { extractPinePeakLibrary, type PinePeakLibrary } from '../render/mountain/pinepeak/pinepeakLibrary';
+import { extractParkLibrary, type ParkLibrary } from '../render/mountain/pinepeak/parkLibrary';
 import {
   characterAssetManager,
   loadCharacterByPriority,
@@ -123,8 +135,11 @@ export class GameApp {
   private simulation: Simulation | null = null;
   private renderer: Renderer | null = null;
   private controlMode: ControlMode = 'simple';
-  private readonly wind = new WindAudio();
-  private readonly snowAudio = new SnowAudio();
+  private readonly audio = new RideAudio();
+  private readonly edgeChanges = new EdgeChangeDetector();
+  /** Base areas the crowd murmur comes from (lift boarding, run finishes). */
+  private crowdSpots: CrowdSpot[] = [];
+  private liftPaths = new Map<string, Vec3[]>();
   private firstFrameMarked = false;
   private speedLines: SpeedLines | null = null;
   private input: InputManager | null = null;
@@ -158,7 +173,16 @@ export class GameApp {
     async (): Promise<PinePeakLibrary> => {
       const assets = new AssetManager(pinepeakLibraryManifest);
       await assets.loadAll();
-      return extractPinePeakLibrary(assets.get('pinepeak-library') as ThreeGroup);
+      // The mountain-language GLB is optional (older checkouts ship none).
+      let park: ParkLibrary | null = null;
+      try {
+        const parkAssets = new AssetManager(parkLibraryManifest);
+        await parkAssets.loadAll();
+        park = extractParkLibrary(parkAssets.get('park-library') as ThreeGroup);
+      } catch (error) {
+        console.warn('GameApp: park library indisponível; sinalização procedural mantida', error);
+      }
+      return extractPinePeakLibrary(assets.get('pinepeak-library') as ThreeGroup, park);
     },
   );
   private readonly onRestartKey = (e: KeyboardEvent): void => {
@@ -279,9 +303,14 @@ export class GameApp {
     const definition = bundle.definition;
 
     this.boardingZones = resolveBoardingZones(definition);
+    this.crowdSpots = definition.regions
+      .filter((r) => r.kind !== 'run-start')
+      .map((r) => ({ x: r.position.x, z: r.position.z, radius: r.radius }));
+    this.liftPaths = new Map(definition.lifts.map((lift) => [lift.id, lift.path]));
     this.game = new GameController({
       container: this.container,
       renderer: this.renderer,
+      stance: loadStance(),
       definition,
       content: bundle.game,
     });
@@ -327,8 +356,7 @@ export class GameApp {
     await this.renderer.precompile();
     stage('character');
     this.speedLines = new SpeedLines(this.container);
-    this.wind.ensureStarted();
-    this.snowAudio.ensureStarted();
+    this.audio.ensureStarted();
     stage('audio');
     this.input = new InputManager([new KeyboardInput(window), new GamepadInput(navigator)]);
     this.minimap = new Minimap(this.container);
@@ -398,8 +426,7 @@ export class GameApp {
     this.modeMenu?.dispose();
     this.resultOverlay?.dispose();
     this.debugControls.dispose();
-    this.wind.dispose();
-    this.snowAudio.dispose();
+    this.audio.dispose();
     this.speedLines?.dispose();
     this.input?.dispose();
     this.renderer?.dispose();
@@ -470,7 +497,14 @@ export class GameApp {
       this.clock.alpha,
       frameDeltaSec,
       { debug: this.debugControls.gizmosEnabled ? this.gizmoData() : undefined },
-      { brake: input.brake, skate: this.skatePulse, tuck: input.tuck, steer: input.moveRight },
+      {
+        brake: input.brake,
+        skate: this.skatePulse,
+        tuck: input.tuck,
+        steer: input.moveRight,
+        // moveForward is −1 nose … +1 tail; the body wants + = forward.
+        fore: -input.moveForward,
+      },
     );
     const playerNow = this.simulation.state.player;
     this.minimap?.update(
@@ -493,6 +527,8 @@ export class GameApp {
     const player = this.simulation.state.player;
     const speedKmh = Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z) * 3.6;
     const impact = detectImpact(this.simulation.previousState.player, player);
+    // F-key "wind" toggle is the audio switch (all layers).
+    const audioOn = this.debugControls.feedback.wind;
     if (impact) {
       // ONE dispatch per effect: addImpact drives the shake, addLandingDip the
       // dip — the old double addImpact double-counted both channels.
@@ -502,29 +538,10 @@ export class GameApp {
       if (this.debugControls.feedback.landingImpulse) {
         this.renderer.addLandingDip(impact.verticalSpeedMs);
       }
-      this.wind.thump(this.debugControls.feedback.wind, impact.verticalSpeedMs);
-      this.snowAudio.impact(this.debugControls.feedback.wind, impact.verticalSpeedMs / 10);
+      this.audio.landing(audioOn, (impact.verticalSpeedMs - 3) / 9, player.landingGrade === 'sketchy');
       rumble(Math.min(1, impact.verticalSpeedMs / 10), 120);
     }
-    const prevCondition = this.simulation.previousState.player.condition;
-    if (player.condition === 'FALLEN' && prevCondition !== 'FALLEN') {
-      this.snowAudio.impact(this.debugControls.feedback.wind, 1, true);
-      rumble(1, 260);
-    }
-    if (this.simulation.input.skatePressed) this.snowAudio.crunch(this.debugControls.feedback.wind);
-    this.snowAudio.update(this.debugControls.feedback.wind, {
-      grounded: player.grounded,
-      riding:
-        this.simulation.state.transport.status === 'RIDING' &&
-        player.condition !== 'FALLEN' &&
-        !player.onFoot,
-      speedMs: speedKmh / 3.6,
-      edgeAngleDeg: player.board.edgeAngleDeg,
-      edgePressure: player.board.edgePressure,
-      skidRatio: player.board.skidRatio,
-      brake: this.simulation.input.brake,
-    });
-    this.wind.update(this.debugControls.feedback.wind, speedKmh);
+    this.updateAudio(audioOn, frameDeltaSec);
     this.speedLines?.update(this.debugControls.feedback.speedLines, speedKmh, frameDeltaSec);
 
     // --- Game layer (session/HUD/trail map) + technical UI ---
@@ -536,6 +553,76 @@ export class GameApp {
     }
     this.motionAudit?.frame(nowMs, this.simulation, this.clock, this.renderer, steps, frameDeltaSec);
   };
+
+  /**
+   * Ride soundscape for the frame: the continuous mix from the simulation
+   * (edge, skid, surface, speed, posture, place) plus the discrete moments —
+   * fall, pop, edge change, skate push, lift pick-up/drop-off, a crowd cheer
+   * for a clean trick landed near people.
+   */
+  private updateAudio(on: boolean, frameDeltaSec: number): void {
+    const sim = this.simulation;
+    if (!sim) return;
+    const state = sim.state;
+    const prev = sim.previousState;
+    const player = state.player;
+    if (player.condition === 'FALLEN' && prev.player.condition !== 'FALLEN') {
+      this.audio.fall(on);
+      rumble(1, 260);
+    }
+    if (detectPop(prev.player, player)) this.audio.pop(on);
+    const edgeChange = this.edgeChanges.update(player);
+    if (edgeChange > 0) this.audio.edgeChange(on, edgeChange);
+    if (sim.input.skatePressed) this.audio.crunch(on);
+    if (player.jibSec > 0 && prev.player.jibSec === 0) this.audio.jibOn(on);
+    const onLift = state.transport.status === 'ON_LIFT';
+    if (onLift !== (prev.transport.status === 'ON_LIFT')) this.audio.liftClunk(on);
+
+    const crowd = crowdProximity(player.position.x, player.position.z, this.crowdSpots);
+    // Landings drained by the game layer after this: peek, don't consume.
+    for (const landing of sim.trickLandings) {
+      if (!landing.clean || landing.grade === 'sketchy') continue;
+      const size = Math.min(
+        1,
+        0.25 + landing.spinDeg / 720 + Math.abs(landing.flipDeg) / 360 + landing.grabSec * 0.4 +
+          landing.slideSec * 0.3 + (landing.perfect ? 0.2 : 0) + landing.amplitudeM * 0.05,
+      );
+      this.audio.cheer(on, size * crowd);
+    }
+
+    const along = travelAlong(player.velocity, player.boardForward);
+    const liftPath = state.transport.liftId ? this.liftPaths.get(state.transport.liftId) : undefined;
+    this.audio.update(
+      on,
+      {
+        riding:
+          state.transport.status === 'RIDING' && player.condition === 'RIDING' && !player.onFoot,
+        grounded: player.grounded,
+        onLift,
+        onFoot: player.onFoot,
+        speedMs: Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z),
+        edgeAngleDeg: player.board.edgeAngleDeg,
+        edgePressure: player.board.edgePressure,
+        skidRatio: player.board.skidRatio,
+        brake: sim.input.brake,
+        tuck: sim.input.tuck,
+        roughness: player.surfaceRoughness,
+        travelSign: along < -0.2 ? -1 : 1,
+        surface: surfaceMix(
+          state.piste.offPiste,
+          player.slopeAngleDeg,
+          iceField(player.position.x, player.position.z),
+        ),
+        crowd,
+        onJib: player.jibSec > 0,
+        jibWobble: Math.abs(player.jibBalance),
+      },
+      frameDeltaSec,
+      onLift && liftPath
+        ? nearestTowerDistance(player.position.x, player.position.z, liftPath)
+        : Infinity,
+    );
+  }
 
   /** Boarding zones of all lifts, resolved once at start (HUD prompt). */
   private boardingZones: RegionDefinition[] = [];

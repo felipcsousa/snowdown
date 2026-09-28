@@ -1,6 +1,13 @@
 import type { TrickLanding } from '../systems/TrickSystem';
 import { describe, expect, it } from 'vitest';
-import { GameSession, medalFor, trickName, trickPoints, type RecordStore } from './GameSession';
+import {
+  GameSession,
+  medalFor,
+  spinSide,
+  trickName,
+  trickPoints,
+  type RecordStore,
+} from './GameSession';
 import { testPlayerState } from '../../../tests/helpers/testPlayerState';
 import { createRunStats } from '../runs/RunStats';
 import type { CompletedRun } from '../runs/RunSystem';
@@ -44,6 +51,20 @@ function landing(over: Partial<TrickLanding> = {}): TrickLanding {
     clean: true,
     perfect: false,
     slideSec: 0,
+    grade: 'clean',
+    quality: 0.5,
+    spinSign: 0,
+    switchIn: false,
+    amplitudeM: 0,
+    distanceM: 0,
+    featureId: null,
+    kickerSize: null,
+    landingZone: 'none',
+    lipPop: false,
+    grabQuality: 0.5,
+    lateRelease: false,
+    jibStyle: 'none',
+    notes: [],
     ...over,
   };
 }
@@ -78,7 +99,8 @@ describe('GameSession', () => {
     session.onTrickLanding(air);
     expect(session.combo).toBe(2);
     const after1 = session.score;
-    session.onTrickLanding(air);
+    // A different feature: no repetition penalty, only the combo.
+    session.onTrickLanding({ ...air, featureId: 'other' });
     expect(session.score - after1).toBe(trickPoints(air) * 2);
     session.onTrickLanding({ ...air, clean: false });
     expect(session.combo).toBe(1);
@@ -107,21 +129,82 @@ describe('GameSession', () => {
     expect(trickName(landing({ flipDeg: -720 }))).toBe('Double Frontflip');
     expect(trickName(landing({ spinDeg: 360, grabSec: 0.5, grab: 'nose' }))).toBe('360 Nose Grab');
     expect(trickName(landing({ airtimeSec: 0, slideSec: 1.2 }))).toBe('Boardslide');
+    expect(trickName(landing({ airtimeSec: 0, slideSec: 1.2, jibStyle: '50-50' }))).toBe('50-50');
+    expect(
+      trickName(
+        landing({ airtimeSec: 0, slideSec: 1, jibStyle: 'tail-press', notes: ['pop out'] }),
+      ),
+    ).toBe('Tail Press Pop Out');
   });
 
-  it('harder tricks score more; a perfect landing multiplies', () => {
+  it('frontside / backside follows the spin sense, the stance and a switch takeoff', () => {
+    const cw = landing({ spinDeg: 360, spinSign: 1 });
+    expect(spinSide(cw, 'regular')).toBe('BS');
+    expect(spinSide(cw, 'goofy')).toBe('FS');
+    expect(spinSide({ ...cw, switchIn: true }, 'regular')).toBe('FS');
+    expect(
+      trickName(
+        landing({ spinDeg: 540, spinSign: -1, switchIn: true, grabSec: 0.5, grab: 'indy' }),
+      ),
+    ).toBe('Switch BS 540 Indy');
+  });
+
+  it('harder tricks score more; stomped multiplies, sketchy halves', () => {
     const indy = trickPoints(landing({ grabSec: 0.5, grab: 'indy' }));
     const method = trickPoints(landing({ grabSec: 0.5, grab: 'method' }));
     expect(method).toBeGreaterThan(indy);
     const flip = landing({ flipDeg: 360 });
     expect(trickPoints(flip)).toBeGreaterThan(trickPoints(landing({ spinDeg: 360 })));
-    expect(trickPoints({ ...flip, perfect: true })).toBe(Math.round(trickPoints(flip) * 1.5));
+    const stomped = trickPoints({ ...flip, grade: 'stomped', quality: 1 });
+    const sketchy = trickPoints({ ...flip, grade: 'sketchy', quality: 0.3 });
+    expect(stomped).toBeGreaterThan(trickPoints(flip) * 1.4);
+    expect(sketchy).toBeLessThan(trickPoints(flip) * 0.7);
   });
 
-  it('a jib slide scores by time and joins the combo', () => {
+  it('context pays: switch, a bigger kicker, a lip pop, amplitude, a long-held grab', () => {
+    const base = landing({ spinDeg: 360 });
+    for (const over of [
+      { switchIn: true },
+      { kickerSize: 'L' as const },
+      { lipPop: true },
+      { amplitudeM: 4 },
+    ]) {
+      expect(trickPoints({ ...base, ...over })).toBeGreaterThan(trickPoints(base));
+    }
+    const short = landing({ grabSec: 0.5, grab: 'indy', grabQuality: 0.2 });
+    expect(trickPoints({ ...short, grabQuality: 1 })).toBeGreaterThan(trickPoints(short));
+  });
+
+  it('repeating the same trick on the same feature pays less', () => {
     const session = new GameSession(PISTES, [], memoryRecords());
-    session.onTrickLanding(landing({ airtimeSec: 0, slideSec: 1.5 }));
-    expect(session.score).toBe(200 + 900);
+    const air = landing({ spinDeg: 360, featureId: 'k1' });
+    session.onTrickLanding(air);
+    const first = session.score;
+    session.combo = 1;
+    session.onTrickLanding(air);
+    expect(session.score - first).toBeLessThan(first * 0.7);
+    expect(session.toasts.at(-1)!.detail).toContain('repetido');
+  });
+
+  it('a sketchy landing scores but breaks the combo', () => {
+    const session = new GameSession(PISTES, [], memoryRecords());
+    session.onTrickLanding(landing({ spinDeg: 360 }));
     expect(session.combo).toBe(2);
+    session.onTrickLanding(landing({ spinDeg: 360, grade: 'sketchy', featureId: 'x' }));
+    expect(session.combo).toBe(1);
+    expect(session.toasts.at(-1)!.title).toMatch(/^Sketchy/);
+  });
+
+  it('a jib slide scores by time and style and joins the combo', () => {
+    const session = new GameSession(PISTES, [], memoryRecords());
+    session.onTrickLanding(
+      landing({ airtimeSec: 0, slideSec: 1.5, jibStyle: '50-50', quality: 0.5 }),
+    );
+    expect(session.score).toBe(Math.round((200 + 900) * 1.0));
+    expect(session.combo).toBe(2);
+    const board = trickPoints(
+      landing({ airtimeSec: 0, slideSec: 1.5, jibStyle: 'boardslide', quality: 0.5 }),
+    );
+    expect(board).toBeGreaterThan(1100);
   });
 });
