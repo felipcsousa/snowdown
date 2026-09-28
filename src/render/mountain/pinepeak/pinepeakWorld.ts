@@ -31,6 +31,12 @@ import {
 } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import { buildNearDetail } from './pinepeakNearDetail';
 import {
+  BOARD_RACKS,
+  BOARD_RACK_BOX,
+  buildBoardRacks,
+  type BoardRackVisuals,
+} from './pinepeakBoardRacks';
+import {
   addLiftTowerColliders,
   addRockColliders,
   addTreeColliders,
@@ -94,6 +100,19 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
   builder.addTrimesh(kickers);
   builder.addTrimesh(jibColliders(mountain.jibs, mountain.terrain.heightAt));
   builder.addTrimesh(netColliders(mountain.nets, mountain.terrain.heightAt));
+  // Snowboard racks are solid: the same spots the visuals bake (see
+  // pinepeakBoardRacks.ts), seated the same way.
+  for (const rack of BOARD_RACKS) {
+    builder.addBox(
+      rack.x,
+      mountain.terrain.heightAt(rack.x, rack.z) - 0.06,
+      rack.z,
+      BOARD_RACK_BOX.width,
+      BOARD_RACK_BOX.height,
+      BOARD_RACK_BOX.depth,
+      rack.yaw,
+    );
+  }
   return { trees, rocks, buildings, village, obstacles: builder.build() };
 }
 
@@ -199,6 +218,9 @@ export function buildPinePeakWorld(
   disposers.push(() => {
     for (const visuals of liftVisuals.values()) visuals.dispose();
   });
+  // Snowboard racks only exist in the Blender library: mounted on the hot swap.
+  let racks: BoardRackVisuals | null = null;
+  disposers.push(() => racks?.dispose());
   let applied: PinePeakLibrary | null = null;
   let disposed = false;
 
@@ -231,6 +253,11 @@ export function buildPinePeakWorld(
         village.dispose();
         village = buildVillage(scenery.village, library.buildings);
         root.add(village.group);
+      }
+      if (library.boardRack) {
+        racks?.dispose();
+        racks = buildBoardRacks(library.boardRack, heightAt);
+        root.add(racks.group);
       }
       mountLifts(library);
     },

@@ -7,6 +7,9 @@ named for the runtime lookup (src/render/mountain/pinepeak/pinepeakLibrary.ts):
   PINE_A, PINE_B   near-LOD conifers (~9.5 m at scale 1), vertex-coloured:
                    jagged drooping tiers, snow on the upward faces
   PINE_FAR         distant impostor (a dozen triangles)
+  BOARD_RACK       snowboard rack; a root empty over BOARD_RACK_frame (timber
+                   + steel + bindings) and BOARD_RACK_boards (five
+                   vertex-coloured boards — see board_rack.py)
   LIFT_CHAIR       detachable quad chair; origin = seat, faces −Z (glTF),
                    grip on the cable at (0, 2.3, 0.35)
   LIFT_TOWER_HEAD  crossarm + sheave trains; origin = midpoint between the
@@ -481,6 +484,12 @@ def build():
     importlib.reload(village_buildings)
     objs.extend(village_buildings.build_all())
 
+    # snowboard rack (see board_rack.py) — a root empty with two children
+    import board_rack
+
+    importlib.reload(board_rack)
+    objs.append(board_rack.build_all())
+
     # lay templates out on a row for the blend preview (runtime reads each
     # template's own geometry, positions are reset on export)
     for i, ob in enumerate(objs):
@@ -496,6 +505,8 @@ def export(objs):
     bpy.ops.object.select_all(action="DESELECT")
     for ob in objs:
         ob.select_set(True)
+        for child in ob.children:  # BOARD_RACK is an empty with mesh children
+            child.select_set(True)
     bpy.ops.export_scene.gltf(
         filepath=GLB_OUT,
         export_format="GLB",
