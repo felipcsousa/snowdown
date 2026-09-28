@@ -19,15 +19,73 @@ export interface MountainDefinition {
   signs: SignDefinition[];
   /** Jib boxes (terrain park): slid for trick points; solid via obstacle colliders. */
   jibs?: JibDefinition[];
+  /** Park jumps (P20): approach → takeoff → deck → knuckle → landing. */
+  kickers?: KickerDefinition[];
 }
+
+/** Jib variants: a flat box follows the slope, a down box drops faster. */
+export type JibKind = 'box' | 'down';
 
 /** A straight jib box: top surface from `a` to `b` (world, top-centre line). */
 export interface JibDefinition {
+  /** Stable id (scoring/variety); optional for hand-authored fixtures. */
+  id?: string;
+  kind?: JibKind;
   a: Vec3;
   b: Vec3;
   /** Half the top width (m). */
   halfWidth: number;
 }
+
+export type KickerSize = 'S' | 'M' | 'L';
+
+/**
+ * A park jump as ONE legible feature (P20): the takeoff ramp kicks up to the
+ * lip; past it a deck (table) at `deckHeight` above the snow runs to the
+ * knuckle, where the landing drops back to the slope over `landingLength`.
+ * Everything is measured along `dir` (XZ unit) from `origin` (ramp foot).
+ *
+ *   approach ▸ ramp (0‥length) ▸ lip ▸ deck (‥ +deckLength) ▸ knuckle
+ *            ▸ landing (‥ +landingLength) ▸ runout
+ *
+ * The sweet spot is where a well-popped rider at the approach speed comes
+ * down: landing on the deck/knuckle is short (flat, heavy), past the landing
+ * is long (flat bottom).
+ */
+export interface KickerDefinition {
+  id: string;
+  pisteId: string;
+  size: KickerSize;
+  origin: Vec3;
+  dirX: number;
+  dirZ: number;
+  /** Ramp length (m) from the foot to the lip. */
+  length: number;
+  width: number;
+  /** Lip height above the snow (m). */
+  height: number;
+  /** Lip world position (top center). */
+  lip: Vec3;
+  /** Deck height above the snow (m) and length past the lip (m). */
+  deckHeight: number;
+  deckLength: number;
+  /** Landing slope length from the knuckle back to the snow (m). */
+  landingLength: number;
+  /** Sweet spot, distance PAST THE LIP along `dir` (m). */
+  sweetFromM: number;
+  sweetToM: number;
+  /** Where the approach starts (m before the ramp foot) — flags/signs. */
+  approachM: number;
+  /**
+   * Shaped surface past the lip: height above the snow every
+   * `KICKER_PROFILE_STEP_M` from the lip (index 0) to the tail. Absent on
+   * hand-made fixtures (the analytic deck/cosine landing is used).
+   */
+  profile?: number[];
+}
+
+/** Sample spacing of `KickerDefinition.profile` (m). */
+export const KICKER_PROFILE_STEP_M = 0.5;
 
 export type PisteDifficulty = 'green' | 'blue' | 'red' | 'black' | 'orange';
 

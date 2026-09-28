@@ -543,3 +543,102 @@ slopeAngle, grounded}`, ring buffer, export JSON (F9 no jogo).
       pela distância do cabo (não pela cadeira). Cadeira nova (almofadas
       chanfradas, carro do grip com rodas, placa) e terminal com nariz de
       vidro, nervuras, sala de motor e mastro.
+
+### P22 — Animation & character feel ✅ (2026-09-27)
+
+- [x] **Camada corporal dirigida pela física** (`riderBodyDynamics.ts`, pura e
+      testada): molas amortecidas por cima da mistura de clips — compressão
+      (carga do carve, velocidade, terreno absorvido pelas pernas, pouso
+      subamortecido que reverbera), extensão no pop e pernas buscando a neve
+      antes do toque, peso nariz/cauda (freio, aceleração, input), tronco que
+      dobra sobre a borda de calcanhar e fica alto na de dedo, ombros que
+      antecipam a curva e lideram o giro, braços que ficam para trás no spin e
+      passam do ponto depois, cabeça estabilizada contra a inclinação,
+      microvariação (respiração que aprofunda com o esforço, balanço, olhares).
+- [x] **Aplicação no esqueleto** (`SnowboarderAvatar`): quadril desloca/abaixa
+      e as duas pernas são re-resolvidas por IK de dois ossos — as botas ficam
+      cravadas nas bindings; depois coluna, pescoço/cabeça e braços.
+- [x] **Flex da prancha**: vertex shader no deck (camber invertido sob carga,
+      chicote no pouso e no pop, torção entre bordas, trepidação).
+- [x] **Blending**: taxa por clip (pouso e queda entram secos, freio morde
+      rápido e solta devagar, troca de borda acelera com a velocidade), pesos
+      renormalizados (soma < 1 afundava para a bind pose), velocidade agacha a
+      base sem tuck, skid vira pose de derrapagem (calcanhar → `brake`, dedo →
+      carve profundo), pop vai direto para o ar, pernas saem do `air` antes do
+      pouso.
+- [x] **Switch não é espelho**: o rider não gira mais 180° (isso desfazia
+      visualmente todo 180 aterrissado); fica plantado e a postura mostra o
+      switch — cabeça por cima do ombro, ombros abertos para a direção de
+      viagem, base mais alta e rígida, braços mais abertos.
+
+### P23 — Audio pass ✅ (2026-09-27)
+
+- [x] **`RideAudio`** substitui `WindAudio` + `SnowAudio`: um AudioContext,
+      barramentos (prancha, vento, mundo, efeitos), compressor no master e
+      *duck* das camadas contínuas nos impactos pesados.
+- [x] **Mix contínuo e puro** (`rideAudioMix.ts`, testado): carve limpo (tom
+      sobe com ângulo e velocidade, borda de dedo mais brilhante que a de
+      calcanhar, panorâmico no trilho carregado — invertido ao andar de
+      cauda), canto do gelo, raspagem com trepidação (vira outro som, não o
+      carve mais alto), deslize da base com chocalho em neve irregular, pó.
+- [x] **Superfície**: fora de pista = pó; pista = compactada, virando gelo nas
+      manchas geladas (`iceField`) das rampas íngremes — cada camada muda de
+      caráter por superfície.
+- [x] **Vento por postura**: corpo (rumble) + assobio do capacete; o tuck
+      tira turbulência e deixa o assobio mais alto, estreito e limpo; roupa
+      tremulando proporcional à velocidade.
+- [x] **Eventos em camadas**: pouso (sub-grave + neve compactando por
+      superfície + tapa da prancha + bindings + jaqueta), queda (sequência de
+      baques + deslize), pop, troca de borda sob carga (rangido + mordida),
+      remada, passos a pé, lift (zumbido do cabo, rangido, trepidação nas
+      torres, tranco no embarque/desembarque), multidão perto da base e
+      comemoração de truque limpo aterrissado perto dela.
+
+### P20 — Trick & Park overhaul ✅ (2026-09-27)
+
+- [x] **Contrato de park** (`MountainDefinition.kickers`, `parkGeometry.ts`):
+      cada jump é uma feature — aproximação, rampa, lip, mesa, knuckle,
+      pouso e sweet spot; jibs com `id`/`kind` (box, down box).
+- [x] **Jumps moldados pela trajetória** (`pinepeakFeatures.ts`): a mesa
+      fica sob o voo de projeto, a face de pouso converge para ele e uma
+      transição devolve à neve; ombros inclinados em vez de paredes; faixa
+      própria (linha central sempre livre). Modelo de voo calibrado contra
+      o Rapier (`tests/pinepeakPark.test.ts`): devagar → knuckle, projeto →
+      sweet (impacto ~0,5 m/s), rápido → long (pesado).
+- [x] **Preparação**: pop carregado (segurar agacha, soltar pula; toque =
+      pop pequeno), bônus de timing na lip, tempo de coyote; wind-up da
+      aproximação vira rotação inicial; spin/flip com inércia (soltar não
+      para na hora) e "spotting" que esquadra rotações lentas perto da neve.
+      O pop agora gasta primeiro a velocidade que entra na neve (antes a
+      retenção de contato engolia pops no tick de pouso).
+- [x] **Risco e identidade**: nota de pouso contínua (rotação que sobrou,
+      ainda girando, grab até o chão, zona do pouso, impacto, borda) →
+      stomped / clean / sketchy (perde velocidade, quebra combo) / crash.
+      Pernas preparadas absorvem +3 m/s de impacto — o juiz de truques e a
+      queda por pouso duro usam o MESMO limiar. Nomes com FS/BS por stance,
+      Switch, grade; pontos por contexto (switch, tamanho, pop na lip,
+      amplitude, qualidade do grab) e repetição com retorno decrescente.
+- [x] **Jibs de verdade**: ângulo de entrada, estilo pela prancha (50-50,
+      boardslide, nose/tail press), equilíbrio (centro + borda + oscilação),
+      saída alinhada ou pop out; borda cravada no box derruba.
+- [x] **Corpo e som**: agachamento ao carregar, sketchy cambaleia e gira os
+      ombros, braços de equilibrista no box; grind do box, batida ao subir,
+      pouso sketchy raspando, torcida só para pousos limpos.
+
+### P21 — Mountain language & asset pass ✅ (2026-09-27)
+
+- [x] **Biblioteca Blender** (`build_park_library.py`, ver ASSET_PIPELINE):
+      placas, quadro de largada, pórtico de cronometragem, arco inflável de
+      chegada, grades de corral, cabine, cordas de bambu, bandeiras,
+      marcadores de trilha e bancos de neve, com LOD1.
+- [x] **Leitura a 80 km/h**: placa de tamanho do salto (S/M/L na cor do
+      park, mesa, pouso, velocidade ideal) na aproximação, bandeiras em pares
+      na cor do tamanho, corda separando a faixa, tinta na neve (lip e bordas
+      azuis, knuckle laranja, sweet spot tracejado, chevrons).
+- [x] **Largadas e chegadas**: pórtico com banner, quadro com extensão,
+      desnível, inclinação, saltos, ouro e **recorde pessoal** (repinta
+      quando cai), cabine e corral; chegada com arco, corredor de grades e
+      bandeiras; chegadas das bases com pórtico próprio; portal TERRAIN PARK.
+- [x] **Pistas e lifts**: marcadores numerados com o símbolo de
+      dificuldade ao longo das bordas; placas de embarque/desembarque com
+      extensão e tempo de viagem.

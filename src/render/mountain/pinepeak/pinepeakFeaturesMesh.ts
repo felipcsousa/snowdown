@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { JibDefinition } from '../../../simulation/mountain/MountainDefinition';
 import {
   jibMesh,
+  jumpProfile,
   kickerMesh,
   rampProfile,
   type Kicker,
@@ -15,8 +16,9 @@ import {
  * ice-blue snowflakes (gold over kickers) hidden once collected.
  */
 
-/** Terrain-park jib boxes: slick light top with an orange nose strip, orange
- *  sides — the same solids the physics collides with (jibMesh). */
+/** Terrain-park jib boxes: slick light top framed by dark steel coping,
+ *  body in the park colours (box orange, down box blue) with a white band —
+ *  the same solids the physics collides with (jibMesh). */
 export function buildJibs(
   jibs: readonly JibDefinition[],
   heightAt: (x: number, z: number) => number,
@@ -24,12 +26,14 @@ export function buildJibs(
   const group = new THREE.Group();
   group.name = 'pinepeak-jibs';
   const tops: THREE.BufferGeometry[] = [];
-  const bodies: THREE.BufferGeometry[] = [];
+  const bodies: Record<'box' | 'down', THREE.BufferGeometry[]> = { box: [], down: [] };
+  const coping: THREE.BufferGeometry[] = [];
+  const bands: THREE.BufferGeometry[] = [];
   for (const j of jibs) {
     const mesh = jibMesh(j, heightAt);
     for (const [list, idx] of [
       [tops, mesh.top],
-      [bodies, mesh.body],
+      [bodies[j.kind === 'down' ? 'down' : 'box'], mesh.body],
     ] as const) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
@@ -39,43 +43,139 @@ export function buildJibs(
       flat.computeVertexNormals();
       list.push(flat);
     }
+    // Coping along both top edges + a white band down each side.
+    const dx = j.b.x - j.a.x;
+    const dy = j.b.y - j.a.y;
+    const dz = j.b.z - j.a.z;
+    const len = Math.hypot(dx, dz);
+    const yaw = Math.atan2(dx, dz);
+    const pitch = -Math.atan2(dy, len);
+    for (const side of [-1, 1]) {
+      const ox = (-dz / len) * side * j.halfWidth;
+      const oz = (dx / len) * side * j.halfWidth;
+      const edge = new THREE.BoxGeometry(0.09, 0.07, Math.hypot(len, dy));
+      edge.rotateX(pitch);
+      edge.rotateY(yaw);
+      edge.translate(
+        (j.a.x + j.b.x) / 2 + ox,
+        (j.a.y + j.b.y) / 2 + 0.01,
+        (j.a.z + j.b.z) / 2 + oz,
+      );
+      coping.push(edge);
+      const band = new THREE.BoxGeometry(0.03, 0.12, Math.hypot(len, dy) * 0.96);
+      band.rotateX(pitch);
+      band.rotateY(yaw);
+      band.translate(
+        (j.a.x + j.b.x) / 2 + ox * 1.03,
+        (j.a.y + j.b.y) / 2 - 0.28,
+        (j.a.z + j.b.z) / 2 + oz * 1.03,
+      );
+      bands.push(band);
+    }
   }
-  const topGeo = tops.length ? mergeGeometries(tops) : null;
-  const bodyGeo = bodies.length ? mergeGeometries(bodies) : null;
-  for (const g of [...tops, ...bodies]) g.dispose();
-  const topMat = new THREE.MeshStandardMaterial({
-    color: 0xe9eef4,
-    roughness: 0.25,
-    metalness: 0.1,
-    side: THREE.DoubleSide,
-  });
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: 0xf06a1f,
-    roughness: 0.55,
-    side: THREE.DoubleSide,
-  });
-  for (const [geo, mat] of [
-    [topGeo, topMat],
-    [bodyGeo, bodyMat],
+  const mats = {
+    top: new THREE.MeshStandardMaterial({
+      color: 0xe9eef4,
+      roughness: 0.22,
+      metalness: 0.1,
+      side: THREE.DoubleSide,
+    }),
+    box: new THREE.MeshStandardMaterial({
+      color: 0xf06a1f,
+      roughness: 0.55,
+      side: THREE.DoubleSide,
+    }),
+    down: new THREE.MeshStandardMaterial({
+      color: 0x1f6fe0,
+      roughness: 0.55,
+      side: THREE.DoubleSide,
+    }),
+    coping: new THREE.MeshStandardMaterial({ color: 0x2a2e35, roughness: 0.35, metalness: 0.6 }),
+    band: new THREE.MeshStandardMaterial({ color: 0xf6f7f9, roughness: 0.5 }),
+  };
+  const disposables: Array<{ dispose(): void }> = Object.values(mats);
+  for (const [parts, mat] of [
+    [tops, mats.top],
+    [bodies.box, mats.box],
+    [bodies.down, mats.down],
+    [coping, mats.coping],
+    [bands, mats.band],
   ] as const) {
-    if (!geo) continue;
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    group.add(mesh);
+    if (parts.length === 0) continue;
+    const geo = mergeGeometries(parts.map((p) => (p.index ? p.toNonIndexed() : p)))!;
+    for (const p of parts) p.dispose();
+    const m = new THREE.Mesh(geo, mat);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    group.add(m);
+    disposables.push(geo);
   }
   return {
     group,
     dispose() {
-      topGeo?.dispose();
-      bodyGeo?.dispose();
-      topMat.dispose();
-      bodyMat.dispose();
+      for (const d of disposables) d.dispose();
       group.removeFromParent();
     },
   };
 }
 
+/** Height of the jump's surface above the snow at `along` from the foot. */
+function surfaceAbove(k: Kicker, along: number): number {
+  return along <= k.length
+    ? rampProfile(along / k.length, k.height)
+    : jumpProfile(k, along - k.length);
+}
+
+/**
+ * A patch of dye sprayed on the jump/snow surface: a small grid that
+ * follows the surface (along × across, metres in the kicker frame).
+ */
+function dye(
+  k: Kicker,
+  heightAt: (x: number, z: number) => number,
+  a0: number,
+  a1: number,
+  c0: number,
+  c1: number,
+  out: THREE.BufferGeometry[],
+): void {
+  const nx = -k.dirZ;
+  const nz = k.dirX;
+  const rows = Math.max(1, Math.ceil((a1 - a0) / 0.8));
+  const cols = Math.max(1, Math.ceil((c1 - c0) / 1.2));
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (let r = 0; r <= rows; r++) {
+    const along = a0 + ((a1 - a0) * r) / rows;
+    for (let c = 0; c <= cols; c++) {
+      const across = c0 + ((c1 - c0) * c) / cols;
+      const x = k.origin.x + k.dirX * along + nx * across;
+      const z = k.origin.z + k.dirZ * along + nz * across;
+      pos.push(x, heightAt(x, z) + surfaceAbove(k, along) + 0.04, z);
+    }
+  }
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i = r * (cols + 1) + c;
+      idx.push(i, i + 1, i + cols + 1, i + 1, i + cols + 2, i + cols + 1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  const flat = g.toNonIndexed();
+  g.dispose();
+  flat.computeVertexNormals();
+  out.push(flat);
+}
+
+/**
+ * Park jumps, readable from the approach at speed: the shaped snow solid
+ * (top bright, shoulders in blue shade so the silhouette survives white on
+ * white), blue dye on the lip and the ramp/deck edges, an orange knuckle
+ * line, the sweet spot framed by dashed blue bars and edge dots, and blue
+ * chevrons down the approach. Same mesh as the collider (kickerMesh).
+ */
 export function buildKickers(
   kickers: readonly Kicker[],
   heightAt: (x: number, z: number) => number,
@@ -83,8 +183,10 @@ export function buildKickers(
   const group = new THREE.Group();
   group.name = 'pinepeak-kickers';
   const snowParts: THREE.BufferGeometry[] = [];
-  const lipParts: THREE.BufferGeometry[] = [];
-  const wandParts: THREE.BufferGeometry[] = [];
+  const blue: THREE.BufferGeometry[] = [];
+  const orange: THREE.BufferGeometry[] = [];
+  const top = new THREE.Color(0xf8fbff);
+  const shade = new THREE.Color(0xd3e0f1);
   for (const k of kickers) {
     const mesh = kickerMesh(k, heightAt);
     const g = new THREE.BufferGeometry();
@@ -93,59 +195,83 @@ export function buildKickers(
     const flat = g.toNonIndexed();
     g.dispose();
     flat.computeVertexNormals();
+    // Top surface first (surfaceCount indices), then the shoulders.
+    const colors = new Float32Array(flat.getAttribute('position').count * 3);
+    for (let i = 0; i < colors.length / 3; i++) {
+      const c = i < mesh.surfaceCount ? top : shade;
+      colors.set([c.r, c.g, c.b], i * 3);
+    }
+    flat.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     snowParts.push(flat);
 
-    const yaw = Math.atan2(k.dirX, k.dirZ);
-    const lip = new THREE.BoxGeometry(k.width, 0.08, 0.35);
-    lip.rotateY(yaw);
-    lip.translate(k.lip.x, k.lip.y + 0.03, k.lip.z);
-    lipParts.push(lip);
-    const nx = -k.dirZ;
-    const nz = k.dirX;
-    // Blue dye lines along both ramp edges: the kicker reads from uphill.
+    const half = k.width / 2;
+    const knuckle = k.length + k.deckLength;
+    // Lip line + ramp and deck edges (blue).
+    dye(k, heightAt, k.length - 0.45, k.length - 0.05, -half + 0.2, half - 0.2, blue);
     for (const side of [-1, 1]) {
-      for (let r = 0; r < 8; r++) {
-        const t0 = (r / 8) * k.length;
-        const t1 = ((r + 1) / 8) * k.length;
-        const tm = (t0 + t1) / 2;
-        const x = k.origin.x + k.dirX * tm + nx * side * (k.width / 2 - 0.35);
-        const z = k.origin.z + k.dirZ * tm + nz * side * (k.width / 2 - 0.35);
-        const y0 = heightAt(x, z) + rampProfile(t0 / k.length, k.height);
-        const y1 = heightAt(x, z) + rampProfile(t1 / k.length, k.height);
-        const seg = new THREE.BoxGeometry(0.28, 0.05, Math.hypot(t1 - t0, y1 - y0) + 0.05);
-        seg.rotateX(-Math.atan2(y1 - y0, t1 - t0));
-        seg.rotateY(yaw);
-        seg.translate(x, (y0 + y1) / 2 + 0.04, z);
-        lipParts.push(seg);
+      const c = side * (half - 0.45);
+      dye(k, heightAt, 0.3, k.length - 0.5, c - 0.14, c + 0.14, blue);
+      dye(k, heightAt, k.length + 0.9, knuckle - 0.6, c - 0.14, c + 0.14, blue);
+    }
+    // Knuckle (orange): the edge you must clear.
+    dye(k, heightAt, knuckle - 0.25, knuckle + 0.25, -half, half, orange);
+    // Sweet spot: dashed bars at both ends + dots down its sides.
+    for (const along of [k.sweetFromM, k.sweetToM]) {
+      for (let c = -half; c < half - 0.5; c += 1.7) {
+        dye(k, heightAt, k.length + along - 0.2, k.length + along + 0.2, c, c + 1, blue);
       }
     }
-    for (const side of [-1, 1]) {
-      for (const t of [0.35, 1]) {
-        const x = k.origin.x + k.dirX * k.length * t + nx * side * (k.width / 2 + 0.5);
-        const z = k.origin.z + k.dirZ * k.length * t + nz * side * (k.width / 2 + 0.5);
-        const wand = new THREE.CylinderGeometry(0.05, 0.05, 1.6, 5);
-        wand.translate(x, heightAt(x, z) + 0.8, z);
-        wandParts.push(wand);
+    for (let along = k.sweetFromM + 3; along < k.sweetToM - 1; along += 3) {
+      for (const side of [-1, 1]) {
+        const c = side * (half * 1.05);
+        dye(
+          k,
+          heightAt,
+          k.length + along - 0.25,
+          k.length + along + 0.25,
+          c - 0.25,
+          c + 0.25,
+          blue,
+        );
+      }
+    }
+    // Approach chevrons pointing down the lane.
+    for (const along of [-10, -22]) {
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 4; i++) {
+          const a = along - i * 0.45;
+          const c = side * (0.3 + i * 0.45);
+          dye(k, heightAt, a - 0.2, a + 0.2, c - 0.25, c + 0.25, blue);
+        }
       }
     }
   }
   const snowMat = new THREE.MeshStandardMaterial({
-    color: 0xf6f9fd,
-    roughness: 0.7,
+    vertexColors: true,
+    roughness: 0.72,
     flatShading: true,
   });
-  const lipMat = new THREE.MeshStandardMaterial({
+  const blueMat = new THREE.MeshStandardMaterial({
     color: 0x2f7dff,
-    roughness: 0.5,
+    roughness: 0.6,
     emissive: 0x0b2a66,
-    emissiveIntensity: 0.4,
+    emissiveIntensity: 0.35,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
   });
-  const wandMat = new THREE.MeshStandardMaterial({ color: 0xff6a1a, roughness: 0.5 });
-  const disposables: Array<{ dispose(): void }> = [snowMat, lipMat, wandMat];
+  const orangeMat = new THREE.MeshStandardMaterial({
+    color: 0xff6a1a,
+    roughness: 0.6,
+    emissive: 0x551d00,
+    emissiveIntensity: 0.3,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  const disposables: Array<{ dispose(): void }> = [snowMat, blueMat, orangeMat];
   for (const [parts, mat, shadow] of [
     [snowParts, snowMat, true],
-    [lipParts, lipMat, false],
-    [wandParts, wandMat, true],
+    [blue, blueMat, false],
+    [orange, orangeMat, false],
   ] as const) {
     if (parts.length === 0) continue;
     const merged = mergeGeometries(parts as THREE.BufferGeometry[])!;

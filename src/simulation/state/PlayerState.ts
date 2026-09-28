@@ -56,9 +56,20 @@ export interface PlayerState {
   jibSec: number;
   /** Unstrapped, walking with the board under the arm. */
   onFoot: boolean;
+  /** Seconds the pop has been loaded (jump held, P20); 0 = not loading. */
+  popChargeSec: number;
+  /** Last trick landing's quality 0..1 (−1 = none yet) and its grade. */
+  landingQuality: number;
+  landingGrade: LandingGrade;
+  /** Jib balance −1..1 (0 = centred; |1| = falling off). 0 off a jib. */
+  jibBalance: number;
+  /** What the rider is doing on the jib right now. */
+  jibStyle: JibStyle;
 }
 
 export type TrickGrab = 'none' | 'indy' | 'nose' | 'tail' | 'method';
+export type LandingGrade = 'none' | 'stomped' | 'clean' | 'sketchy' | 'crash';
+export type JibStyle = 'none' | '50-50' | 'boardslide' | 'nose-press' | 'tail-press';
 
 /**
  * Production defaults: resting at `spawn`, board flat, frame facing −Z.
@@ -101,6 +112,11 @@ export function createPlayerState(spawn: Vec3): PlayerState {
     trickFlipRad: 0,
     jibSec: 0,
     onFoot: false,
+    popChargeSec: 0,
+    landingQuality: -1,
+    landingGrade: 'none',
+    jibBalance: 0,
+    jibStyle: 'none',
   };
 }
 
@@ -140,6 +156,11 @@ export function copyPlayerState(dst: PlayerState, src: PlayerState): void {
   dst.trickFlipRad = src.trickFlipRad;
   dst.jibSec = src.jibSec;
   dst.onFoot = src.onFoot;
+  dst.popChargeSec = src.popChargeSec;
+  dst.landingQuality = src.landingQuality;
+  dst.landingGrade = src.landingGrade;
+  dst.jibBalance = src.jibBalance;
+  dst.jibStyle = src.jibStyle;
 }
 
 function copyVec(dst: Vec3, src: Vec3): void {

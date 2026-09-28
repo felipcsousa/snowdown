@@ -48,6 +48,28 @@ export interface PinePeakTerrain {
   heightAt(x: number, z: number): number;
 }
 
+/** Piste travel frame at sample `i`: the sample, the downhill direction and
+ *  its right-hand normal (all unit, XZ). */
+export interface PisteFrame {
+  p: { x: number; y: number; z: number; s: number };
+  dirX: number;
+  dirZ: number;
+  nx: number;
+  nz: number;
+}
+
+/** Travel frame at sample `i` — direction from the neighbouring samples
+ *  (clamped at both ends). The one derivation every placer uses. */
+export function pisteFrameAt(profile: PisteProfile, i: number): PisteFrame {
+  const s = profile.samples;
+  const a = s[Math.max(0, i - 2)]!;
+  const b = s[Math.min(s.length - 1, i + 2)]!;
+  const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+  const dirX = (b.x - a.x) / len;
+  const dirZ = (b.z - a.z) / len;
+  return { p: s[i]!, dirX, dirZ, nx: -dirZ, nz: dirX };
+}
+
 // ---------------------------------------------------------------------------
 // Analytic base terrain (also used for the far ranges outside the core).
 // ---------------------------------------------------------------------------

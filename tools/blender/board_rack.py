@@ -106,12 +106,14 @@ def _srgb(hex_):
     return (*out, 1.0)
 
 
+# Borrowed from the rest of the mountain so the rack reads as resort kit, not a
+# stray asset: park timber / village wood, lift dark steel, lift seat red.
 PALETTE = {
-    "RACK_WOOD": (0xC08A52, 0.8, 0.0),
-    "RACK_WOOD_DARK": (0x9E6834, 0.82, 0.0),
-    "RACK_METAL": (0x3A4049, 0.5, 0.4),
+    "RACK_WOOD": (0x8A5A35, 0.85, 0.0),  # PARK_WOOD
+    "RACK_WOOD_DARK": (0x7B4A2B, 0.85, 0.0),  # V_WOOD
+    "RACK_METAL": (0x2A2E35, 0.55, 0.4),  # LIFT_DARK
     "RACK_BINDING": (0x15181D, 0.42, 0.05),
-    "RACK_ACCENT": (0xC7402C, 0.5, 0.1),
+    "RACK_ACCENT": (0xD8382B, 0.55, 0.0),  # LIFT_SEAT_RED / V_AWNING
     "RACK_SNOW": (0xF2F6FB, 0.85, 0.0),
 }
 

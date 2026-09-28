@@ -36,9 +36,10 @@ describe('Simulation — buffer de pop (sim-time)', () => {
     const sim = makeSim();
     for (let i = 0; i < 90; i++) sim.step(); // assenta no chão
 
-    // Pop inicial: pula de verdade (vy ~ +4.5 m/s ao longo do boardUp).
+    // Pop inicial: pula de verdade (um toque: vy ~ +3.8 m/s ao longo do boardUp).
+    // P20: toque (press+release no mesmo snapshot) = pop imediato.
     const jump = createInputSnapshot(1);
-    jump.jump = true;
+    jump.jump = false;
     jump.jumpPressed = true;
     sim.applyInput(jump);
     sim.step();
@@ -54,9 +55,10 @@ describe('Simulation — buffer de pop (sim-time)', () => {
       const input = createInputSnapshot(seq);
       seq += 1;
       const player = sim.state.player;
-      if (pressedAt < 0 && !player.grounded && player.velocity.y < -3) {
+      // ~100 ms before touchdown (inside the 180 ms buffer).
+      if (pressedAt < 0 && !player.grounded && player.velocity.y < -1.5) {
         input.jumpPressed = true;
-        input.jump = true;
+        input.jump = false;
         pressedAt = tick;
       }
       sim.applyInput(input);
@@ -134,5 +136,56 @@ describe('Simulation — buffer de skate (sim-time)', () => {
     expect(armed[17]).toBe(true);
     expect(armed[18]).toBe(false);
     expect(armed[23]).toBe(false);
+  });
+});
+
+describe('Simulation — pop carregado (P20)', () => {
+  /** Segura o pulo `holdTicks` no chão e solta; devolve o vy logo após. */
+  function popAfter(holdTicks: number): { vy: number; charge: number } {
+    const sim = makeSim();
+    for (let i = 0; i < 90; i++) sim.step();
+    let seq = 1;
+    const press = createInputSnapshot(seq++);
+    press.jump = true;
+    press.jumpPressed = true;
+    sim.applyInput(press);
+    sim.step();
+    let charge = sim.state.player.popChargeSec;
+    for (let i = 1; i < holdTicks; i++) {
+      const hold = createInputSnapshot(seq++);
+      hold.jump = true;
+      sim.applyInput(hold);
+      sim.step();
+      charge = sim.state.player.popChargeSec;
+    }
+    // Segurando: carrega e NÃO pula.
+    expect(sim.state.player.velocity.y).toBeLessThan(1);
+    sim.applyInput(createInputSnapshot(seq++));
+    sim.step();
+    return { vy: sim.state.player.velocity.y, charge };
+  }
+
+  it('segurar carrega (sem pular); soltar dispara, mais alto quanto maior a carga', () => {
+    const tap = popAfter(1);
+    const half = popAfter(12);
+    const full = popAfter(40);
+    expect(full.charge).toBeCloseTo(0.45, 2); // teto da carga
+    expect(half.vy).toBeGreaterThan(tap.vy + 0.4);
+    expect(full.vy).toBeGreaterThan(half.vy + 0.15);
+    expect(full.vy / tap.vy).toBeCloseTo(1.05 / 0.78, 1);
+  });
+
+  it('a carga aparece no estado (apresentação agacha) e zera ao soltar', () => {
+    const sim = makeSim();
+    for (let i = 0; i < 90; i++) sim.step();
+    const press = createInputSnapshot(1);
+    press.jump = true;
+    press.jumpPressed = true;
+    sim.applyInput(press);
+    for (let i = 0; i < 10; i++) sim.step();
+    expect(sim.state.player.popChargeSec).toBeGreaterThan(0.1);
+    sim.applyInput(createInputSnapshot(2));
+    sim.step();
+    expect(sim.state.player.popChargeSec).toBe(0);
   });
 });

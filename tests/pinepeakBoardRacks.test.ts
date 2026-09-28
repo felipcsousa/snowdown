@@ -4,10 +4,7 @@ import {
   type PinePeakTerrain,
 } from '../src/simulation/mountain/pinepeak/pinepeakTerrain';
 import { buildPinePeakMountain } from '../src/simulation/mountain/pinepeak/pinepeakMountain';
-import {
-  BOARD_RACKS,
-  BOARD_RACK_BOX,
-} from '../src/render/mountain/pinepeak/pinepeakBoardRacks';
+import { BOARD_RACKS, BOARD_RACK_BOX } from '../src/render/mountain/pinepeak/pinepeakBoardRacks';
 import { liftClearance } from '../src/render/mountain/placement';
 
 /**
@@ -27,10 +24,9 @@ describe('PinePeak board racks', () => {
       for (const profile of baked().pisteProfiles) {
         for (const p of profile.samples) {
           const d = Math.hypot(p.x - rack.x, p.z - rack.z);
-          expect(
-            d,
-            `rack at ${rack.x},${rack.z} vs ${profile.id}`,
-          ).toBeGreaterThan(profile.halfWidth + halfDiagonal);
+          expect(d, `rack at ${rack.x},${rack.z} vs ${profile.id}`).toBeGreaterThan(
+            profile.halfWidth + halfDiagonal,
+          );
         }
       }
     }

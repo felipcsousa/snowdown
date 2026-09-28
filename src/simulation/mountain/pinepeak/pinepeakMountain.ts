@@ -284,6 +284,7 @@ export function buildPinePeakMountain(
       regions,
       signs,
       jibs,
+      kickers,
     },
   };
 }

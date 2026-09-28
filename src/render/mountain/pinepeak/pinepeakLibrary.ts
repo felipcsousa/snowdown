@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { TemplatePart } from './pinepeakVillage';
 import type { BuildingType } from './pinepeakVillageTypes';
+import type { ParkLibrary } from './parkLibrary';
 
 const BUILDINGS: readonly BuildingType[] = [
   'CHALET',
@@ -50,6 +51,8 @@ export interface PinePeakLibrary {
   buildings: Map<BuildingType, TemplatePart[]>;
   /** Snowboard rack (null with an older library GLB). */
   boardRack: BoardRackTemplate | null;
+  /** Mountain-language props (P21); null when the park GLB is absent. */
+  park: ParkLibrary | null;
   dispose(): void;
 }
 
@@ -108,12 +111,13 @@ function meshTemplate(root: THREE.Object3D, name: string): MeshTemplate {
   return { geometry, materials };
 }
 
-export function extractPinePeakLibrary(root: THREE.Object3D): PinePeakLibrary {
+export function extractPinePeakLibrary(
+  root: THREE.Object3D,
+  park: ParkLibrary | null = null,
+): PinePeakLibrary {
   const pines = [vertexColorGeometry(root, 'PINE_A'), vertexColorGeometry(root, 'PINE_B')];
   const pineFar = vertexColorGeometry(root, 'PINE_FAR');
-  const pineMid = root.getObjectByName('PINE_MID')
-    ? vertexColorGeometry(root, 'PINE_MID')
-    : null;
+  const pineMid = root.getObjectByName('PINE_MID') ? vertexColorGeometry(root, 'PINE_MID') : null;
   const chair = meshTemplate(root, 'LIFT_CHAIR');
   const towerHead = meshTemplate(root, 'LIFT_TOWER_HEAD');
   const terminal = meshTemplate(root, 'LIFT_TERMINAL');
@@ -152,7 +156,9 @@ export function extractPinePeakLibrary(root: THREE.Object3D): PinePeakLibrary {
     bullwheel,
     buildings,
     boardRack,
+    park,
     dispose() {
+      park?.dispose();
       for (const parts of buildings.values()) for (const p of parts) p.geometry.dispose();
       for (const g of [...pines, pineFar]) g.dispose();
       pineMid?.dispose();

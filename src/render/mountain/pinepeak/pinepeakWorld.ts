@@ -14,6 +14,8 @@ import {
   netColliders,
 } from '../../../simulation/mountain/pinepeak/pinepeakFeatures';
 import { buildJibs, buildKickers, buildTokens } from './pinepeakFeaturesMesh';
+import { placeMountainLanguage } from './mountainLanguage';
+import { buildMountainLanguage, type MountainLanguageVisuals } from './mountainLanguageMesh';
 import type { PinePeakLibrary } from './pinepeakLibrary';
 import { buildCrowd, type CrowdVisuals } from './pinepeakCrowd';
 import {
@@ -223,6 +225,16 @@ export function buildPinePeakWorld(
   disposers.push(() => racks?.dispose());
   let applied: PinePeakLibrary | null = null;
   let disposed = false;
+  // Mountain language (P21): mounts with the Blender park library.
+  let language: MountainLanguageVisuals | null = null;
+  let records: ((pisteId: string) => number | null) | null = null;
+  let lastLanguageMs = performance.now();
+  updaters.push((camera) => {
+    const now = performance.now();
+    language?.update(camera, Math.min(0.2, (now - lastLanguageMs) / 1000));
+    lastLanguageMs = now;
+  });
+  disposers.push(() => language?.dispose());
 
   return {
     root,
@@ -260,6 +272,17 @@ export function buildPinePeakWorld(
         root.add(racks.group);
       }
       mountLifts(library);
+      if (library.park) {
+        language?.dispose();
+        language = buildMountainLanguage(placeMountainLanguage(mountain), library.park, heightAt);
+        root.add(language.group);
+        furniture.hideGates();
+        if (records) language.setRecords(records);
+      }
+    },
+    setPisteRecords(best) {
+      records = best;
+      language?.setRecords(best);
     },
     // Core footprint + headroom above the summit (derived, never duplicated).
     bounds: { ...CORE_BOUNDS, minY: 0, maxY: SUMMIT_Y + 60 },

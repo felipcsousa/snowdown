@@ -1,5 +1,5 @@
 import type { RiderCondition } from '../../simulation/state/RiderCondition';
-import type { TrickGrab } from '../../simulation/state/PlayerState';
+import type { LandingGrade, TrickGrab } from '../../simulation/state/PlayerState';
 
 /**
  * Rider animation state machine (presentation only). Maps the interpolated
@@ -63,6 +63,27 @@ export interface RiderAnimInput {
   landing?: number;
   /** Unstrapped, walking with the board (speedMs = walking speed). */
   onFoot?: boolean;
+  /** 0 = clean carve, 1 = full sideslip (the board washing out). */
+  skid?: number;
+  /** World vertical velocity (m/s): a pop goes straight to the air pose. */
+  verticalSpeedMs?: number;
+  /** Height above the probed surface (m) — spotting the landing. */
+  heightAboveGround?: number;
+  // --- body-dynamics feed (riderBodyDynamics.ts; ignored by the clip mix) ---
+  /** Trick spin (rad) as TrickSystem reports it. */
+  spinRad?: number;
+  /** Nose/tail weight input along travel (+ = forward). */
+  weightFore?: number;
+  /** Terrain roughness 0..1. */
+  roughness?: number;
+  /** 0..1 riding tail-first (blended). */
+  switchBlend?: number;
+  /** 0..1 pop load (P20). */
+  popCharge?: number;
+  landingGrade?: LandingGrade;
+  /** Jib balance (geometric, + = right rail side) and whether on a jib. */
+  jibBalance?: number;
+  onJib?: boolean;
 }
 
 /** Walking speed (m/s) at which walk_carry plays at 1× (authored stride). */
@@ -92,6 +113,14 @@ const AIR_DELAY_SEC = 0.12;
 const FULL_CARVE_DEG = 32;
 /** How far the steering input alone drives the carve pose (0..1). */
 const ANTICIPATION = 0.6;
+/** Vertical speed (m/s) that reads as a pop / kicker launch: air at once. */
+const POP_VY_MS = 2;
+/** Speed (m/s) at which the ride stance has sunk into its speed crouch. */
+const SPEED_CROUCH_MS = 22;
+/** Share of the tuck clip the speed crouch borrows at full speed. */
+const SPEED_CROUCH = 0.3;
+/** Skid share that turns into the skid pose (brake clip / deep toe carve). */
+const SKID_POSE = 0.65;
 
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -138,13 +167,20 @@ export function riderAnimTargets(s: Readonly<RiderAnimInput>): RiderAnimTargets 
     }
     return { weights, progress, loopRate };
   }
-  if (!s.grounded && s.airtimeSec > AIR_DELAY_SEC) {
+  const popped = (s.verticalSpeedMs ?? 0) > POP_VY_MS && s.airtimeSec > 0.02;
+  if (!s.grounded && (s.airtimeSec > AIR_DELAY_SEC || popped)) {
     if (s.grabbing) {
       const kind = s.grab === 'nose' || s.grab === 'tail' || s.grab === 'method' ? s.grab : null;
       weights[kind ? (`grab_${kind}` as RiderClip) : 'grab'] = 1;
-    } else {
-      weights.air = 1;
+      return { weights, progress, loopRate: 1 };
     }
+    // Spotting the landing: falling toward close snow, the legs come out of
+    // the air pose into the riding stance before touchdown.
+    const vy = s.verticalSpeedMs ?? 0;
+    const h = s.heightAboveGround ?? 99;
+    const spot = vy < -1 ? clamp01((1.6 - h) / 1.2) : 0;
+    weights.air = 1 - spot;
+    weights.ride = spot;
     return { weights, progress, loopRate: 1 };
   }
 
@@ -159,9 +195,17 @@ export function riderAnimTargets(s: Readonly<RiderAnimInput>): RiderAnimTargets 
   const absorb = clamp01(s.landing ?? 0) * rest;
   weights.tuck += absorb;
   rest -= absorb;
-  weights.brake = clamp01(s.brake) * rest;
+  // A washing-out edge (skid) reads as the skid pose even without the brake
+  // input: heel side = the brake clip, toe side = a deep toe carve (below).
+  const skid = clamp01(s.skid ?? 0) * clamp01(s.speedMs / 3);
+  const heelSkid = s.edgeAngleDeg < 0 ? skid * SKID_POSE : 0;
+  const toeSkid = s.edgeAngleDeg >= 0 ? skid * SKID_POSE : 0;
+  weights.brake = Math.max(clamp01(s.brake), heelSkid) * rest;
   rest -= weights.brake;
-  const tuck = clamp01(s.tuck) * rest;
+  // Speed sinks the stance: past cruising speed the rider rides lower and
+  // more compact even without the tuck input.
+  const speedCrouch = SPEED_CROUCH * clamp01((s.speedMs - 6) / (SPEED_CROUCH_MS - 6));
+  const tuck = Math.max(clamp01(s.tuck), speedCrouch) * rest;
   weights.tuck += tuck;
   rest -= tuck;
   // Carve needs speed: at a standstill the edge angle is just stance. The
@@ -173,9 +217,58 @@ export function riderAnimTargets(s: Readonly<RiderAnimInput>): RiderAnimTargets 
   const leadWins = lead > edge && Math.abs(steer) > 0.1;
   const drive = Math.max(edge, lead);
   const toe = leadWins ? steer > 0 : s.edgeAngleDeg >= 0;
-  const carve = drive * (0.7 + 0.3 * clamp01(s.edgePressure)) * clamp01(s.speedMs / 4) * rest;
+  const carve =
+    Math.max(drive * (0.7 + 0.3 * clamp01(s.edgePressure)), toe ? toeSkid : 0) *
+    clamp01(s.speedMs / 4) *
+    rest;
   weights[toe ? 'carve_toe' : 'carve_heel'] = carve;
   rest -= carve;
   weights.ride = Math.max(0, rest);
   return { weights, progress, loopRate };
+}
+
+/**
+ * Blend rate (1/s) toward a clip's target weight. Transitions are not all the
+ * same speed: impacts snap (landing, fall), the legs come out of the air
+ * quickly, a brake bites fast but releases slowly, edge changes quicken with
+ * speed (a fast rider rolls edge to edge in a blink), recoveries ease.
+ */
+export function clipBlendRate(
+  clip: RiderClip,
+  rising: boolean,
+  s: Readonly<
+    Pick<RiderAnimInput, 'condition' | 'conditionSec' | 'grounded' | 'speedMs' | 'landing'>
+  >,
+): number {
+  if (s.condition === 'FALLEN' && s.conditionSec < 0.3) return 18;
+  const speedK = clamp01(s.speedMs / 20);
+  switch (clip) {
+    case 'air':
+    case 'grab':
+    case 'grab_nose':
+    case 'grab_tail':
+    case 'grab_method':
+      // Into the air a touch soft; out of it (touchdown) almost instantly.
+      return rising ? 9 : s.grounded ? 22 : 10;
+    case 'brake':
+      return rising ? 12 : 5;
+    case 'carve_toe':
+    case 'carve_heel':
+      return 6 + 6 * speedK;
+    case 'tuck':
+      // Landing absorption rides the tuck clip: it must hit as fast as it lands.
+      return (s.landing ?? 0) > 0.2 ? 20 : rising ? 5 : 6;
+    case 'skate':
+      return 14;
+    case 'recover':
+    case 'recover_toe':
+    case 'shake':
+      return 6;
+    case 'seated':
+    case 'walk_carry':
+    case 'stand_carry':
+      return 5;
+    default:
+      return 8;
+  }
 }
