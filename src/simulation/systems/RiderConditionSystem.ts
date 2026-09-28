@@ -20,6 +20,8 @@ export function evaluateFallTriggers(
   curr: Readonly<PlayerState>,
   instabilitySec: number,
   tuning: SnowboardTuning,
+  /** Extra impact the legs soak on a prepared landing (P20), m/s. */
+  absorbMs = 0,
 ): boolean {
   if (!prev.grounded && curr.grounded) {
     const impact = -(
@@ -27,7 +29,7 @@ export function evaluateFallTriggers(
       prev.velocity.y * curr.groundNormal.y +
       prev.velocity.z * curr.groundNormal.z
     );
-    if (impact >= tuning.fallImpactMs) return true;
+    if (impact >= tuning.fallImpactMs + absorbMs) return true;
   }
   // Obstacle crash (trees, rocks, buildings): horizontal speed wiped out in
   // a single tick — no snowboard force can brake that hard.
@@ -125,13 +127,22 @@ export class RiderConditionSystem {
   ) {}
 
   /** Called after surface follow, before mountain systems, while RIDING. */
-  update(prev: Readonly<PlayerState>, curr: PlayerState, dtSec: number, forcedFall = false): void {
+  update(
+    prev: Readonly<PlayerState>,
+    curr: PlayerState,
+    dtSec: number,
+    forcedFall = false,
+    absorbMs = 0,
+  ): void {
     curr.conditionSec += dtSec;
 
     switch (curr.condition) {
       case 'RIDING':
         this.instabilitySec = skidInstability(curr, this.tuning) ? this.instabilitySec + dtSec : 0;
-        if (forcedFall || evaluateFallTriggers(prev, curr, this.instabilitySec, this.tuning)) {
+        if (
+          forcedFall ||
+          evaluateFallTriggers(prev, curr, this.instabilitySec, this.tuning, absorbMs)
+        ) {
           const v = prev.velocity;
           this.fallHeading = Math.hypot(v.x, v.z) > 2 ? Math.atan2(v.x, -v.z) : null;
           this.transition(curr, 'FALLEN');

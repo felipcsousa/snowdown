@@ -16,11 +16,13 @@ export interface RiderFrameInput {
   tuck: number;
   skatePulse: number;
   steer: number;
+  /** Nose/tail weight along travel (−1 back … +1 forward). */
+  fore?: number;
 }
 
 /** Local avatar rotations for the frame, applied in this order. */
 export interface RiderFrameRotations {
-  /** Yaw about the board-up axis: trick spin + riding-switch turn. */
+  /** Yaw about the board-up axis: the trick spin. */
   yawRad: number;
   /** Pitch about the board's lateral axis (+ = backflip). */
   pitchRad: number;
@@ -44,8 +46,10 @@ export interface RiderFrameFeedback {
 
 export interface RiderFrame {
   rot: RiderFrameRotations;
-  /** Blend past half: the animation library flips its edge semantics. */
+  /** Riding tail-first (blend past half). */
   ridingSwitch: boolean;
+  /** 0..1 eased switch blend (drives the switch posture). */
+  switchBlend: number;
   anim: RiderAnimInput;
   feedback: RiderFrameFeedback;
 }
@@ -70,10 +74,13 @@ export class RiderPresentation {
     dtSec: number,
   ): RiderFrame {
     // Trick spin (presentation of the TrickSystem state): rotate about the
-    // board-up axis; the physical board yaw is untouched. Riding switch
-    // (tail-first): the rider turns to face where they go — over a symmetric
-    // board this reads as riding forward.
-    let yawRad = curr.trickSpinRad !== 0 ? -curr.trickSpinRad : 0;
+    // board-up axis; the physical board yaw is untouched.
+    const yawRad = curr.trickSpinRad !== 0 ? -curr.trickSpinRad : 0;
+    // Riding switch (tail-first): the rider stays planted on the board as it
+    // is — the body shows it (head over the shoulder, shoulders opened toward
+    // travel, a taller, stiffer stance: riderBodyDynamics). Turning the whole
+    // rider around used to read as riding forward and visibly un-spun every
+    // landed 180.
     const hv = Math.hypot(curr.velocity.x, curr.velocity.z);
     const along =
       (curr.velocity.x * curr.boardForward.x + curr.velocity.z * curr.boardForward.z) /
@@ -84,8 +91,7 @@ export class RiderPresentation {
     }
     if (seated || curr.onFoot) this.switchRiding = false;
     this.switchBlend +=
-      ((this.switchRiding ? 1 : 0) - this.switchBlend) * Math.min(1, dtSec * 8);
-    if (this.switchBlend > 0.001) yawRad += Math.PI * this.switchBlend;
+      ((this.switchRiding ? 1 : 0) - this.switchBlend) * Math.min(1, dtSec * 5);
     // Flip about the board's lateral axis (+ = backflip: head goes back).
     const pitchRad = curr.trickFlipRad !== 0 ? curr.trickFlipRad : 0;
     // Boardslide: on a jib the board swings across the box (eased in/out).
@@ -125,6 +131,17 @@ export class RiderPresentation {
       fallSide: this.fallSide,
       landing: this.landingPulse,
       onFoot: curr.onFoot,
+      skid: curr.board.skidRatio,
+      verticalSpeedMs: curr.velocity.y,
+      heightAboveGround: curr.distanceFromGround,
+      spinRad: curr.trickSpinRad,
+      weightFore: input.fore ?? 0,
+      roughness: curr.surfaceRoughness,
+      switchBlend: this.switchBlend,
+      popCharge: Math.min(1, curr.popChargeSec / 0.45),
+      landingGrade: curr.landingGrade,
+      jibBalance: curr.jibBalance,
+      onJib: curr.jibSec > 0,
     };
 
     // Carve spray: powder kicked from the board tail while edging at speed.
@@ -150,6 +167,7 @@ export class RiderPresentation {
     return {
       rot: { yawRad, pitchRad, slideYawRad },
       ridingSwitch: this.switchBlend > 0.5,
+      switchBlend: this.switchBlend,
       anim,
       feedback,
     };

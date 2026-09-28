@@ -2,8 +2,15 @@ import * as THREE from 'three';
 import type { Vec3 } from '../../simulation/state/Vec3';
 import { cross } from '../../simulation/physics/snowboardMath';
 import { disposeObject3D } from '../disposeObject3D';
-import { bodyEdgeSign, type Stance } from '../stance';
-import { RIDER_CLIPS, riderAnimTargets, type RiderAnimInput, type RiderClip } from './riderAnimation';
+import { bodyEdgeSign, bodyYawSign, type Stance } from '../stance';
+import {
+  RIDER_CLIPS,
+  clipBlendRate,
+  riderAnimTargets,
+  type RiderAnimInput,
+  type RiderClip,
+} from './riderAnimation';
+import { RiderBodyDynamics, noise1, type BodyLayer } from './riderBodyDynamics';
 
 /**
  * Snowboarder avatar. Preferred body: the rigged rider with the Blender clip
@@ -45,9 +52,14 @@ const SEAT_YAW = Math.PI;
 const SEAT_DROP = 0.26;
 /** Sits forward on the seat: a backpack must clear the backrest (P17). */
 const SEAT_BACK = -0.1;
-/** Blend-weight smoothing rates (1/s): normal, and snapping into a fall. */
-const BLEND_RATE = 8;
-const BLEND_RATE_FAST = 18;
+/** Half-length of the Blender deck along its Z axis (m) — flex profile. */
+const BOARD_HALF_LEN = 0.775;
+/** Upper-body share of the spine layer per bone (Waist → Spine02). */
+const SPINE_SPLIT: ReadonlyArray<readonly [keyof RiderBones, number]> = [
+  ['waist', 0.3],
+  ['spine1', 0.35],
+  ['spine2', 0.35],
+];
 /** Boot centre along the ankle→toe-base direction (heel behind the ankle,
  *  toe tip past the toe base): 0.73 lands mid-boot on the Tripo rig. */
 const BOOT_CENTER_T = 0.73;
@@ -67,6 +79,115 @@ const JACKET_DARK = 0xd95a1c;
 const PANTS = 0x2c3036;
 const DARK = 0x1e2126;
 const SKIN = 0xc99169;
+
+/** Skeleton joints the procedural body layer drives (Tripo rig names). */
+interface RiderBones {
+  hip: THREE.Object3D;
+  waist: THREE.Object3D;
+  spine1: THREE.Object3D;
+  spine2: THREE.Object3D;
+  neck: THREE.Object3D;
+  head: THREE.Object3D;
+  /** Arm / leg on the nose side (model +X) and on the tail side. */
+  armFront: THREE.Object3D;
+  armRear: THREE.Object3D;
+  legs: Array<{ thigh: THREE.Object3D; calf: THREE.Object3D; foot: THREE.Object3D }>;
+}
+
+const BONE_NAMES = [
+  'Hip', 'Waist', 'Spine01', 'Spine02', 'NeckTwist01', 'Head', 'L_Upperarm', 'R_Upperarm',
+  'L_Thigh', 'L_Calf', 'L_Foot', 'R_Thigh', 'R_Calf', 'R_Foot',
+] as const;
+
+// Scratch for the per-frame bone layer (no allocation in the hot path).
+const _q1 = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
+const _q3 = new THREE.Quaternion();
+const _q4 = new THREE.Quaternion();
+const _q5 = new THREE.Quaternion();
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
+const _vA = new THREE.Vector3();
+const _vB = new THREE.Vector3();
+const _vC = new THREE.Vector3();
+const _vT = new THREE.Vector3();
+const _e = new THREE.Euler(0, 0, 0, 'YXZ');
+const AXIS_Y = new THREE.Vector3(0, 1, 0);
+const AXIS_Z = new THREE.Vector3(0, 0, 1);
+
+/** Rotation of `node` in the rider's model space (the GLB scene root). */
+function modelQuat(node: THREE.Object3D, root: THREE.Object3D, out: THREE.Quaternion): THREE.Quaternion {
+  out.identity();
+  for (let n: THREE.Object3D | null = node; n && n !== root; n = n.parent) out.premultiply(n.quaternion);
+  return out;
+}
+
+/** Origin of `node` in the rider's model space. */
+function modelPos(node: THREE.Object3D, root: THREE.Object3D, out: THREE.Vector3): THREE.Vector3 {
+  out.set(0, 0, 0);
+  for (let n: THREE.Object3D | null = node; n && n !== root; n = n.parent) {
+    out.multiply(n.scale).applyQuaternion(n.quaternion).add(n.position);
+  }
+  return out;
+}
+
+/** Pre-rotates `bone` by the model-space rotation `r` (about its own joint). */
+function rotateInModel(bone: THREE.Object3D, root: THREE.Object3D, r: THREE.Quaternion): void {
+  const parent = modelQuat(bone.parent ?? root, root, _q1);
+  _q2.copy(parent).invert().multiply(r).multiply(parent);
+  bone.quaternion.premultiply(_q2);
+}
+
+/**
+ * Analytic two-bone IK (thigh → calf → foot) in model space: bends the knee
+ * in its current plane so the ankle lands on `target`, then restores the
+ * foot's model-space rotation (boots stay flat on the deck).
+ */
+function solveLeg(
+  root: THREE.Object3D,
+  thigh: THREE.Object3D,
+  calf: THREE.Object3D,
+  foot: THREE.Object3D,
+  target: THREE.Vector3,
+  footQ: THREE.Quaternion,
+): void {
+  const a = modelPos(thigh, root, _vA);
+  const b = modelPos(calf, root, _vB);
+  const c = modelPos(foot, root, _vC);
+  const lab = b.distanceTo(a);
+  const lcb = c.distanceTo(b);
+  const lat = THREE.MathUtils.clamp(target.distanceTo(a), 0.01, lab + lcb - 1e-3);
+  const acos = (v: number): number => Math.acos(THREE.MathUtils.clamp(v, -1, 1));
+  const ac = _v1.subVectors(c, a).normalize();
+  const ab = _v2.subVectors(b, a).normalize();
+  const at = _v3.subVectors(target, a).normalize();
+  const acAb0 = acos(ac.dot(ab));
+  const baBc0 = acos(_vT.subVectors(a, b).normalize().dot(_vC.subVectors(c, b).normalize()));
+  const acAt0 = acos(ac.dot(at));
+  const acAb1 = acos((lcb * lcb - lab * lab - lat * lat) / (-2 * lab * lat));
+  const baBc1 = acos((lat * lat - lab * lab - lcb * lcb) / (-2 * lab * lcb));
+  // Bend axis: the knee's current plane (fallback: knees bend toward the chest).
+  const axis0 = _vT.crossVectors(ac, ab);
+  if (axis0.lengthSq() < 1e-8) axis0.crossVectors(ac, AXIS_Z);
+  axis0.normalize();
+  const aGR = modelQuat(thigh, root, _q1);
+  const bGR = modelQuat(calf, root, _q2);
+  // Knee: rotate about the bend axis expressed in each bone's frame.
+  _vB.copy(axis0).applyQuaternion(_q3.copy(aGR).invert());
+  const r0 = _q4.setFromAxisAngle(_vB, acAb1 - acAb0);
+  _vB.copy(axis0).applyQuaternion(_q3.copy(bGR).invert());
+  calf.quaternion.multiply(_q3.setFromAxisAngle(_vB, baBc1 - baBc0));
+  // Swing the whole leg onto the target.
+  const axis1 = _vC.crossVectors(ac, at);
+  if (axis1.lengthSq() > 1e-10) {
+    axis1.normalize().applyQuaternion(_q3.copy(aGR).invert());
+    r0.multiply(_q3.setFromAxisAngle(axis1, acAt0));
+  }
+  thigh.quaternion.multiply(r0);
+  // Foot keeps its model-space orientation.
+  foot.quaternion.copy(modelQuat(calf, root, _q1).invert().multiply(footQ));
+}
 
 export class SnowboarderAvatar {
   readonly object: THREE.Group;
@@ -123,6 +244,23 @@ export class SnowboarderAvatar {
    *  the first animated frame — the bbox centre is skewed by the backpack). */
   private footOffset: THREE.Vector3 | null = null;
   private readonly poseValues = { carve: 0, brake: 0, skate: 0 };
+  /** Physics-driven body layer over the clip mix (riderBodyDynamics.ts). */
+  private readonly body = new RiderBodyDynamics(7);
+  private bodyLayer: BodyLayer | null = null;
+  private bones: RiderBones | null = null;
+  private modelRoot: THREE.Object3D | null = null;
+  /** Visual bank from setPose (rad, + = top toward −X rail). */
+  private leanRad = 0;
+  private clipTime = 0;
+  private readonly smoothedWeights = new Map<RiderClip, number>();
+  private readonly footTargets = [new THREE.Vector3(), new THREE.Vector3()];
+  private readonly footQuats = [new THREE.Quaternion(), new THREE.Quaternion()];
+  /** Deck flex uniforms (shared by the player's cloned deck materials). */
+  private readonly flexUniforms = {
+    uFlex: { value: 0 },
+    uFlexBias: { value: 0 },
+    uTwist: { value: 0 },
+  };
   private lastPoseMs = 0;
   /**
    * Pose-morph strength: the GLB deltas are authored on the Blender-side
@@ -418,11 +556,16 @@ export class SnowboarderAvatar {
     this.disposeRigFootwear();
     this.rig.add(wrapper);
     this.skinnedWrapper = wrapper;
+    const byName = new Map<string, THREE.Object3D>();
     gltfScene.traverse((o) => {
       if (o.name === 'R_Hand') this.carryHand = o;
       if (o.name === 'L_Foot') this.leftFoot = o;
       if (o.name === 'R_Foot') this.rightFoot = o;
+      if ((BONE_NAMES as readonly string[]).includes(o.name)) byName.set(o.name, o);
     });
+    this.modelRoot = gltfScene;
+    this.bones = this.collectBones(byName, gltfScene);
+    if (!this.bones) console.warn('SnowboarderAvatar: rig lacks body-layer joints; clips only');
     this.mixer = new THREE.AnimationMixer(gltfScene);
     const clips = gltfScene.animations ?? [];
     for (const name of RIDER_CLIPS) {
@@ -462,12 +605,16 @@ export class SnowboarderAvatar {
 
   /** Advances the skinned rider's AnimationMixer (no-op when primitive). */
   updateSkinned(frameDeltaSec: number): void {
-    if (!this.mixer) return;
     const dt = Math.min(0.05, Math.max(0.001, frameDeltaSec));
+    this.clipTime += dt;
+    // Body layer runs for every body (the board flex needs it even before
+    // the rigged rider lands).
+    if (this.animInput) this.updateBodyLayer(this.animInput, dt);
+    if (!this.mixer) return;
     if (this.animInput) {
-      // The clips are authored regular; a goofy (mirrored) or switch rider
-      // has its body on the other rail — flip the edge semantics.
-      const sign = bodyEdgeSign(this.stance, this.switchRiding);
+      // The clips are authored regular; a goofy (mirrored) rider has its body
+      // on the other rail — flip the edge semantics.
+      const sign = bodyEdgeSign(this.stance);
       const input = this.animInput;
       const targets = riderAnimTargets(
         sign > 0
@@ -479,25 +626,162 @@ export class SnowboarderAvatar {
               fallSide: input.fallSide === 'toe' ? 'heel' : 'toe',
             },
       );
-      // Snap into a fall (it reads as an impact), ease everything else.
-      const fast = this.animInput.condition === 'FALLEN' && this.animInput.conditionSec < 0.3;
-      const k = Math.min(1, dt * (fast ? BLEND_RATE_FAST : BLEND_RATE));
+      // Per-clip blend rates (impacts snap, releases ease), then normalise:
+      // a skeleton whose weights sum below 1 sags toward the bind pose.
+      let total = 0;
+      for (const name of this.clipActions.keys()) {
+        const target = targets.weights[name];
+        const cur = this.smoothedWeights.get(name) ?? (name === 'ride' ? 1 : 0);
+        const k = Math.min(1, dt * clipBlendRate(name, target > cur, input));
+        const next = cur + (target - cur) * k;
+        this.smoothedWeights.set(name, next);
+        total += next;
+      }
+      // Microvariation: the loops breathe a little instead of ticking like a
+      // metronome.
+      const rate = targets.loopRate * (1 + 0.06 * noise1(this.clipTime * 0.35, 3));
       for (const [name, action] of this.clipActions) {
-        const cur = action.getEffectiveWeight();
-        action.setEffectiveWeight(cur + (targets.weights[name] - cur) * k);
+        action.setEffectiveWeight((this.smoothedWeights.get(name) ?? 0) / Math.max(total, 1e-4));
         const progress = targets.progress[name];
         if (progress !== undefined) {
           // State-driven clip: time comes from the simulation, not the clock.
           action.timeScale = 0;
           action.time = progress * action.getClip().duration * 0.999;
         } else {
-          action.timeScale = targets.loopRate;
+          action.timeScale = rate;
         }
       }
     }
     this.mixer.update(dt);
     if (!this.footOffset) this.measureFootOffset();
+    this.applyBodyLayerToBones();
     this.applySeat(dt);
+  }
+
+  /** Feeds the physics-driven body layer (body frame) and the board flex. */
+  private updateBodyLayer(input: RiderAnimInput, dt: number): void {
+    const edgeSign = bodyEdgeSign(this.stance);
+    const layer = this.body.update(
+      {
+        active:
+          !input.seated && !input.onFoot && input.condition === 'RIDING',
+        grounded: input.grounded,
+        grabbing: input.grabbing,
+        speedMs: input.speedMs,
+        edgeDeg: input.edgeAngleDeg * edgeSign,
+        edgePressure: input.edgePressure,
+        skid: input.skid ?? 0,
+        roughness: input.roughness ?? 0,
+        vy: input.verticalSpeedMs ?? 0,
+        heightAboveGround: input.heightAboveGround ?? 0,
+        airtimeSec: input.airtimeSec,
+        // Rendered spin is −trickSpin about the rig's up; the mirror flips it.
+        spinRad: -(input.spinRad ?? 0) * bodyYawSign(this.stance),
+        steer: (input.steer ?? 0) * edgeSign,
+        weightFore: input.weightFore ?? 0,
+        brake: input.brake,
+        tuck: input.tuck,
+        // leanRad > 0 tips the rider toward the −X rail; toe is +X for regular.
+        bankRad: -this.leanRad * edgeSign,
+        switchBlend: input.switchBlend ?? 0,
+        popCharge: input.popCharge ?? 0,
+        landingGrade: input.landingGrade,
+        // Jib balance is measured across the box (+ = the box's right): in
+        // the body frame that is the edge sign's rail.
+        jibBalance: (input.jibBalance ?? 0) * edgeSign,
+        onJib: input.onJib ?? false,
+      },
+      dt,
+    );
+    this.bodyLayer = layer;
+    const w = layer.weight;
+    this.flexUniforms.uFlex.value = layer.boardFlexM * w;
+    // Body nose is the rig's −Z for both stances: bias + (tail) = rig +Z.
+    this.flexUniforms.uFlexBias.value = layer.boardFlexBias;
+    this.flexUniforms.uTwist.value = layer.boardTwist * w * edgeSign;
+    // Spray from whichever end trails the travel direction.
+    this.sprayAnchor.position.z = (input.switchBlend ?? 0) > 0.5 ? -0.92 : 0.92;
+  }
+
+  /**
+   * Applies the body layer on top of the mixer's pose, in model space
+   * (nose = +X, toe/chest = +Z, up = +Y): hips shift and drop, both legs are
+   * re-solved by IK so the boots stay planted, then spine, head and arms.
+   * Every joint here is keyed by every clip, so the mixer rewrites the base
+   * pose each frame and these offsets never accumulate.
+   */
+  private applyBodyLayerToBones(): void {
+    const bones = this.bones;
+    const root = this.modelRoot;
+    const layer = this.bodyLayer;
+    if (!bones || !root || !layer || layer.weight < 0.001) return;
+    const w = layer.weight * (1 - this.onFootBlend) * (1 - this.seated);
+    if (w < 0.001) return;
+    const toModel = 1 / Math.max(this.skinnedScale, 1e-4);
+
+    // 1. Where the mixer put the boots (IK targets + orientations).
+    bones.legs.forEach((leg, i) => {
+      modelPos(leg.foot, root, this.footTargets[i]!);
+      modelQuat(leg.foot, root, this.footQuats[i]!);
+    });
+
+    // 2. Hips: drop (compression), fore/aft and toe/heel weight shift.
+    _v1.set(layer.hipNoseM, -layer.compressM, layer.hipToeM).multiplyScalar(w * toModel);
+    const hipParent = modelQuat(bones.hip.parent ?? root, root, _q3);
+    bones.hip.position.add(_v1.applyQuaternion(hipParent.invert()));
+
+    // 3. Legs soak it: knees bend so the boots stay where they were.
+    bones.legs.forEach((leg, i) => {
+      solveLeg(root, leg.thigh, leg.calf, leg.foot, this.footTargets[i]!, this.footQuats[i]!);
+    });
+
+    // 4. Upper body: twist (about up), fold (over the toes), bend (to nose).
+    for (const [key, share] of SPINE_SPLIT) {
+      const k = share * w;
+      _e.set(layer.fold * k, layer.twist * k, -layer.bend * k, 'YXZ');
+      rotateInModel(bones[key] as THREE.Object3D, root, _q3.setFromEuler(_e));
+    }
+    // 5. Head: look (yaw), level against the bank (roll), nod.
+    for (const [bone, share] of [
+      [bones.neck, 0.4],
+      [bones.head, 0.6],
+    ] as const) {
+      const k = share * w;
+      _e.set(layer.headRoll * k, layer.headYaw * k, -layer.headNod * k, 'YXZ');
+      rotateInModel(bone, root, _q3.setFromEuler(_e));
+    }
+    // 6. Arms: raise away from the body (front toward +X, rear toward −X),
+    //    then swing about the vertical (trailing the shoulders / a spin).
+    for (const [bone, raise, dir] of [
+      [bones.armFront, layer.armFront, 1],
+      [bones.armRear, layer.armRear, -1],
+    ] as const) {
+      _q5.setFromAxisAngle(AXIS_Z, raise * dir * w);
+      _q4.setFromAxisAngle(AXIS_Y, layer.armSwing * w);
+      rotateInModel(bone, root, _q4.multiply(_q5));
+    }
+  }
+
+  /** Resolves the body-layer joints; front = the side nearer the nose (+X). */
+  private collectBones(byName: Map<string, THREE.Object3D>, root: THREE.Object3D): RiderBones | null {
+    for (const name of BONE_NAMES) if (!byName.has(name)) return null;
+    const get = (n: (typeof BONE_NAMES)[number]): THREE.Object3D => byName.get(n)!;
+    const lFront = modelPos(get('L_Foot'), root, _v1).x >= modelPos(get('R_Foot'), root, _v2).x;
+    return {
+      hip: get('Hip'),
+      waist: get('Waist'),
+      spine1: get('Spine01'),
+      spine2: get('Spine02'),
+      neck: get('NeckTwist01'),
+      head: get('Head'),
+      armFront: get(lFront ? 'L_Upperarm' : 'R_Upperarm'),
+      armRear: get(lFront ? 'R_Upperarm' : 'L_Upperarm'),
+      legs: (['L', 'R'] as const).map((side) => ({
+        thigh: get(`${side}_Thigh`),
+        calf: get(`${side}_Calf`),
+        foot: get(`${side}_Foot`),
+      })),
+    };
   }
 
   /** Mid-boot of both feet in rig space → offset that puts it on the board
@@ -556,10 +840,48 @@ export class SnowboarderAvatar {
       if (o instanceof THREE.Mesh) {
         o.castShadow = true;
         o.receiveShadow = true;
+        // Own materials (the template is shared with the crowd) that flex.
+        o.material = Array.isArray(o.material)
+          ? o.material.map((m) => this.flexMaterial(m))
+          : this.flexMaterial(o.material as THREE.Material);
       }
     });
     this.boardGroup.add(deck);
     this.placeBindings();
+  }
+
+  /**
+   * Deck material that bends in the vertex shader: camber bow (tips rise
+   * under load, biased toward the loaded end) and torsion about the length
+   * axis. Deck space: length along Z (±BOARD_HALF_LEN), top up.
+   */
+  private flexMaterial(source: THREE.Material): THREE.Material {
+    const m = source.clone();
+    const u = this.flexUniforms;
+    m.onBeforeCompile = (shader) => {
+      shader.uniforms.uFlex = u.uFlex;
+      shader.uniforms.uFlexBias = u.uFlexBias;
+      shader.uniforms.uTwist = u.uTwist;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform float uFlex;\nuniform float uFlexBias;\nuniform float uTwist;',
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          {
+            float zn = clamp(transformed.z / ${BOARD_HALF_LEN.toFixed(3)}, -1.0, 1.0);
+            transformed.y += uFlex * zn * zn * (1.0 + uFlexBias * zn);
+            float tw = uTwist * zn;
+            float c = cos(tw);
+            float s = sin(tw);
+            transformed.xy = vec2(c * transformed.x - s * transformed.y, s * transformed.x + c * transformed.y);
+          }`,
+        );
+    };
+    m.customProgramCacheKey = () => 'rider-deck-flex';
+    return m;
   }
 
   private placeBindings(): void {
@@ -890,6 +1212,7 @@ export class SnowboarderAvatar {
     this.object.quaternion.setFromRotationMatrix(this.basis);
     this.object.position.set(position.x, position.y, position.z);
     this.leanGroup.rotation.z = leanRad;
+    this.leanRad = leanRad;
     // Bank about the board top, not the pelvis. Lift by the half-width of
     // the deck so the loaded edge stays above the unmodified snow surface.
     this.leanGroup.position.set(

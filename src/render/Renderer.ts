@@ -75,6 +75,8 @@ export interface WorldVisuals {
   setCharacter?(template: THREE.Object3D): void;
   /** The Blender snowboard deck is ready (crowd boards may use it). */
   setBoardModel?(board: THREE.Object3D): void;
+  /** Personal bests per piste (start boards show them). */
+  setPisteRecords?(best: (pisteId: string) => number | null): void;
   dispose(): void;
 }
 
@@ -220,7 +222,7 @@ export class Renderer {
     alpha: number,
     frameDeltaSec: number,
     visuals?: FrameVisuals,
-    input?: { brake: number; skate: number; tuck?: number; steer?: number },
+    input?: { brake: number; skate: number; tuck?: number; steer?: number; fore?: number },
   ): void {
     lerpVec3(previous.player.position, current.player.position, alpha, this.interpolated);
     this.adaptResolution(frameDeltaSec);
@@ -263,6 +265,7 @@ export class Renderer {
         tuck: input?.tuck ?? 0,
         skatePulse: input?.skate ?? 0,
         steer: input?.steer ?? 0,
+        fore: input?.fore ?? 0,
       },
       frameDeltaSec,
     );
@@ -353,6 +356,11 @@ export class Renderer {
   /** Forwards the collected-token set to the world visuals (if any). */
   setCollectedTokens(ids: ReadonlySet<number>): void {
     this.world?.setCollectedTokens?.(ids);
+  }
+
+  /** Personal bests for the start boards (P21). */
+  setPisteRecords(best: (pisteId: string) => number | null): void {
+    this.world?.setPisteRecords?.(best);
   }
 
   /** Current time-of-day preset (sky, sun, fill, fog, exposure). */

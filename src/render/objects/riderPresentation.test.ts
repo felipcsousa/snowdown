@@ -22,8 +22,11 @@ describe('RiderPresentation — riding switch (hysteresis)', () => {
     let frame = pres.frame(backwards, backwards, false, INPUT, DT);
     for (let i = 0; i < 120; i++) frame = pres.frame(backwards, backwards, false, INPUT, DT);
     expect(frame.ridingSwitch).toBe(true);
-    // the switch turn is part of the frame's yaw
-    expect(frame.rot.yawRad).toBeGreaterThan(Math.PI * 0.9);
+    expect(frame.switchBlend).toBeGreaterThan(0.95);
+    // the rider stays planted on the board (the body shows switch, the
+    // frame is not turned around) and the anim input carries the blend
+    expect(frame.rot.yawRad).toBe(0);
+    expect(frame.anim.switchBlend).toBeCloseTo(frame.switchBlend, 6);
   });
 
   it('the dead band keeps the current stance (no flicker through sideways)', () => {
@@ -59,7 +62,6 @@ describe('RiderPresentation — trick rotations and boardslide', () => {
     const pres = new RiderPresentation();
     const p = riding(10, { trickSpinRad: 1.2, trickFlipRad: -0.8 });
     const frame = pres.frame(p, p, false, INPUT, DT);
-    // yaw also carries the (zero) switch blend — exactly the spin here
     expect(frame.rot.yawRad).toBeCloseTo(-1.2, 5);
     expect(frame.rot.pitchRad).toBeCloseTo(-0.8, 5);
   });

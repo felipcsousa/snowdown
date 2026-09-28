@@ -20,7 +20,9 @@ import {
   type ControlMode,
 } from './controls/ControlTypes';
 import { ControlIntentResolver } from './controls/ControlIntentResolver';
-import type { MountainDefinition } from './mountain/MountainDefinition';
+import type { KickerDefinition, MountainDefinition } from './mountain/MountainDefinition';
+import { LIP_POP_WINDOW_M, kickerRampAt } from './mountain/parkGeometry';
+import { POP_COYOTE_SEC, canPop } from './systems/SnowboardPhysicsSystem';
 import { PisteTrackingSystem } from './mountain/PisteTrackingSystem';
 import { RunSystem } from './runs/RunSystem';
 import { LiftSystem, type LiftInput } from './mountain/LiftSystem';
@@ -34,7 +36,13 @@ export type WorldSetup = (physics: PhysicsWorld) => ArenaHandles;
  * the first tick that runs after the press — exactly-once regardless of how
  * rendered frames group simulation ticks (P12.1 A).
  */
-export type DiscreteEventKind = 'jump' | 'skate' | 'interact' | 'liftSpeed' | 'liftSkip';
+export type DiscreteEventKind =
+  | 'jump'
+  | 'jumpRelease'
+  | 'skate'
+  | 'interact'
+  | 'liftSpeed'
+  | 'liftSkip';
 
 export interface DiscreteEvent {
   kind: DiscreteEventKind;
@@ -44,6 +52,7 @@ export interface DiscreteEvent {
 
 const DISCRETE_EVENT_KINDS: readonly DiscreteEventKind[] = [
   'jump',
+  'jumpRelease',
   'skate',
   'interact',
   'liftSpeed',
@@ -123,10 +132,18 @@ export class Simulation {
     tuck: 0,
     brake: 0,
     pop: false,
+    popScale: 1,
     skate: false,
   };
   /** Sim-time deadline each buffered press stays armed (pop / skate). */
   private popArmedUntilSec = -1;
+  /** Pop load (P20): charging between the jump press and its release. */
+  private popCharging = false;
+  /** Impulse scale the armed pop will fire with. */
+  private popArmedScale = 1;
+  /** Held state of the last applied snapshot (release edge detection). */
+  private jumpHeld = false;
+  private readonly kickers: readonly KickerDefinition[];
   private skateArmedUntilSec = -1;
 
   // --- Discrete events (P12.1 A) ---
@@ -140,6 +157,7 @@ export class Simulation {
   /** Folded view of THIS tick's drained events (reset+folded at step start). */
   private readonly tickDiscrete: Record<DiscreteEventKind, boolean> = {
     jump: false,
+    jumpRelease: false,
     skate: false,
     interact: false,
     liftSpeed: false,
@@ -153,7 +171,12 @@ export class Simulation {
     this.physics = options.physics;
     this.rng = new Rng(options.seed ?? DEFAULT_SEED);
     this.tuning = options.tuning ?? DEFAULT_TUNING;
-    this.tricks = new TrickSystem(options.mountain?.jibs ?? []);
+    this.kickers = options.mountain?.kickers ?? [];
+    this.tricks = new TrickSystem(
+      options.mountain?.jibs ?? [],
+      this.kickers,
+      (options.tuning ?? DEFAULT_TUNING).fallImpactMs,
+    );
     const tuning = this.tuning;
     this.controlMode = options.controlMode ?? 'simple';
     this.assist = options.assist ?? ASSIST_BY_MODE[this.controlMode];
@@ -208,6 +231,12 @@ export class Simulation {
   applyInput(input: InputSnapshot): void {
     this.currentInput = input;
     if (input.jumpPressed) this.pendingEvents.push({ kind: 'jump', seq: input.seq });
+    // Release edge derived from the held stream (replay-safe: the snapshots
+    // ARE the record). A press released inside one snapshot is a tap.
+    if ((this.jumpHeld || input.jumpPressed) && !input.jump) {
+      this.pendingEvents.push({ kind: 'jumpRelease', seq: input.seq });
+    }
+    this.jumpHeld = input.jump;
     if (input.skatePressed) this.pendingEvents.push({ kind: 'skate', seq: input.seq });
     if (input.interactPressed) this.pendingEvents.push({ kind: 'interact', seq: input.seq });
     if (input.liftSpeedPressed) this.pendingEvents.push({ kind: 'liftSpeed', seq: input.seq });
@@ -240,7 +269,29 @@ export class Simulation {
     const i = this.currentInput;
     const intent = this.intent;
     const nowSec = this.simTimeSec;
+    const player = this.curr.player;
+    // Pop (P20): the press starts loading (knees sink), the release fires.
+    // The load sets the height; releasing on the kicker's lip adds a timed
+    // bonus. A tap still pops — a small one.
     if (this.tickDiscrete.jump) {
+      this.popCharging = true;
+      player.popChargeSec = 0;
+    }
+    if (this.popCharging && i.jump && player.grounded) {
+      player.popChargeSec = Math.min(POP_MAX_CHARGE_SEC, player.popChargeSec + this.fixedDt);
+    }
+    if (this.tickDiscrete.jumpRelease && this.popCharging) {
+      this.popCharging = false;
+      const ramp = kickerRampAt(this.kickers, player.groundPoint.x, player.groundPoint.z);
+      const onRamp = ramp !== null && (player.grounded || player.airtimeSec < POP_COYOTE_SEC);
+      const onLip = onRamp && ramp.station.along >= ramp.kicker.length - LIP_POP_WINDOW_M;
+      // On a kicker the ramp does the lifting: the legs only add to it.
+      this.popArmedScale =
+        popScaleFor(player.popChargeSec) *
+        (onLip ? LIP_POP_BONUS : 1) *
+        (onRamp ? KICKER_POP_SHARE : 1);
+      this.tricks.notePopRelease(player.popChargeSec, onLip, !player.grounded);
+      player.popChargeSec = 0;
       this.popArmedUntilSec = nowSec + this.tuning.popBufferMs / 1000;
     }
     if (this.tickDiscrete.skate) {
@@ -257,13 +308,13 @@ export class Simulation {
     intent.tuck = i.tuck;
     intent.brake = i.brake;
     intent.pop = this.popArmedUntilSec > nowSec;
+    intent.popScale = this.popArmedScale;
     intent.skate = this.skateArmedUntilSec > nowSec;
 
     // The physics applies pop on the first grounded full-authority tick (and
     // skate on the first RIDING grounded tick): disarm there so each press
     // fires exactly once even when one snapshot feeds several fixed steps.
-    const player = this.curr.player;
-    if (intent.pop && player.grounded && player.controlAuthority > 0.99) {
+    if (intent.pop && canPop(player) && player.controlAuthority > 0.99) {
       this.popArmedUntilSec = -1;
     }
     if (intent.skate && player.grounded && player.condition === 'RIDING') {
@@ -341,7 +392,13 @@ export class Simulation {
         this.fixedDt,
         curr.tick + 1,
       );
-      this.riderCondition.update(prev.player, curr.player, this.fixedDt, botched);
+      this.riderCondition.update(
+        prev.player,
+        curr.player,
+        this.fixedDt,
+        botched,
+        this.tricks.landingAbsorbMs,
+      );
     } else {
       this.tricks.reset(curr.player);
     }
@@ -421,5 +478,23 @@ export class Simulation {
     this.intent.brake = 0;
     this.intent.pop = false;
     this.intent.skate = false;
+    this.popCharging = false;
+    this.curr.player.popChargeSec = 0;
   }
+}
+
+/** Longest useful pop load (s): past it, holding adds nothing. */
+export const POP_MAX_CHARGE_SEC = 0.45;
+/** Impulse scale of a tap and of a full load. */
+export const POP_TAP_SCALE = 0.78;
+export const POP_FULL_SCALE = 1.05;
+/** Extra impulse for a release inside the lip window. */
+export const LIP_POP_BONUS = 1.1;
+/** Share of the pop that survives on a kicker ramp (the ramp lifts). */
+export const KICKER_POP_SHARE = 0.5;
+
+/** Pop impulse scale for `chargeSec` of load (eased: early load counts most). */
+export function popScaleFor(chargeSec: number): number {
+  const t = Math.min(1, Math.max(0, chargeSec / POP_MAX_CHARGE_SEC));
+  return POP_TAP_SCALE + (POP_FULL_SCALE - POP_TAP_SCALE) * (1 - (1 - t) * (1 - t));
 }

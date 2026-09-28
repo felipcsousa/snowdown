@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { TemplatePart } from './pinepeakVillage';
 import type { BuildingType } from './pinepeakVillageTypes';
+import type { ParkLibrary } from './parkLibrary';
 
 const BUILDINGS: readonly BuildingType[] = [
   'CHALET',
@@ -37,6 +38,8 @@ export interface PinePeakLibrary {
   bullwheel: MeshTemplate;
   /** Village building types (repainted per building by material name). */
   buildings: Map<BuildingType, TemplatePart[]>;
+  /** Mountain-language props (P21); null when the park GLB is absent. */
+  park: ParkLibrary | null;
   dispose(): void;
 }
 
@@ -95,7 +98,10 @@ function meshTemplate(root: THREE.Object3D, name: string): MeshTemplate {
   return { geometry, materials };
 }
 
-export function extractPinePeakLibrary(root: THREE.Object3D): PinePeakLibrary {
+export function extractPinePeakLibrary(
+  root: THREE.Object3D,
+  park: ParkLibrary | null = null,
+): PinePeakLibrary {
   const pines = [pineGeometry(root, 'PINE_A'), pineGeometry(root, 'PINE_B')];
   const pineFar = pineGeometry(root, 'PINE_FAR');
   const pineMid = root.getObjectByName('PINE_MID') ? pineGeometry(root, 'PINE_MID') : null;
@@ -130,7 +136,9 @@ export function extractPinePeakLibrary(root: THREE.Object3D): PinePeakLibrary {
     terminal,
     bullwheel,
     buildings,
+    park,
     dispose() {
+      park?.dispose();
       for (const parts of buildings.values()) for (const p of parts) p.geometry.dispose();
       for (const g of [...pines, pineFar]) g.dispose();
       pineMid?.dispose();
