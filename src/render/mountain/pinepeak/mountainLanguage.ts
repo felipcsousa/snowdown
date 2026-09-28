@@ -1,5 +1,6 @@
 import type { PinePeakMountain } from '../../../simulation/mountain/pinepeak/pinepeakMountain';
 import type { PisteProfile } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
+import { pisteFrameAt } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { SHOULDER_RUN, jumpTailM } from '../../../simulation/mountain/pinepeak/pinepeakFeatures';
 import { PISTES, VILLAGE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import type {
@@ -111,16 +112,6 @@ function nearestSample(profile: PisteProfile, x: number, z: number): number {
     }
   });
   return best;
-}
-
-function frameAt(profile: PisteProfile, i: number) {
-  const s = profile.samples;
-  const a = s[Math.max(0, i - 2)]!;
-  const b = s[Math.min(s.length - 1, i + 2)]!;
-  const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-  const dirX = (b.x - a.x) / len;
-  const dirZ = (b.z - a.z) / len;
-  return { p: s[i]!, dirX, dirZ, nx: -dirZ, nz: dirX };
 }
 
 function kickerProps(
@@ -252,7 +243,7 @@ export function placeMountainLanguage(mountain: PinePeakMountain): PropPlacement
       ...parkFeatures.map((f) => parkPiste.samples[nearestSample(parkPiste, f.x, f.z)]!.s),
     );
     const i = parkPiste.samples.findIndex((p) => p.s >= first - 55);
-    const f = frameAt(parkPiste, Math.max(2, i));
+    const f = pisteFrameAt(parkPiste, Math.max(2, i));
     out.push({
       kind: 'startGate',
       x: f.p.x,
@@ -272,7 +263,7 @@ export function placeMountainLanguage(mountain: PinePeakMountain): PropPlacement
     const first = samples[0]!;
     const last = samples[samples.length - 1]!;
     if (region) {
-      const f = frameAt(profile, nearestSample(profile, region.position.x, region.position.z));
+      const f = pisteFrameAt(profile, nearestSample(profile, region.position.x, region.position.z));
       const yaw = faceUphill(f.dirX, f.dirZ);
       out.push({
         kind: 'startGate',
@@ -326,7 +317,7 @@ export function placeMountainLanguage(mountain: PinePeakMountain): PropPlacement
     let side = 1;
     for (let s = 90; s < last.s - 60; s += TRAIL_MARKER_SPACING_M) {
       const i = samples.findIndex((p) => p.s >= s);
-      const f = frameAt(profile, i);
+      const f = pisteFrameAt(profile, i);
       const off = profile.halfWidth + 2.4;
       out.push({
         kind: 'marker',
@@ -396,7 +387,7 @@ export function placeMountainLanguage(mountain: PinePeakMountain): PropPlacement
       .sort((a, b) => a.d - b.d)[0];
     if (!endsHere) continue;
     const prof = endsHere.p;
-    const f = frameAt(prof, Math.max(2, prof.samples.length - 8));
+    const f = pisteFrameAt(prof, Math.max(2, prof.samples.length - 8));
     out.push({
       kind: 'startGate',
       x: f.p.x,

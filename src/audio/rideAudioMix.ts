@@ -1,4 +1,5 @@
 import type { Vec3 } from '../simulation/state/Vec3';
+import type { PlayerState } from '../simulation/state/PlayerState';
 
 /**
  * Ride audio mix — the pure half of the procedural soundscape (RideAudio.ts
@@ -277,7 +278,7 @@ export function rideAudioMix(s: Readonly<RideAudioInput>): RideAudioMix {
 export interface AudioEventState {
   grounded: boolean;
   velocity: Vec3;
-  condition: string;
+  condition: PlayerState['condition'];
   airtimeSec: number;
   onFoot: boolean;
   board: { edgeAngleDeg: number; edgePressure: number };

@@ -16,12 +16,12 @@ describe('RiderPresentation — riding switch (hysteresis)', () => {
     const pres = new RiderPresentation();
     const p = riding(10); // along ≈ +1 (forwards): stays regular
     pres.frame(p, p, false, INPUT, DT);
-    expect(pres.frame(p, p, false, INPUT, DT).ridingSwitch).toBe(false);
+    expect(pres.frame(p, p, false, INPUT, DT).switchBlend).toBeLessThan(0.5);
 
     const backwards = riding(10, { velocity: { x: 0, y: 0, z: 10 } }); // along ≈ −1
     let frame = pres.frame(backwards, backwards, false, INPUT, DT);
     for (let i = 0; i < 120; i++) frame = pres.frame(backwards, backwards, false, INPUT, DT);
-    expect(frame.ridingSwitch).toBe(true);
+    expect(frame.switchBlend).toBeGreaterThan(0.5);
     expect(frame.switchBlend).toBeGreaterThan(0.95);
     // the rider stays planted on the board (the body shows switch, the
     // frame is not turned around) and the anim input carries the blend
@@ -34,12 +34,12 @@ describe('RiderPresentation — riding switch (hysteresis)', () => {
     const backwards = riding(10, { velocity: { x: 0, y: 0, z: 10 } });
     let frame = pres.frame(backwards, backwards, false, INPUT, DT);
     for (let i = 0; i < 120; i++) frame = pres.frame(backwards, backwards, false, INPUT, DT);
-    expect(frame.ridingSwitch).toBe(true);
+    expect(frame.switchBlend).toBeGreaterThan(0.5);
 
     // sideways (along ≈ 0, inside the −0.6..0.2 band): stays switch
     const sideways = riding(10, { velocity: { x: 10, y: 0, z: 0 } });
     frame = pres.frame(sideways, sideways, false, INPUT, DT);
-    expect(frame.ridingSwitch).toBe(true);
+    expect(frame.switchBlend).toBeGreaterThan(0.5);
   });
 
   it('seated and on-foot frames never read as switch', () => {
@@ -47,13 +47,13 @@ describe('RiderPresentation — riding switch (hysteresis)', () => {
     const backwards = riding(10, { velocity: { x: 0, y: 0, z: 10 } });
     let frame = pres.frame(backwards, backwards, false, INPUT, DT);
     for (let i = 0; i < 120; i++) frame = pres.frame(backwards, backwards, false, INPUT, DT);
-    expect(frame.ridingSwitch).toBe(true);
+    expect(frame.switchBlend).toBeGreaterThan(0.5);
 
     for (let i = 0; i < 60; i++) frame = pres.frame(backwards, backwards, true, INPUT, DT);
-    expect(frame.ridingSwitch).toBe(false);
+    expect(frame.switchBlend).toBeLessThan(0.5);
     const onFoot = riding(10, { onFoot: true, velocity: { x: 0, y: 0, z: 10 } });
     for (let i = 0; i < 60; i++) frame = pres.frame(onFoot, onFoot, false, INPUT, DT);
-    expect(frame.ridingSwitch).toBe(false);
+    expect(frame.switchBlend).toBeLessThan(0.5);
   });
 });
 

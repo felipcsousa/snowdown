@@ -1,6 +1,7 @@
 import type { JibStyle, LandingGrade, PlayerState, TrickGrab } from '../state/PlayerState';
 import type { JibDefinition, KickerDefinition, KickerSize } from '../mountain/MountainDefinition';
 import { jibStation, kickerRampAt, landingZone, type LandingZone } from '../mountain/parkGeometry';
+import { travelAlong } from '../physics/snowboardMath';
 import { wrapPi } from '../math';
 
 /** Top air spin rate at full steer (rad/s): a 360 needs ~0.9 s of air. */
@@ -245,11 +246,7 @@ export class TrickSystem {
     const g = prev.groundPoint;
     const ramp = kickerRampAt(this.kickers, g.x, g.z);
     const note = this.popNote;
-    const hv = Math.hypot(prev.velocity.x, prev.velocity.z);
-    const along =
-      hv > 1e-3
-        ? (prev.velocity.x * prev.boardForward.x + prev.velocity.z * prev.boardForward.z) / hv
-        : 1;
+    const along = travelAlong(prev.velocity, prev.boardForward);
     this.takeoff = {
       x: prev.position.x,
       y: prev.position.y,
@@ -491,11 +488,7 @@ export class TrickSystem {
     const popOut = poppedOff && this.sincePop < 0.4;
     const centred = clamp01(1 - slide.balanceAbs / Math.max(sec, 1e-3));
     // A boardslide must be turned back (or popped) off the end.
-    const hv = Math.hypot(curr.velocity.x, curr.velocity.z) || 1;
-    const straight =
-      Math.abs(
-        (curr.boardForward.x * curr.velocity.x + curr.boardForward.z * curr.velocity.z) / hv,
-      ) > 0.8;
+    const straight = Math.abs(travelAlong(curr.velocity, curr.boardForward)) > 0.8;
     const exit = !reachedEnd ? 0.3 : popOut || straight ? 1 : 0.55;
     const quality = clamp01(slide.entryQuality * 0.3 + centred * 0.5 + exit * 0.2);
     const notes: string[] = [];

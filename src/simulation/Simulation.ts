@@ -22,7 +22,14 @@ import {
 import { ControlIntentResolver } from './controls/ControlIntentResolver';
 import type { KickerDefinition, MountainDefinition } from './mountain/MountainDefinition';
 import { LIP_POP_WINDOW_M, kickerRampAt } from './mountain/parkGeometry';
-import { POP_COYOTE_SEC, canPop } from './systems/SnowboardPhysicsSystem';
+import {
+  KICKER_POP_SHARE,
+  LIP_POP_BONUS,
+  POP_COYOTE_SEC,
+  POP_MAX_CHARGE_SEC,
+  canPop,
+  popScaleFor,
+} from './systems/popPolicy';
 import { PisteTrackingSystem } from './mountain/PisteTrackingSystem';
 import { RunSystem } from './runs/RunSystem';
 import { LiftSystem, type LiftInput } from './mountain/LiftSystem';
@@ -392,13 +399,10 @@ export class Simulation {
         this.fixedDt,
         curr.tick + 1,
       );
-      this.riderCondition.update(
-        prev.player,
-        curr.player,
-        this.fixedDt,
-        botched,
-        this.tricks.landingAbsorbMs,
-      );
+      this.riderCondition.update(prev.player, curr.player, this.fixedDt, {
+        forcedFall: botched,
+        absorbMs: this.tricks.landingAbsorbMs,
+      });
     } else {
       this.tricks.reset(curr.player);
     }
@@ -481,20 +485,4 @@ export class Simulation {
     this.popCharging = false;
     this.curr.player.popChargeSec = 0;
   }
-}
-
-/** Longest useful pop load (s): past it, holding adds nothing. */
-export const POP_MAX_CHARGE_SEC = 0.45;
-/** Impulse scale of a tap and of a full load. */
-export const POP_TAP_SCALE = 0.78;
-export const POP_FULL_SCALE = 1.05;
-/** Extra impulse for a release inside the lip window. */
-export const LIP_POP_BONUS = 1.1;
-/** Share of the pop that survives on a kicker ramp (the ramp lifts). */
-export const KICKER_POP_SHARE = 0.5;
-
-/** Pop impulse scale for `chargeSec` of load (eased: early load counts most). */
-export function popScaleFor(chargeSec: number): number {
-  const t = Math.min(1, Math.max(0, chargeSec / POP_MAX_CHARGE_SEC));
-  return POP_TAP_SCALE + (POP_FULL_SCALE - POP_TAP_SCALE) * (1 - (1 - t) * (1 - t));
 }

@@ -1,5 +1,5 @@
 import type { RiderCondition } from '../../simulation/state/RiderCondition';
-import type { TrickGrab } from '../../simulation/state/PlayerState';
+import type { LandingGrade, TrickGrab } from '../../simulation/state/PlayerState';
 
 /**
  * Rider animation state machine (presentation only). Maps the interpolated
@@ -80,7 +80,7 @@ export interface RiderAnimInput {
   switchBlend?: number;
   /** 0..1 pop load (P20). */
   popCharge?: number;
-  landingGrade?: 'none' | 'stomped' | 'clean' | 'sketchy' | 'crash';
+  landingGrade?: LandingGrade;
   /** Jib balance (geometric, + = right rail side) and whether on a jib. */
   jibBalance?: number;
   onJib?: boolean;

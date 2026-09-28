@@ -1,4 +1,6 @@
 import type { PlayerState } from '../../simulation/state/PlayerState';
+import { travelAlong } from '../../simulation/physics/snowboardMath';
+import { popCharge01 } from '../../simulation/systems/popPolicy';
 import { RECOVER_ANIM_SEC, SHAKE_ANIM_SEC, type RiderAnimInput } from './riderAnimation';
 
 /**
@@ -46,8 +48,6 @@ export interface RiderFrameFeedback {
 
 export interface RiderFrame {
   rot: RiderFrameRotations;
-  /** Riding tail-first (blend past half). */
-  ridingSwitch: boolean;
   /** 0..1 eased switch blend (drives the switch posture). */
   switchBlend: number;
   anim: RiderAnimInput;
@@ -82,9 +82,7 @@ export class RiderPresentation {
     // rider around used to read as riding forward and visibly un-spun every
     // landed 180.
     const hv = Math.hypot(curr.velocity.x, curr.velocity.z);
-    const along =
-      (curr.velocity.x * curr.boardForward.x + curr.velocity.z * curr.boardForward.z) /
-      Math.max(1e-3, hv);
+    const along = travelAlong(curr.velocity, curr.boardForward);
     if (!seated && !curr.onFoot && curr.grounded && hv > 2) {
       if (along < -0.6) this.switchRiding = true;
       else if (along > 0.2) this.switchRiding = false;
@@ -138,7 +136,7 @@ export class RiderPresentation {
       weightFore: input.fore ?? 0,
       roughness: curr.surfaceRoughness,
       switchBlend: this.switchBlend,
-      popCharge: Math.min(1, curr.popChargeSec / 0.45),
+      popCharge: popCharge01(curr.popChargeSec),
       landingGrade: curr.landingGrade,
       jibBalance: curr.jibBalance,
       onJib: curr.jibSec > 0,
@@ -166,7 +164,6 @@ export class RiderPresentation {
 
     return {
       rot: { yawRad, pitchRad, slideYawRad },
-      ridingSwitch: this.switchBlend > 0.5,
       switchBlend: this.switchBlend,
       anim,
       feedback,

@@ -6,6 +6,7 @@ import { RapierPhysicsAdapter } from '../physics/RapierPhysicsAdapter';
 import { Renderer } from '../render/Renderer';
 import { RideAudio } from '../audio/RideAudio';
 import type { Vec3 } from '../simulation/state/Vec3';
+import { travelAlong } from '../simulation/physics/snowboardMath';
 import {
   EdgeChangeDetector,
   crowdProximity,
@@ -589,11 +590,7 @@ export class GameApp {
       this.audio.cheer(on, size * crowd);
     }
 
-    const hv = Math.hypot(player.velocity.x, player.velocity.z);
-    const along =
-      hv > 1e-3
-        ? (player.velocity.x * player.boardForward.x + player.velocity.z * player.boardForward.z) / hv
-        : 1;
+    const along = travelAlong(player.velocity, player.boardForward);
     const liftPath = state.transport.liftId ? this.liftPaths.get(state.transport.liftId) : undefined;
     this.audio.update(
       on,

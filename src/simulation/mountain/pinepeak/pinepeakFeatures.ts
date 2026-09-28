@@ -2,6 +2,7 @@ import type { TrimeshDesc } from '../../../physics/PhysicsWorld';
 import type { Vec3 } from '../../state/Vec3';
 import { wrapPi } from '../../math';
 import type { PinePeakTerrain, PisteProfile } from './pinepeakTerrain';
+import { pisteFrameAt } from './pinepeakTerrain';
 import {
   KICKER_PROFILE_STEP_M,
   type JibDefinition,
@@ -9,6 +10,7 @@ import {
   type KickerDefinition,
   type KickerSize,
 } from '../MountainDefinition';
+import { kickerStation } from '../parkGeometry';
 
 export type { KickerSize } from '../MountainDefinition';
 
@@ -103,12 +105,7 @@ export function placeJibs(terrain: PinePeakTerrain): JibDefinition[] {
     const profile = terrain.pisteProfiles.find((p) => p.id === layout.pisteId);
     if (!profile) continue;
     const { i } = sampleAtFraction(profile, layout.at);
-    const a0 = profile.samples[i - 2]!;
-    const b0 = profile.samples[Math.min(profile.samples.length - 1, i + 2)]!;
-    const len = Math.hypot(b0.x - a0.x, b0.z - a0.z) || 1;
-    const dirX = (b0.x - a0.x) / len;
-    const dirZ = (b0.z - a0.z) / len;
-    const p = profile.samples[i]!;
+    const { p, dirX, dirZ } = pisteFrameAt(profile, i);
     const off = layout.side * profile.halfWidth;
     const ax = p.x - dirZ * off + dirX * JIB_RAMP_M;
     const az = p.z + dirX * off + dirZ * JIB_RAMP_M;
@@ -385,12 +382,7 @@ export function placeKickers(terrain: PinePeakTerrain): Kicker[] {
     const profile = terrain.pisteProfiles.find((p) => p.id === layout.pisteId);
     if (!profile) continue;
     const { i } = sampleAtFraction(profile, layout.at);
-    const a = profile.samples[i - 2]!;
-    const b = profile.samples[Math.min(profile.samples.length - 1, i + 2)]!;
-    const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-    const dirX = (b.x - a.x) / len;
-    const dirZ = (b.z - a.z) / len;
-    const p = profile.samples[i]!;
+    const { p, dirX, dirZ } = pisteFrameAt(profile, i);
     const dims = KICKER_DIMS[layout.size];
     // Its own lane: the inner shoulder's foot stays ≥ PARK_LANE_CLEAR_M off
     // the centreline — the through-line past a jump is always open.
@@ -488,6 +480,9 @@ export function kickerMesh(
   };
   const surfaceAbove = (t: number): number =>
     t <= kicker.length ? rampProfile(t / kicker.length, kicker.height) : jumpProfile(kicker, t - kicker.length);
+  // The landing flares a little wider than the ramp (safer to read).
+  const flare = (t: number): number =>
+    t > kicker.length ? 1 + 0.15 * Math.min(1, (t - kicker.length) / tail) : 1;
   // Row stations along the axis: ramp rows, the back face, then ~1 m rows.
   const stations: number[] = [];
   for (let r = 0; r <= RAMP_ROWS; r++) stations.push((r / RAMP_ROWS) * kicker.length);
@@ -499,9 +494,7 @@ export function kickerMesh(
     const row: number[] = [];
     for (let c = 0; c < JUMP_COLS; c++) {
       const side = -half + (kicker.width * c) / (JUMP_COLS - 1);
-      // The landing flares a little wider than the ramp (safer to read).
-      const flare = t > kicker.length ? 1 + 0.15 * Math.min(1, (t - kicker.length) / tail) : 1;
-      row.push(at(t, side * flare, surfaceAbove));
+      row.push(at(t, side * flare(t), surfaceAbove));
     }
     return row;
   });
@@ -519,8 +512,6 @@ export function kickerMesh(
   // Shoulders: each edge vertex slopes out and down into the snow (about
   // 30°) — park jumps are shaped, not walled, so a rider clipping the side
   // rolls over it instead of hitting a box.
-  const flare = (tt: number): number =>
-    tt > kicker.length ? 1 + 0.15 * Math.min(1, (tt - kicker.length) / tail) : 1;
   stations.forEach((t, r) => {
     if (r === stations.length - 1) return;
     const t1 = stations[r + 1]!;
@@ -565,12 +556,10 @@ export function placeTokens(terrain: PinePeakTerrain, kickers: readonly Kicker[]
     for (let s = 90; s < total - 60; s += 62) {
       const i = samples.findIndex((p) => p.s >= s);
       const p = samples[i]!;
-      const a = samples[Math.max(0, i - 2)]!;
-      const b = samples[Math.min(samples.length - 1, i + 2)]!;
-      const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      const { nx, nz } = pisteFrameAt(profile, i);
       const weave = Math.sin(s / 95) * profile.halfWidth * 0.6;
-      const x = p.x + (-(b.z - a.z) / len) * weave;
-      const z = p.z + ((b.x - a.x) / len) * weave;
+      const x = p.x + nx * weave;
+      const z = p.z + nz * weave;
       // Keep clear of the jumps (ramp through landing).
       if (kickers.some((k) => onJumpFootprint(k, x, z, 6))) continue;
       tokens.push({
@@ -624,11 +613,9 @@ export function placeSafetyNets(terrain: PinePeakTerrain): SafetyNet[] {
           flush();
           continue;
         }
-        const a = s[i - 2]!;
-        const b = s[i + 2]!;
-        const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-        const nx = (-(b.z - a.z) / len) * side;
-        const nz = ((b.x - a.x) / len) * side;
+        const { dirX, dirZ } = pisteFrameAt(profile, i);
+        const nx = -dirZ * side;
+        const nz = dirX * side;
         const edge = profile.halfWidth + 10;
         const drop = p.y - terrain.heightAt(p.x + nx * edge, p.z + nz * edge);
         // Outside of a bend: heading turns AWAY from this side.
@@ -674,10 +661,7 @@ export function netColliders(
 
 /** Is (x, z) over a jump's footprint (ramp foot → landing end), ± `pad` m? */
 export function onJumpFootprint(k: Kicker, x: number, z: number, pad = 0): boolean {
-  const dx = x - k.origin.x;
-  const dz = z - k.origin.z;
-  const along = dx * k.dirX + dz * k.dirZ;
-  const across = Math.abs(-dx * k.dirZ + dz * k.dirX);
+  const st = kickerStation(k, x, z);
   const shoulder = Math.max(k.height, k.deckHeight) * SHOULDER_RUN;
-  return along > -pad && along < k.length + jumpTailM(k) + pad && across < k.width * 0.58 + shoulder + pad;
+  return st.along > -pad && st.along < k.length + jumpTailM(k) + pad && Math.abs(st.across) < k.width * 0.58 + shoulder + pad;
 }

@@ -131,8 +131,7 @@ export class RiderConditionSystem {
     prev: Readonly<PlayerState>,
     curr: PlayerState,
     dtSec: number,
-    forcedFall = false,
-    absorbMs = 0,
+    { forcedFall = false, absorbMs = 0 }: { forcedFall?: boolean; absorbMs?: number } = {},
   ): void {
     curr.conditionSec += dtSec;
 

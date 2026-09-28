@@ -22,6 +22,7 @@ import {
   type SnowboardTuning,
 } from '../tuning/SnowboardTuning';
 import type { ResolvedControls } from '../controls/ControlTypes';
+import { canPop } from './popPolicy';
 
 function wrapDeg(deg: number): number {
   return ((deg + 540) % 360) - 180;
@@ -277,12 +278,4 @@ export class SnowboardPhysicsSystem {
     board.slipAngleDeg = slipAngleDeg;
     board.turnRadius = aApplied > 0.2 ? (horizontalSpeed * horizontalSpeed) / aApplied : 0;
   }
-}
-
-/** Grace after leaving the snow in which a released pop still fires (s). */
-export const POP_COYOTE_SEC = 0.12;
-
-/** Grounded, or only just airborne (a late release off a lip still pops). */
-export function canPop(player: Readonly<PlayerState>, grounded = player.grounded): boolean {
-  return grounded || (player.airtimeSec > 0 && player.airtimeSec < POP_COYOTE_SEC);
 }

@@ -1,3 +1,5 @@
+import type { LandingGrade } from '../../simulation/state/PlayerState';
+
 /**
  * Physics-driven body layer (presentation only) — the part of the rider that
  * the clip library cannot author: how the body RESPONDS to the simulation.
@@ -63,7 +65,7 @@ export interface BodyDynamicsInput {
   /** 0..1 pop load (jump held): the knees sink before the release. */
   popCharge?: number;
   /** Grade of the landing that just happened (read on touchdown). */
-  landingGrade?: 'none' | 'stomped' | 'clean' | 'sketchy' | 'crash';
+  landingGrade?: LandingGrade;
   /** On a jib: balance −1..1 in the BODY frame (+ = toward the toe edge). */
   jibBalance?: number;
   onJib?: boolean;

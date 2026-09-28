@@ -272,7 +272,6 @@ export class Renderer {
     if (pres.rot.yawRad !== 0) this.avatar.object.rotateY(pres.rot.yawRad);
     if (pres.rot.pitchRad !== 0) this.avatar.object.rotateX(pres.rot.pitchRad);
     if (pres.rot.slideYawRad > 0) this.avatar.object.rotateY(pres.rot.slideYawRad);
-    this.avatar.setSwitchRiding(pres.ridingSwitch);
     this.avatar.setAnimState(pres.anim);
     this.avatar.setOnFoot(player.onFoot);
     this.avatar.updateSkinned(frameDeltaSec);
