@@ -26,6 +26,17 @@ export interface MeshTemplate {
   materials: THREE.Material[];
 }
 
+/**
+ * Snowboard rack (tools/blender/board_rack.py): the timber/steel frame is a
+ * normal multi-material template, but the five boards carry their topsheet art
+ * in COLOR_0 — `meshTemplate` strips that, so they travel as their own
+ * geometry and keep the colour attribute.
+ */
+export interface BoardRackTemplate {
+  frame: MeshTemplate;
+  boards: THREE.BufferGeometry;
+}
+
 export interface PinePeakLibrary {
   /** Near-LOD conifer variants (vertex-coloured, share the forest material). */
   pines: THREE.BufferGeometry[];
@@ -38,6 +49,8 @@ export interface PinePeakLibrary {
   bullwheel: MeshTemplate;
   /** Village building types (repainted per building by material name). */
   buildings: Map<BuildingType, TemplatePart[]>;
+  /** Snowboard rack (null with an older library GLB). */
+  boardRack: BoardRackTemplate | null;
   /** Mountain-language props (P21); null when the park GLB is absent. */
   park: ParkLibrary | null;
   dispose(): void;
@@ -62,7 +75,7 @@ function collect(
 }
 
 /** Vertex-coloured, non-indexed, UV-less: mergeable with the procedural pines. */
-function pineGeometry(root: THREE.Object3D, name: string): THREE.BufferGeometry {
+function vertexColorGeometry(root: THREE.Object3D, name: string): THREE.BufferGeometry {
   const parts = collect(root, name).map(({ geometry }) => {
     const g = geometry.index ? geometry.toNonIndexed() : geometry;
     if (g !== geometry) geometry.dispose();
@@ -102,13 +115,19 @@ export function extractPinePeakLibrary(
   root: THREE.Object3D,
   park: ParkLibrary | null = null,
 ): PinePeakLibrary {
-  const pines = [pineGeometry(root, 'PINE_A'), pineGeometry(root, 'PINE_B')];
-  const pineFar = pineGeometry(root, 'PINE_FAR');
-  const pineMid = root.getObjectByName('PINE_MID') ? pineGeometry(root, 'PINE_MID') : null;
+  const pines = [vertexColorGeometry(root, 'PINE_A'), vertexColorGeometry(root, 'PINE_B')];
+  const pineFar = vertexColorGeometry(root, 'PINE_FAR');
+  const pineMid = root.getObjectByName('PINE_MID') ? vertexColorGeometry(root, 'PINE_MID') : null;
   const chair = meshTemplate(root, 'LIFT_CHAIR');
   const towerHead = meshTemplate(root, 'LIFT_TOWER_HEAD');
   const terminal = meshTemplate(root, 'LIFT_TERMINAL');
   const bullwheel = meshTemplate(root, 'LIFT_BULLWHEEL');
+  const boardRack = root.getObjectByName('BOARD_RACK_frame')
+    ? {
+        frame: meshTemplate(root, 'BOARD_RACK_frame'),
+        boards: vertexColorGeometry(root, 'BOARD_RACK_boards'),
+      }
+    : null;
   const buildings = new Map<BuildingType, TemplatePart[]>();
   for (const type of BUILDINGS) {
     if (!root.getObjectByName(`BLD_${type}`)) continue; // older library GLB
@@ -136,6 +155,7 @@ export function extractPinePeakLibrary(
     terminal,
     bullwheel,
     buildings,
+    boardRack,
     park,
     dispose() {
       park?.dispose();
@@ -145,6 +165,11 @@ export function extractPinePeakLibrary(
       for (const t of [chair, towerHead, terminal, bullwheel]) {
         t.geometry.dispose();
         for (const m of t.materials) m.dispose();
+      }
+      if (boardRack) {
+        boardRack.frame.geometry.dispose();
+        for (const m of boardRack.frame.materials) m.dispose();
+        boardRack.boards.dispose();
       }
     },
   };
