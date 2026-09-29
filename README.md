@@ -1,46 +1,37 @@
-# PinePeak
+# Snowdown · PinePeak
 
 Jogo 3D de snowboard para navegador, ambientado no PinePeak Mountain Resort.
-O projeto usa TypeScript, Vite, Three.js e Rapier. O mundo é gerado a partir
-de `src/simulation/mountain/pinepeak/`; os modelos Blender complementam a
-geometria procedural.
+São cinco pistas, três teleféricos, corridas cronometradas, truques, parque e
+flocos colecionáveis. O jogo usa TypeScript, Vite, Three.js e Rapier.
 
-## Rodar
+## Começar
 
 ```bash
 npm ci
 npm run dev
 ```
 
-Abra o endereço exibido pelo Vite. `npm run build` gera `dist/` e
-`npm run preview` serve esse build. Os assets em `public/assets/characters/`
-e `public/assets/pinepeak/` são necessários para o visual completo; o jogo
-tem alternativas procedurais para falhas de carregamento.
+Abra o endereço mostrado pelo Vite. Escolha **Simple** (`1`) ou **Pro** (`2`)
+no menu. O seletor Regular/Goofy define o pé da frente; `G` alterna a escolha
+no menu. `#simple` e `#pro` iniciam diretamente no modo correspondente.
 
-## Jogar
+| Ação                                      | Teclado       |
+| ----------------------------------------- | ------------- |
+| Direção e giro no ar                      | `A` / `D`     |
+| Peso na prancha                           | `W` / `S`     |
+| Heel/toe edge                             | `Q` / `E`     |
+| Pop                                       | `Espaço`      |
+| Frear                                     | `Shift`       |
+| Agachar ou agarrar no ar                  | `C` ou `Ctrl` |
+| Remar; segurar para andar a pé            | `V`           |
+| Embarcar no teleférico                    | `F`           |
+| Acelerar ou pular o trajeto do teleférico | `G` / `H`     |
+| Mapa de pistas                            | `M`           |
 
-Escolha Simple ou Pro no menu. `#simple` e `#pro` iniciam diretamente no modo
-correspondente. Há cinco pistas, três teleféricos, corridas cronometradas,
-truques, flocos colecionáveis e um mapa de pistas.
+Também há suporte a gamepad. Veja [gameplay e controles](docs/GAMEPLAY.md)
+para os modos, as pistas, truques e o ciclo de corrida.
 
-| Ação                                      | Tecla                |
-| ----------------------------------------- | -------------------- |
-| Direção                                   | `A` / `D`            |
-| Peso e giro no ar                         | `W` / `S`, `A` / `D` |
-| Borda da prancha                          | `Q` / `E`            |
-| Pular                                     | `Espaço`             |
-| Frear                                     | `Shift`              |
-| Agarrar no ar                             | `C` ou `Ctrl`        |
-| Remar; segurar para andar a pé            | `V`                  |
-| Embarcar no teleférico                    | `F`                  |
-| Acelerar ou pular o trajeto do teleférico | `G` / `H`            |
-| Mapa                                      | `M`                  |
-| Hora do dia                               | `T`                  |
-
-Há suporte a gamepad. `#low` reduz a qualidade visual em máquinas mais
-lentas. `F3`, `F4` e `F9` oferecem diagnósticos para desenvolvimento.
-
-## Desenvolvimento
+## Trabalhar no projeto
 
 ```bash
 npm run typecheck
@@ -49,10 +40,7 @@ npm test
 npm run build
 ```
 
-Os testes de física usam algumas montanhas sintéticas e uma graybox como
-fixtures locais. Elas não são selecionáveis no jogo. Consulte
-[a arquitetura](docs/ARCHITECTURE.md) para localizar o código principal.
-
-As fontes Blender usadas pelo PinePeak ficam em `assets/characters/` e
-`assets/pinepeak/`. Os scripts correspondentes ficam em `tools/blender/`.
-Os arquivos GLB distribuídos ficam em `public/assets/`.
+`npm run preview` serve o build gerado em `dist/`. Consulte
+[arquitetura](docs/ARCHITECTURE.md) para o fluxo de dados e
+[desenvolvimento e assets](docs/DEVELOPMENT.md) para testes, diagnósticos,
+Blender e ferramentas de inspeção do PinePeak.
