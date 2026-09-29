@@ -2,18 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { runScenario, constantInput } from './Scenario';
 import type { ScenarioDefinition } from './Scenario';
 import { constantSlopeScenario } from './definitions';
-import { createBootstrapArena } from '../systems/WorldSetup';
-import { detectJTurns } from '../analysis/JTurnDetector';
-import { RapierPhysicsAdapter } from '../../physics/RapierPhysicsAdapter';
-import { GRAVITY } from '../config';
+import { createBootstrapArena } from '../../src/simulation/systems/WorldSetup';
+import { detectJTurns } from '../../src/simulation/analysis/JTurnDetector';
+import { RapierPhysicsAdapter } from '../../src/physics/RapierPhysicsAdapter';
+import { GRAVITY } from '../../src/simulation/config';
 import {
   DEFAULT_TUNING,
   classifyEdgeState,
   SURFACES,
   type SnowboardTuning,
-} from '../tuning/SnowboardTuning';
-import { TelemetryRecorder, type TelemetrySample } from '../telemetry/TelemetryRecorder';
-import type { WorldSetup } from '../Simulation';
+} from '../../src/simulation/tuning/SnowboardTuning';
+import {
+  TelemetryRecorder,
+  type TelemetrySample,
+} from '../../src/simulation/telemetry/TelemetryRecorder';
+import type { WorldSetup } from '../../src/simulation/Simulation';
 
 async function runWithRapier(
   definition: ScenarioDefinition,

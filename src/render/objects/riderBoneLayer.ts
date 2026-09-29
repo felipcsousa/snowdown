@@ -28,8 +28,20 @@ export interface RiderBones {
 }
 
 const BONE_NAMES = [
-  'Hip', 'Waist', 'Spine01', 'Spine02', 'NeckTwist01', 'Head', 'L_Upperarm', 'R_Upperarm',
-  'L_Thigh', 'L_Calf', 'L_Foot', 'R_Thigh', 'R_Calf', 'R_Foot',
+  'Hip',
+  'Waist',
+  'Spine01',
+  'Spine02',
+  'NeckTwist01',
+  'Head',
+  'L_Upperarm',
+  'R_Upperarm',
+  'L_Thigh',
+  'L_Calf',
+  'L_Foot',
+  'R_Thigh',
+  'R_Calf',
+  'R_Foot',
 ] as const;
 
 /** Upper-body share of the spine layer per bone (Waist → Spine02). */
@@ -57,9 +69,14 @@ const AXIS_Y = new THREE.Vector3(0, 1, 0);
 const AXIS_Z = new THREE.Vector3(0, 0, 1);
 
 /** Rotation of `node` in the rider's model space (the GLB scene root). */
-function modelQuat(node: THREE.Object3D, root: THREE.Object3D, out: THREE.Quaternion): THREE.Quaternion {
+function modelQuat(
+  node: THREE.Object3D,
+  root: THREE.Object3D,
+  out: THREE.Quaternion,
+): THREE.Quaternion {
   out.identity();
-  for (let n: THREE.Object3D | null = node; n && n !== root; n = n.parent) out.premultiply(n.quaternion);
+  for (let n: THREE.Object3D | null = node; n && n !== root; n = n.parent)
+    out.premultiply(n.quaternion);
   return out;
 }
 

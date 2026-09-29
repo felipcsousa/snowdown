@@ -63,10 +63,10 @@ export class RiderMorphPose {
       for (let i = 0; i < position.count; i++) {
         v.fromBufferAttribute(position, i).applyMatrix4(toRoot);
         const h = Math.max(0, (v.y - feetY) / Math.max(height, 1e-4));
-        const lower = THREE.MathUtils.smoothstep(h, 0.12, 0.50);
-        const upper = THREE.MathUtils.smoothstep(h, 0.50, 0.88);
+        const lower = THREE.MathUtils.smoothstep(h, 0.12, 0.5);
+        const upper = THREE.MathUtils.smoothstep(h, 0.5, 0.88);
         // Knee goes forward, hip sits back, chest recovers over the board.
-        const knee = Math.sin(Math.PI * THREE.MathUtils.clamp((h - 0.12) / 0.40, 0, 1));
+        const knee = Math.sin(Math.PI * THREE.MathUtils.clamp((h - 0.12) / 0.4, 0, 1));
         const flex = height * (0.095 * knee - 0.055 * lower + 0.065 * upper);
         warped.copy(v);
         warped.x += chestX * flex;
@@ -93,17 +93,13 @@ export class RiderMorphPose {
       // list the same length (three.js requires 1:1 counts).
       const glbPoses = geometry.morphAttributes.position ?? [];
       const glbNormals = geometry.morphAttributes.normal ?? [];
-      const zeroNormal = new THREE.Float32BufferAttribute(
-        new Float32Array(position.count * 3), 3,
-      );
+      const zeroNormal = new THREE.Float32BufferAttribute(new Float32Array(position.count * 3), 3);
       geometry.morphAttributes.position = [
         new THREE.Float32BufferAttribute(crouch, 3),
         new THREE.Float32BufferAttribute(lean, 3),
         ...glbPoses,
       ];
-      geometry.morphAttributes.normal = [
-        zeroNormal.clone(), zeroNormal.clone(), ...glbNormals,
-      ];
+      geometry.morphAttributes.normal = [zeroNormal.clone(), zeroNormal.clone(), ...glbNormals];
       child.updateMorphTargets();
       if (child.morphTargetInfluences) {
         while (this.influences.length < child.morphTargetInfluences.length) {
@@ -115,7 +111,9 @@ export class RiderMorphPose {
       const dict = child.morphTargetDictionary;
       if (dict) {
         for (const [pose, key] of [
-          ['carve', 'pose_carve'], ['brake', 'pose_brake'], ['skate', 'pose_skate'],
+          ['carve', 'pose_carve'],
+          ['brake', 'pose_brake'],
+          ['skate', 'pose_skate'],
         ] as const) {
           if (dict[key] !== undefined) this.poseIndices[pose] = dict[key];
         }
@@ -143,12 +141,14 @@ export class RiderMorphPose {
     const authority = grounded ? THREE.MathUtils.clamp(controlAuthority, 0, 1) : 0;
     // r42: deeper base tuck and faster edge ramp — the reference rider is
     // visibly crouched the whole descent, not only at peak edge.
-    this.influences[0] = authority * (0.22 + motion * (0.30 + edge * 0.55 + load * 0.30));
+    this.influences[0] = authority * (0.22 + motion * (0.3 + edge * 0.55 + load * 0.3));
     this.influences[1] = -Math.sign(leanRad) * edge * motion * authority * (0.65 + load * 0.35);
 
     // --- GLB-authored pose morphs (carve tuck / brake crouch / skate push) ---
-    const hasPoses = this.poseIndices.carve !== undefined
-      || this.poseIndices.brake !== undefined || this.poseIndices.skate !== undefined;
+    const hasPoses =
+      this.poseIndices.carve !== undefined ||
+      this.poseIndices.brake !== undefined ||
+      this.poseIndices.skate !== undefined;
     if (!hasPoses) return;
     const now = performance.now();
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastPoseMs) / 1000));
@@ -159,16 +159,25 @@ export class RiderMorphPose {
       this.poseValues.carve,
       authority * Math.min(1, Math.abs(leanRad) / 0.45) * Math.min(1, speed / 10),
     );
-    this.poseValues.brake = smooth(this.poseValues.brake, authority * Math.min(1, drive?.brake ?? 0));
-    this.poseValues.skate = smooth(this.poseValues.skate, authority * Math.min(1, drive?.skate ?? 0));
+    this.poseValues.brake = smooth(
+      this.poseValues.brake,
+      authority * Math.min(1, drive?.brake ?? 0),
+    );
+    this.poseValues.skate = smooth(
+      this.poseValues.skate,
+      authority * Math.min(1, drive?.skate ?? 0),
+    );
     if (this.poseIndices.carve !== undefined) {
-      this.influences[this.poseIndices.carve] = this.poseValues.carve * RiderMorphPose.POSE_MORPH_STRENGTH;
+      this.influences[this.poseIndices.carve] =
+        this.poseValues.carve * RiderMorphPose.POSE_MORPH_STRENGTH;
     }
     if (this.poseIndices.brake !== undefined) {
-      this.influences[this.poseIndices.brake] = this.poseValues.brake * RiderMorphPose.POSE_MORPH_STRENGTH;
+      this.influences[this.poseIndices.brake] =
+        this.poseValues.brake * RiderMorphPose.POSE_MORPH_STRENGTH;
     }
     if (this.poseIndices.skate !== undefined) {
-      this.influences[this.poseIndices.skate] = this.poseValues.skate * RiderMorphPose.POSE_MORPH_STRENGTH;
+      this.influences[this.poseIndices.skate] =
+        this.poseValues.skate * RiderMorphPose.POSE_MORPH_STRENGTH;
     }
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildGrayboxMountain, grayboxBaseHeight } from './grayboxMountain';
-import { terrainHeightAt } from '../TerrainGrid';
+import { terrainHeightAt } from '../../../src/simulation/mountain/TerrainGrid';
 
 // Coarse grid: enough resolution for corridor/height sanity, fast to bake.
 const runtime = buildGrayboxMountain({ cellSize: 10 });

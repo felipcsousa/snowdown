@@ -30,8 +30,8 @@ export function createBootstrapArena(
       shape: { kind: 'cuboid', halfExtents: GROUND.halfExtents },
       position: GROUND.position,
       rotation: options.ground?.rotation,
-      // Friction belongs to our snowboard layer, not to Rapier materials
-      // (docs/PHYSICS.md). Rapier's default combine rule is Average, so any
+      // Friction belongs to our snowboard layer, not to Rapier materials.
+      // Rapier's default combine rule is Average, so any
       // nonzero value here would secretly create grip and hold slopes.
       friction: 0,
     });

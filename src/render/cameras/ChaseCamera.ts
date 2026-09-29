@@ -1,7 +1,14 @@
 import * as THREE from 'three';
 import type { Vec3 } from '../../simulation/state/Vec3';
 import { lerpAngle } from '../../simulation/state/interpolation';
-import { CAMERA_TUNING, FOV_FRAMING_SCALE, fovCurveKmh, rollTargetDeg, springStep, type CameraFraming } from './cameraTuning';
+import {
+  CAMERA_TUNING,
+  FOV_FRAMING_SCALE,
+  fovCurveKmh,
+  rollTargetDeg,
+  springStep,
+  type CameraFraming,
+} from './cameraTuning';
 
 /** Per-frame camera inputs, all read from the current simulation state. */
 export interface CameraFrameInput {
@@ -156,7 +163,8 @@ export class ChaseCamera {
         Math.cos(walkHeading - this.footHeading),
       );
       const away = Math.max(0, Math.cos(diff));
-      this.footHeading += diff * Math.min(1, dt * FOOT_FOLLOW_RATE * away * Math.min(1, horizSpeed / 1.7));
+      this.footHeading +=
+        diff * Math.min(1, dt * FOOT_FOLLOW_RATE * away * Math.min(1, horizSpeed / 1.7));
     }
     if (!Number.isNaN(this.footHeading)) {
       heading = lerpAngle(heading, this.footHeading, this.footBlend);
@@ -262,7 +270,11 @@ export class ChaseCamera {
     if (probe) {
       const down: Vec3 = { x: 0, y: -1, z: 0 };
       const above = 60;
-      const camGround = probe({ x: this.pos.x, y: this.pos.y + above, z: this.pos.z }, down, above + 40);
+      const camGround = probe(
+        { x: this.pos.x, y: this.pos.y + above, z: this.pos.z },
+        down,
+        above + 40,
+      );
       if (camGround !== null) {
         const camGroundY = this.pos.y + above - camGround + t.groundClearance;
         if (this.pos.y < camGroundY) {
@@ -328,9 +340,11 @@ export class ChaseCamera {
     // chattering over corduroy) — deterministic sines on the frame clock.
     this.buzzTime += dt;
     const buzz = input.grounded && !onLift ? smoothstep(speed, 14, 30) * 0.014 : 0;
-    const shakeX = Math.sin(this.shakeTime * 220) * this.shakeAmp * 0.5 + Math.sin(this.buzzTime * 71) * buzz;
+    const shakeX =
+      Math.sin(this.shakeTime * 220) * this.shakeAmp * 0.5 + Math.sin(this.buzzTime * 71) * buzz;
     const shakeZ =
-      Math.sin(this.shakeTime * 187 + 1.3) * this.shakeAmp * 0.5 + Math.sin(this.buzzTime * 53 + 0.7) * buzz;
+      Math.sin(this.shakeTime * 187 + 1.3) * this.shakeAmp * 0.5 +
+      Math.sin(this.buzzTime * 53 + 0.7) * buzz;
     // Rendered position = spring state + lead (output-only lag cancel).
     this.camera.position.set(
       this.pos.x + leadX + shakeX,

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { RapierPhysicsAdapter } from './RapierPhysicsAdapter';
 import { createTerrainGrid, terrainHeightAt } from '../simulation/mountain/TerrainGrid';
 import { DOWN, GRAVITY } from '../simulation/config';
-import { buildGrayboxMountain } from '../simulation/mountain/graybox/grayboxMountain';
+import { buildGrayboxMountain } from '../../tests/fixtures/graybox/grayboxMountain';
 
 /**
  * Contrato do terreno: o collider criado por createTerrainCollider e o

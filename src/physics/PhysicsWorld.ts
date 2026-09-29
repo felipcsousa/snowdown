@@ -81,7 +81,7 @@ export interface TrimeshDesc {
  * Port for the physics engine. The simulation depends on this interface only:
  * Rapier stays swappable and tests can run against a stub. Rapier owns
  * gravity, integration, collisions and spatial queries; our layer owns
- * snowboard-specific forces (docs/PHYSICS.md).
+ * snowboard-specific forces.
  */
 export interface PhysicsWorld {
   readonly name: string;

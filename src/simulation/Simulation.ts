@@ -44,12 +44,7 @@ export type WorldSetup = (physics: PhysicsWorld) => ArenaHandles;
  * rendered frames group simulation ticks (P12.1 A).
  */
 export type DiscreteEventKind =
-  | 'jump'
-  | 'jumpRelease'
-  | 'skate'
-  | 'interact'
-  | 'liftSpeed'
-  | 'liftSkip';
+  'jump' | 'jumpRelease' | 'skate' | 'interact' | 'liftSpeed' | 'liftSkip';
 
 export interface DiscreteEvent {
   kind: DiscreteEventKind;
@@ -89,8 +84,8 @@ export interface SimulationOptions {
   /**
    * Mountain semantics (P7): pistes/lifts/regions/spawns over ONE world.
    * Absent → all mountain systems stay inert (bootstrap arenas, scenarios).
-   * Swapping the graybox for another mountain never touches the systems —
-   * they consume only this definition (docs/MOUNTAIN_SYSTEM.md).
+   * The systems consume only this definition, never PinePeak-specific data
+   * (docs/ARCHITECTURE.md).
    */
   mountain?: MountainDefinition;
 }
@@ -102,7 +97,7 @@ export interface SimulationOptions {
  *
  * Per tick: snowboard physics (velocity shaping) → physics integrate →
  * ground probe → mountain systems (piste tracking, run, lift) → state
- * readback. See docs/PHYSICS.md and docs/MOUNTAIN_SYSTEM.md.
+ * readback. See docs/ARCHITECTURE.md.
  */
 export class Simulation {
   readonly fixedDt: number;
@@ -369,10 +364,7 @@ export class Simulation {
     // NaN guard (contagion containment): a single non-finite readback would
     // poison every later tick, so a bad pose keeps the previous tick's
     // position and the body velocity is force-zeroed.
-    const pos = sanitizeVec3(
-      this.physics.getTranslation(this.playerHandle),
-      curr.player.position,
-    );
+    const pos = sanitizeVec3(this.physics.getTranslation(this.playerHandle), curr.player.position);
     const rawVel = this.physics.getLinvel(this.playerHandle);
     const vel = sanitizeVec3(rawVel, { x: 0, y: 0, z: 0 });
     if (!isFiniteVec3(rawVel)) this.physics.setLinvel(this.playerHandle, vel);

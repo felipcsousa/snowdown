@@ -6,7 +6,7 @@ import type { GroundProbeSystem } from './GroundProbeSystem';
 import { isFiniteVec3 } from '../state/Vec3';
 
 /**
- * Conservative contact retention over rollers (P8, docs/PHYSICS.md). Generic
+ * Conservative contact retention over rollers (P8). Generic
  * terrain must not act as a jump sequence: right after a grounded tick, if
  * the probe just lost the surface but the body is within a small clearance
  * and not rising off it, the contact is reattached instead of classifying

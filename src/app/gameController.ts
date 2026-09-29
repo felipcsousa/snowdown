@@ -13,7 +13,7 @@ import { GameHud } from '../ui/GameHud';
 import { TrailMapOverlay, type TrailMapLegend } from '../ui/TrailMapOverlay';
 import { buildGameHudModel } from '../ui/gameHudModel';
 import type { Renderer } from '../render/Renderer';
-import type { MountainBundle } from './mountainBundle';
+import type { PinePeakBundle } from './pinepeakBundle';
 
 /** Best run times per piste, persisted in the browser (best effort). */
 function localRecordStore(): RecordStore {
@@ -44,7 +44,7 @@ export interface GameControllerDeps {
   renderer: Renderer;
   /** Game content of the active mountain; undefined on fixture worlds
    *  (the session still runs — unscored — so tricks/toasts keep working). */
-  content: MountainBundle['game'];
+  content: PinePeakBundle['game'];
   /** Rider's front foot (names frontside/backside spins). */
   stance?: RiderStance;
 }
@@ -60,7 +60,7 @@ export class GameController {
   private readonly session: GameSession;
   private readonly records: RecordStore;
   private readonly trailMap: TrailMapOverlay | null = null;
-  private readonly content: MountainBundle['game'];
+  private readonly content: PinePeakBundle['game'];
   private readonly definition: MountainDefinition;
   private readonly renderer: Renderer;
   /** Legend rows for lifts don't change: computed once from the definition. */

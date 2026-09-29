@@ -4,9 +4,10 @@ import type { AssetLoadAdapters, LoadedAsset } from './AssetManager';
 import { characterManifest } from './AssetManifest';
 
 /** GLB loader falso por URL: registra chamadas e decide sucesso/falha. */
-function stubAdapters(
-  behavior: (url: string) => Promise<LoadedAsset>,
-): { adapters: AssetLoadAdapters; calls: string[] } {
+function stubAdapters(behavior: (url: string) => Promise<LoadedAsset>): {
+  adapters: AssetLoadAdapters;
+  calls: string[];
+} {
   const calls: string[] = [];
   const adapters: AssetLoadAdapters = {
     loadGlb: (url) => {
@@ -70,9 +71,8 @@ describe('loadCharacterByPriority (P12.1 D)', () => {
       throw new Error('net down');
     });
     const warnings: string[] = [];
-    const attach = await loadCharacterByPriority(
-      characterAssetManager(adapters),
-      (message) => warnings.push(message),
+    const attach = await loadCharacterByPriority(characterAssetManager(adapters), (message) =>
+      warnings.push(message),
     );
 
     expect(attach).toBeNull();

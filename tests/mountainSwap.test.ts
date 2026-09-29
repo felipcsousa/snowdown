@@ -12,7 +12,7 @@ import type { PlayerState } from '../src/simulation/state/PlayerState';
 
 /**
  * Critério arquitetural P7 §32: os sistemas consomem QUALQUER
- * MountainDefinition — trocar a graybox por outra montanha (ex.: El Colorado)
+ * MountainDefinition — trocar a montanha (PinePeak, graybox ou sintética)
  * não pode exigir mudança em PisteTracking/Run/Lift/Session. O mesmo script
  * data-driven roda em duas montanhas com geometrias/ids diferentes e produz
  * as MESMAS transições estruturais.

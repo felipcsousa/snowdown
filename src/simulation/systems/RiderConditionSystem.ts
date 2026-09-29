@@ -213,4 +213,3 @@ export class RiderConditionSystem {
     this.physics.setLinvel(this.body, player.velocity);
   }
 }
-

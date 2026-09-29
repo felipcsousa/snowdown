@@ -1,8 +1,8 @@
 import type { ScenarioDefinition } from './Scenario';
 import { constantInput } from './Scenario';
-import { createBootstrapArena } from '../systems/WorldSetup';
-import { createGrayboxTrack } from '../systems/GrayboxTrack';
-import { quatFromAxisAngle } from '../../physics/PhysicsWorld';
+import { createBootstrapArena } from '../../src/simulation/systems/WorldSetup';
+import { createGrayboxTrack } from '../fixtures/GrayboxTrack';
+import { quatFromAxisAngle } from '../../src/physics/PhysicsWorld';
 
 export interface FlatGroundOptions {
   ticks?: number;

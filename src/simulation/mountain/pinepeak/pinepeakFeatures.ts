@@ -36,9 +36,36 @@ interface KickerDims {
 }
 
 const KICKER_DIMS: Record<KickerSize, KickerDims> = {
-  S: { length: 7, width: 7, height: 1.3, deckHeight: 0.9, deckLength: 4, landingLength: 12, designSpeedMs: 11, approachM: 45 },
-  M: { length: 10, width: 9, height: 2.1, deckHeight: 1.5, deckLength: 7, landingLength: 16, designSpeedMs: 13, approachM: 60 },
-  L: { length: 13, width: 10, height: 3.0, deckHeight: 2.2, deckLength: 10, landingLength: 20, designSpeedMs: 15, approachM: 80 },
+  S: {
+    length: 7,
+    width: 7,
+    height: 1.3,
+    deckHeight: 0.9,
+    deckLength: 4,
+    landingLength: 12,
+    designSpeedMs: 11,
+    approachM: 45,
+  },
+  M: {
+    length: 10,
+    width: 9,
+    height: 2.1,
+    deckHeight: 1.5,
+    deckLength: 7,
+    landingLength: 16,
+    designSpeedMs: 13,
+    approachM: 60,
+  },
+  L: {
+    length: 13,
+    width: 10,
+    height: 3.0,
+    deckHeight: 2.2,
+    deckLength: 10,
+    landingLength: 20,
+    designSpeedMs: 15,
+    approachM: 80,
+  },
 };
 
 /** Open lane (m) between the centreline and a jump's inner shoulder. */
@@ -226,7 +253,8 @@ export function jumpProfile(
     return a + (k.profile[i + 1]! - a) * (f - i);
   }
   if (d < LIP_BACK_M) return k.height + (k.deckHeight - k.height) * (d / LIP_BACK_M);
-  const land = (u: number): number => k.deckHeight * 0.5 * (1 + Math.cos(Math.PI * Math.min(1, Math.max(0, u))));
+  const land = (u: number): number =>
+    k.deckHeight * 0.5 * (1 + Math.cos(Math.PI * Math.min(1, Math.max(0, u))));
   const u = (d - k.deckLength) / k.landingLength;
   if (d < k.deckLength - KNUCKLE_M) return k.deckHeight;
   if (d > k.deckLength + KNUCKLE_M) return land(u);
@@ -255,7 +283,10 @@ function sampleAtFraction(profile: PisteProfile, at: number): { i: number; s: nu
  * hard-landing check reads.
  */
 export function flight(
-  k: Pick<Kicker, 'lip' | 'dirX' | 'dirZ' | 'length' | 'height' | 'deckHeight' | 'deckLength' | 'landingLength'>,
+  k: Pick<
+    Kicker,
+    'lip' | 'dirX' | 'dirZ' | 'length' | 'height' | 'deckHeight' | 'deckLength' | 'landingLength'
+  >,
   heightAt: (x: number, z: number) => number,
   speedMs: number,
   popMs: number,
@@ -325,7 +356,11 @@ function trajectoryAbove(
  * come down earlier on the steep face (or on the knuckle), faster ones later
  * on the easing transition, harder.
  */
-function shapeLanding(k: Kicker, heightAt: (x: number, z: number) => number, speedMs: number): void {
+function shapeLanding(
+  k: Kicker,
+  heightAt: (x: number, z: number) => number,
+  speedMs: number,
+): void {
   const step = KICKER_PROFILE_STEP_M;
   const n = Math.ceil(90 / step);
   const traj = trajectoryAbove(k, heightAt, speedMs, DESIGN_POP_MS, n);
@@ -347,7 +382,8 @@ function shapeLanding(k: Kicker, heightAt: (x: number, z: number) => number, spe
   }
   // Right past the lip the table stays under the lip (the back face).
   const back = Math.round(LIP_BACK_M / step);
-  for (let i = 0; i <= back && i < profile.length; i++) profile[i] = Math.min(profile[i]!, k.height);
+  for (let i = 0; i <= back && i < profile.length; i++)
+    profile[i] = Math.min(profile[i]!, k.height);
   // Past the target: Hermite ease from (hTarget, flight slope) to the snow.
   const slope = (traj[target]! - traj[target - 1]!) / step; // < 0
   const easeLen = Math.max(6, (2.2 * hTarget) / Math.max(0.05, -slope));
@@ -363,7 +399,8 @@ function shapeLanding(k: Kicker, heightAt: (x: number, z: number) => number, spe
   // catches riders); before it, it rises gently under the flight.
   let crest = 0;
   for (let i = 1; i < profile.length; i++) if (profile[i]! > profile[crest]!) crest = i;
-  for (let i = crest + 1; i < profile.length; i++) profile[i] = Math.min(profile[i]!, profile[i - 1]!);
+  for (let i = crest + 1; i < profile.length; i++)
+    profile[i] = Math.min(profile[i]!, profile[i - 1]!);
   const smooth = profile.slice();
   for (let i = back + 1; i < profile.length - 1; i++) {
     smooth[i] = (profile[i - 1]! + profile[i]! * 2 + profile[i + 1]!) / 4;
@@ -435,9 +472,18 @@ export function placeKickers(terrain: PinePeakTerrain): Kicker[] {
     // Sweet spot: from the slow end of the speed band (clear of the knuckle)
     // to the fastest flight that still lands comfortably under the
     // hard-landing threshold.
-    const slow = flightDistance(k, terrain.heightAt, dims.designSpeedMs - SWEET_BAND_MS, DESIGN_POP_MS);
+    const slow = flightDistance(
+      k,
+      terrain.heightAt,
+      dims.designSpeedMs - SWEET_BAND_MS,
+      DESIGN_POP_MS,
+    );
     let fast = slow;
-    for (let v = dims.designSpeedMs - SWEET_BAND_MS; v <= dims.designSpeedMs + SWEET_BAND_MS; v += 0.25) {
+    for (
+      let v = dims.designSpeedMs - SWEET_BAND_MS;
+      v <= dims.designSpeedMs + SWEET_BAND_MS;
+      v += 0.25
+    ) {
       const f = flight(k, terrain.heightAt, v, DESIGN_POP_MS);
       if (f.impactMs > SAFE_IMPACT_MS) break;
       fast = f.distanceM;
@@ -479,7 +525,9 @@ export function kickerMesh(
     return positions.length / 3 - 1;
   };
   const surfaceAbove = (t: number): number =>
-    t <= kicker.length ? rampProfile(t / kicker.length, kicker.height) : jumpProfile(kicker, t - kicker.length);
+    t <= kicker.length
+      ? rampProfile(t / kicker.length, kicker.height)
+      : jumpProfile(kicker, t - kicker.length);
   // The landing flares a little wider than the ramp (safer to read).
   const flare = (t: number): number =>
     t > kicker.length ? 1 + 0.15 * Math.min(1, (t - kicker.length) / tail) : 1;
@@ -489,7 +537,8 @@ export function kickerMesh(
   stations.push(kicker.length + LIP_BACK_M);
   const tail = jumpTailM(kicker);
   const n = Math.ceil((tail - LIP_BACK_M) / 1.1);
-  for (let r = 1; r <= n; r++) stations.push(kicker.length + LIP_BACK_M + ((tail - LIP_BACK_M) * r) / n);
+  for (let r = 1; r <= n; r++)
+    stations.push(kicker.length + LIP_BACK_M + ((tail - LIP_BACK_M) * r) / n);
   const rows: number[][] = stations.map((t) => {
     const row: number[] = [];
     for (let c = 0; c < JUMP_COLS; c++) {
@@ -521,7 +570,8 @@ export function kickerMesh(
     ] as const) {
       const a = rows[r]![c]!;
       const b = rows[r + 1]![c]!;
-      const out = (tt: number): number => sideSign * (half * flare(tt) + surfaceAbove(tt) * SHOULDER_RUN);
+      const out = (tt: number): number =>
+        sideSign * (half * flare(tt) + surfaceAbove(tt) * SHOULDER_RUN);
       const g0 = at(t, out(t), () => -0.25);
       const g1 = at(t1, out(t1), () => -0.25);
       if (sideSign < 0) indices.push(a, g0, b, b, g0, g1);
@@ -621,9 +671,7 @@ export function placeSafetyNets(terrain: PinePeakTerrain): SafetyNet[] {
         // Outside of a bend: heading turns AWAY from this side.
         const c = s[Math.max(0, i - 6)]!;
         const d = s[Math.min(s.length - 1, i + 6)]!;
-        const turn = wrapPi(
-          Math.atan2(d.x - p.x, d.z - p.z) - Math.atan2(p.x - c.x, p.z - c.z),
-        );
+        const turn = wrapPi(Math.atan2(d.x - p.x, d.z - p.z) - Math.atan2(p.x - c.x, p.z - c.z));
         const outside = side === 1 ? turn > 0.24 : turn < -0.24;
         if (drop > 2.2 || outside) {
           const o = profile.halfWidth + 3;
@@ -663,5 +711,9 @@ export function netColliders(
 export function onJumpFootprint(k: Kicker, x: number, z: number, pad = 0): boolean {
   const st = kickerStation(k, x, z);
   const shoulder = Math.max(k.height, k.deckHeight) * SHOULDER_RUN;
-  return st.along > -pad && st.along < k.length + jumpTailM(k) + pad && Math.abs(st.across) < k.width * 0.58 + shoulder + pad;
+  return (
+    st.along > -pad &&
+    st.along < k.length + jumpTailM(k) + pad &&
+    Math.abs(st.across) < k.width * 0.58 + shoulder + pad
+  );
 }

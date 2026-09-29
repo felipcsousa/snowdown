@@ -6,10 +6,10 @@ import {
   freeFallScenario,
   landingScenario,
 } from './definitions';
-import { StubPhysicsWorld } from '../../../tests/helpers/StubPhysicsWorld';
-import { RapierPhysicsAdapter } from '../../physics/RapierPhysicsAdapter';
-import { GRAVITY } from '../config';
-import { TelemetryRecorder } from '../telemetry/TelemetryRecorder';
+import { StubPhysicsWorld } from '../helpers/StubPhysicsWorld';
+import { RapierPhysicsAdapter } from '../../src/physics/RapierPhysicsAdapter';
+import { GRAVITY } from '../../src/simulation/config';
+import { TelemetryRecorder } from '../../src/simulation/telemetry/TelemetryRecorder';
 
 describe('Cenários headless (sem navegador/DOM/Three.js)', () => {
   it('flat-ground: timestep fixo — tick e tempo avançam em passos exatos', () => {

@@ -4,20 +4,20 @@ import type {
   PisteDefinition,
   RegionDefinition,
   SpawnPointDefinition,
-} from '../MountainDefinition';
-import type { Vec3 } from '../../state/Vec3';
+} from '../../../src/simulation/mountain/MountainDefinition';
+import type { Vec3 } from '../../../src/simulation/state/Vec3';
 import {
   createTerrainGrid,
   gridWorldX,
   gridWorldZ,
   terrainHeightAt,
   type TerrainGrid,
-} from '../TerrainGrid';
+} from '../../../src/simulation/mountain/TerrainGrid';
 
 /**
  * GRAYBOX mountain (P7). Descartável como conteúdo, definitivo como contrato:
  * prova que MountainDefinition + TerrainGrid alimentam todos os sistemas.
- * A substituição futura é `el_colorado.glb` + JSONs (docs/MOUNTAIN_BLENDER_CONTRACT.md).
+ * Fixture só de testes: nenhum código de `src/` a importa.
  *
  * Mundo: 1 unidade = 1 metro. Descida para −Z (convenção do projeto).
  * Summit no norte (z≈0), base no sul (z≈−1400), encosta leste (x>0) abriga

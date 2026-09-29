@@ -1,4 +1,4 @@
-# Snowdown · PinePeak
+# PinePeak
 
 Jogo 3D de snowboard para navegador, ambientado no PinePeak Mountain Resort.
 São cinco pistas, três teleféricos, corridas cronometradas, truques, parque e
@@ -28,8 +28,8 @@ no menu. `#simple` e `#pro` iniciam diretamente no modo correspondente.
 | Acelerar ou pular o trajeto do teleférico | `G` / `H`     |
 | Mapa de pistas                            | `M`           |
 
-Também há suporte a gamepad. Veja [gameplay e controles](docs/GAMEPLAY.md)
-para os modos, as pistas, truques e o ciclo de corrida.
+As setas equivalem a `W`/`A`/`S`/`D`. Veja [gameplay e controles](docs/GAMEPLAY.md)
+para o gamepad, os modos, as pistas, truques e o ciclo de corrida.
 
 ## Trabalhar no projeto
 

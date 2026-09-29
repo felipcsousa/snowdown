@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { runScenario } from './Scenario';
 import { flatGroundScenario } from './definitions';
-import { StubPhysicsWorld } from '../../../tests/helpers/StubPhysicsWorld';
-import { createInputSnapshot, type InputSnapshot } from '../state/InputSnapshot';
-import type { SimulationState } from '../state/SimulationState';
-import { STRAP_HOLD_SEC, WALK_SPEED_MS } from '../systems/OnFootSystem';
-import { FIXED_DT } from '../config';
+import { StubPhysicsWorld } from '../helpers/StubPhysicsWorld';
+import { createInputSnapshot, type InputSnapshot } from '../../src/simulation/state/InputSnapshot';
+import type { SimulationState } from '../../src/simulation/state/SimulationState';
+import { STRAP_HOLD_SEC, WALK_SPEED_MS } from '../../src/simulation/systems/OnFootSystem';
+import { FIXED_DT } from '../../src/simulation/config';
 
 describe('on foot (hold skate to unstrap, walk, hold again to strap in)', () => {
   it('a hold unstraps, W walks along the facing, a second hold straps back in', () => {

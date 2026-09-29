@@ -5,8 +5,7 @@ import type { Vec3 } from './Vec3';
 /**
  * Player observables. Everything here is measured/computed inside the
  * simulation tick so telemetry, debug overlay and scenarios see identical
- * values. The snowboard model itself lives in SnowboardPhysicsSystem
- * (docs/PHYSICS.md).
+ * values. The snowboard model itself lives in SnowboardPhysicsSystem.
  */
 export interface PlayerState {
   position: Vec3;

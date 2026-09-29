@@ -88,8 +88,7 @@ export class RiderPresentation {
       else if (along > 0.2) this.switchRiding = false;
     }
     if (seated || curr.onFoot) this.switchRiding = false;
-    this.switchBlend +=
-      ((this.switchRiding ? 1 : 0) - this.switchBlend) * Math.min(1, dtSec * 5);
+    this.switchBlend += ((this.switchRiding ? 1 : 0) - this.switchBlend) * Math.min(1, dtSec * 5);
     // Flip about the board's lateral axis (+ = backflip: head goes back).
     const pitchRad = curr.trickFlipRad !== 0 ? curr.trickFlipRad : 0;
     // Boardslide: on a jib the board swings across the box (eased in/out).
@@ -103,10 +102,7 @@ export class RiderPresentation {
       this.fallSide = prev.board.edgeAngleDeg > 5 ? 'toe' : 'heel';
     }
     if (curr.grounded && !prev.grounded && prev.airtimeSec > 0.2) {
-      this.landingPulse = Math.max(
-        this.landingPulse,
-        Math.min(1, Math.abs(prev.velocity.y) / 7),
-      );
+      this.landingPulse = Math.max(this.landingPulse, Math.min(1, Math.abs(prev.velocity.y) / 7));
     }
     this.landingPulse = Math.max(0, this.landingPulse - dtSec * 3.5);
 

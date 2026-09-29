@@ -1,7 +1,7 @@
-import type { ArenaHandles } from './WorldSetup';
-import type { BodyHandle, PhysicsWorld, Quat } from '../../physics/PhysicsWorld';
-import type { Vec3 } from '../state/Vec3';
-import { quatFromAxisAngle } from '../../physics/PhysicsWorld';
+import type { ArenaHandles } from '../../src/simulation/systems/WorldSetup';
+import type { BodyHandle, PhysicsWorld, Quat } from '../../src/physics/PhysicsWorld';
+import type { Vec3 } from '../../src/simulation/state/Vec3';
+import { quatFromAxisAngle } from '../../src/physics/PhysicsWorld';
 
 /**
  * Graybox test track (P2). Pure data + builders: the simulation creates fixed
