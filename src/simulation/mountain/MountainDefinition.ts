@@ -2,11 +2,8 @@ import type { Vec3 } from '../state/Vec3';
 
 /**
  * Gameplay metadata of ONE mountain, independent of any geometry engine.
- * This is the source of truth for pistes, lifts, spawns and regions —
- * Three.js meshes and physics colliders are derived views (P7,
- * docs/MOUNTAIN_SYSTEM.md). Today the graybox builder produces it locally;
- * from the next milestone on, it can come from Blender-exported JSONs
- * (docs/MOUNTAIN_BLENDER_CONTRACT.md) without touching any system.
+ * This is the source of truth for pistes, lifts, spawns and regions.
+ * Three.js meshes and physics colliders are derived views.
  */
 export interface MountainDefinition {
   id: string;
@@ -167,9 +164,7 @@ export interface LiftBoardingRegionDefinition extends RegionBase {
 }
 
 export type RegionDefinition =
-  | RunStartRegionDefinition
-  | RunFinishRegionDefinition
-  | LiftBoardingRegionDefinition;
+  RunStartRegionDefinition | RunFinishRegionDefinition | LiftBoardingRegionDefinition;
 
 export interface SpawnPointDefinition {
   id: string;

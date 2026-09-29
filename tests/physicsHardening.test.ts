@@ -1,15 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { loadElColoradoContent } from './helpers/elColorado';
 import { StubPhysicsWorld } from './helpers/StubPhysicsWorld';
-import { RapierPhysicsAdapter } from '../src/physics/RapierPhysicsAdapter';
 import type { BodyHandle, PhysicsWorld, RayHit } from '../src/physics/PhysicsWorld';
-import { createMeshMountainWorld } from '../src/simulation/mountain/loader/MeshMountainWorld';
 import { ASSIST_BY_MODE } from '../src/simulation/controls/ControlTypes';
-import { FIXED_DT, GRAVITY, PLAYER_HALF_EXTENT } from '../src/simulation/config';
+import { FIXED_DT } from '../src/simulation/config';
 import { Simulation } from '../src/simulation/Simulation';
 import { GroundProbeSystem } from '../src/simulation/systems/GroundProbeSystem';
 import { SurfaceFollowSystem } from '../src/simulation/systems/SurfaceFollowSystem';
-import { DEFAULT_TUNING } from '../src/simulation/tuning/SnowboardTuning';
 import { createInputSnapshot } from '../src/simulation/state/InputSnapshot';
 import { sanitizeVec3, isFiniteVec3 } from '../src/simulation/state/Vec3';
 import type { PlayerState } from '../src/simulation/state/PlayerState';
@@ -22,8 +18,7 @@ import type { Vec3 } from '../src/simulation/state/Vec3';
 
 /**
  * R2 physics/sim hardening: CCD drop, terminal velocity cap, NaN guards and
- * the boarding-preserves-fall semantics. Heavy geometry tests reuse the real
- * El Colorado GLB collider exactly like tests/elColoradoRide.test.ts.
+ * the boarding-preserves-fall semantics.
  */
 
 /** Arena plana (altura 60) com spawn numa posição dada — mini fixture local. */
@@ -135,11 +130,11 @@ describe('SurfaceFollowSystem — normal não finita aborta a retenção', () =>
     a.prev.grounded = true;
     a.curr.grounded = false;
     const nanHandle = testHandle(nanPhysics);
-    new SurfaceFollowSystem(nanPhysics, nanHandle, new GroundProbeSystem(nanPhysics, nanHandle)).retain(
-      a.prev,
-      a.curr,
-      FIXED_DT,
-    );
+    new SurfaceFollowSystem(
+      nanPhysics,
+      nanHandle,
+      new GroundProbeSystem(nanPhysics, nanHandle),
+    ).retain(a.prev, a.curr, FIXED_DT);
     expect(a.curr.grounded).toBe(false); // segurança: nada foi escrito
 
     const okPhysics = new FixedRaycastPhysics({ distance: 1.0, normal: { x: 0, y: 1, z: 0 } });
@@ -230,98 +225,5 @@ describe('Simulação — condição do rider sobrevive ao embarque', () => {
     expect(simulation.state.player.condition).toBe('RIDING');
     expect(simulation.state.player.controlAuthority).toBe(1);
     expect(simulation.mountainSystems!.liftSystem.completedRides).toHaveLength(1);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// CCD + terminal velocity on the REAL mountain collider (Rapier + GLB)
-// ---------------------------------------------------------------------------
-
-async function makeRapierSimulation(spawn: Vec3): Promise<{
-  physics: RapierPhysicsAdapter;
-  simulation: Simulation;
-}> {
-  const { definition, terrain } = await loadElColoradoContent();
-  const physics = new RapierPhysicsAdapter(GRAVITY);
-  await physics.init();
-  const simulation = new Simulation({
-    physics,
-    seed: 20260916,
-    worldSetup: createMeshMountainWorld(terrain.collider, spawn),
-    mountain: definition,
-    controlMode: 'simple',
-    assist: ASSIST_BY_MODE.simple,
-  });
-  return { physics, simulation };
-}
-
-/** Ground Y right under (x, z), probing from high above the rider. */
-function groundYAt(physics: RapierPhysicsAdapter, handle: BodyHandle, p: Vec3): number | null {
-  const hit = physics.raycast({ x: p.x, y: p.y + 50, z: p.z }, { x: 0, y: -1, z: 0 }, 300, handle);
-  return hit ? p.y + 50 - hit.distance : null;
-}
-
-describe('R2 — montanha real (Rapier + GLB do El Colorado)', () => {
-  it('CCD: queda de 40 m a −30 m/s atravessa o trimesh? Não — pousa e fica acima do solo', { timeout: 300000 }, async () => {
-    const { definition } = await loadElColoradoContent();
-    const start = definition.pistes.find((p) => p.id === 'piste-06')!.centerline[0]!;
-    const { physics, simulation } = await makeRapierSimulation({
-      x: start.x,
-      y: start.y + 40,
-      z: start.z,
-    });
-    try {
-      physics.setLinvel(simulation.playerBody, { x: 0, y: -30, z: 0 });
-
-      let worst = Number.POSITIVE_INFINITY;
-      let groundedTail = false;
-      for (let tick = 0; tick < 180; tick++) {
-        simulation.applyInput(createInputSnapshot(tick));
-        simulation.step();
-        const p = simulation.state.player;
-        const groundY = groundYAt(physics, simulation.playerBody, p.position);
-        if (groundY !== null) worst = Math.min(worst, p.position.y - groundY);
-        if (tick >= 150 && p.grounded) groundedTail = true;
-      }
-      // Nunca tunelou: o centro da cápsula nunca ficou > 0.5 m ABAIXO do solo.
-      expect(worst).toBeGreaterThan(-0.5);
-      expect(groundedTail).toBe(true);
-      // e realmente caiu os 40 m (atingiu o chão, não congelou no céu)
-      const p = simulation.state.player;
-      const groundY = groundYAt(physics, simulation.playerBody, p.position)!;
-      expect(p.position.y - groundY).toBeLessThan(PLAYER_HALF_EXTENT + 1);
-    } finally {
-      physics.dispose();
-    }
-  });
-
-  it('velocidade terminal: tuck total na linha de queda satura ≤ 34 + 0.5 m/s', { timeout: 300000 }, async () => {
-    const { definition } = await loadElColoradoContent();
-    const start = definition.pistes.find((p) => p.id === 'piste-06')!.centerline[0]!;
-    const { physics, simulation } = await makeRapierSimulation({
-      x: start.x,
-      y: start.y + 1.2,
-      z: start.z,
-    });
-    try {
-      let maxSpeed = 0;
-      for (let tick = 0; tick < 600; tick++) {
-        const input = createInputSnapshot(tick);
-        input.tuck = 1;
-        simulation.applyInput(input);
-        simulation.step();
-        const p = simulation.state.player;
-        maxSpeed = Math.max(
-          maxSpeed,
-          Math.hypot(p.velocity.x, p.velocity.y, p.velocity.z),
-        );
-      }
-      // sanity: a descida foi real (mesmo gate de sanidade do ride test)
-      expect(maxSpeed).toBeGreaterThan(15);
-      // cap total (drag sozinho satura ~32.5; o clamp é a rede de segurança)
-      expect(maxSpeed).toBeLessThanOrEqual(DEFAULT_TUNING.terminalVelocityMs + 0.5);
-    } finally {
-      physics.dispose();
-    }
   });
 });

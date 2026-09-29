@@ -42,7 +42,6 @@ import { Simulation } from '../simulation/Simulation';
 import { SimulationClock } from '../simulation/SimulationClock';
 import { TelemetryRecorder } from '../simulation/telemetry/TelemetryRecorder';
 import { desiredDirection, type InputSnapshot } from '../simulation/state/InputSnapshot';
-import type { DreamMountainSource } from '../simulation/mountain/dream/dreamMountain';
 import type { Group as ThreeGroup } from 'three';
 import {
   regionById,
@@ -50,13 +49,7 @@ import {
   type RegionDefinition,
 } from '../simulation/mountain/MountainDefinition';
 import { difficultyCss } from '../render/difficultyPalette';
-import {
-  buildDebugRows,
-  buildHudData,
-  type HudViewContext,
-} from '../ui/hudViewModel';
-import { buildGrayboxBundle } from './grayboxBundle';
-import { buildDreamBundle, loadDreamMountainSource } from './dreamBundle';
+import { buildDebugRows, buildHudData, type HudViewContext } from '../ui/hudViewModel';
 import { buildPinePeakBundle } from './pinepeakBundle';
 import { GameController } from './gameController';
 import type { MountainBundle } from './mountainBundle';
@@ -64,34 +57,21 @@ import { MountainSession } from '../simulation/session/MountainSession';
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
 import { AssetManager } from '../assets/AssetManager';
 import {
-  dreamLibraryManifest,
   pinepeakLibraryManifest,
   parkLibraryManifest,
   snowboardManifest,
 } from '../assets/AssetManifest';
-import { extractPinePeakLibrary, type PinePeakLibrary } from '../render/mountain/pinepeak/pinepeakLibrary';
-import { extractParkLibrary, type ParkLibrary } from '../render/mountain/pinepeak/parkLibrary';
 import {
-  characterAssetManager,
-  loadCharacterByPriority,
-} from '../assets/characterFallback';
+  extractPinePeakLibrary,
+  type PinePeakLibrary,
+} from '../render/mountain/pinepeak/pinepeakLibrary';
+import { extractParkLibrary, type ParkLibrary } from '../render/mountain/pinepeak/parkLibrary';
+import { characterAssetManager, loadCharacterByPriority } from '../assets/characterFallback';
 import { createSingleFlightLoader } from '../assets/singleFlight';
 
-/** The playable mountains (P13): PinePeak by default; #dream / #graybox keep
- *  the other worlds. Uniform async factories — the app never branches on
- *  flavor beyond this one selection point. */
-type MountainId = 'pinepeak' | 'dream' | 'graybox';
-type BundleFactory = () => Promise<MountainBundle>;
-
-function selectedMountainId(): MountainId {
-  const hash = window.location.hash;
-  if (hash.includes('graybox')) return 'graybox';
-  if (hash.includes('dream')) return 'dream';
-  return 'pinepeak';
-}
-
 /** Boarding zones of ALL lifts (HUD prompt); empty when absent. */
-function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[] {  return definition.lifts
+function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[] {
+  return definition.lifts
     .map((lift) => regionById(definition, lift.boardingRegionId))
     .filter((region): region is RegionDefinition => region !== null);
 }
@@ -156,17 +136,6 @@ export class GameApp {
 
   private modeMenu: ModeMenu | null = null;
   private runStarted = false;
-  /** DREAM preload, single-flight (P12.1 D): the menu warm-up and the game
-   *  start share ONE operation per resource — concurrent double loads of
-   *  the same GLB are impossible, and a rejected attempt clears the cache so
-   *  a later call retries instead of replaying the failure forever. P12.2:
-   *  the source is the Blender-authored GLB bundle (loadDreamMountainSource). */
-  private readonly dreamTerrainOnce = createSingleFlightLoader(
-    async (): Promise<DreamMountainSource> => loadDreamMountainSource(),
-  );
-  private readonly dreamLibraryOnce = createSingleFlightLoader(
-    (): Promise<ThreeGroup> => this.loadDreamLibrary(),
-  );
   /** Terrain + scenery bake in a worker, started while the menu shows. */
   private readonly pinepeakBakeOnce = createSingleFlightLoader(() => bakePinePeak());
   private readonly pinepeakLibraryOnce = createSingleFlightLoader(
@@ -222,25 +191,12 @@ export class GameApp {
   /** Pre-run mode selection. The lock is structural: the run's Simulation is
    *  built with the chosen mode and nothing can change it mid-run. */
   showModeMenu(): void {
-    // Warm up the dream map while the user reads the menu (P11) — its GLBs
-    // are the only async loads. The same single-flight operations serve the
-    // later game start (P12.1 D).
-    if (selectedMountainId() === 'dream') {
-      void this.dreamTerrainOnce().catch((error: unknown) => {
-        console.warn('GameApp: dream terrain warm-up falhou (tenta de novo no Play)', error);
-      });
-      void this.dreamLibraryOnce().catch((error: unknown) => {
-        console.warn('GameApp: dream library warm-up falhou (tenta de novo no Play)', error);
-      });
-    }
-    if (selectedMountainId() === 'pinepeak') {
-      void this.pinepeakBakeOnce().catch((error: unknown) => {
-        console.warn('GameApp: pinepeak bake warm-up falhou (tenta de novo no Play)', error);
-      });
-      void this.pinepeakLibraryOnce().catch((error: unknown) => {
-        console.warn('GameApp: pinepeak library warm-up falhou (tenta de novo no Play)', error);
-      });
-    }
+    void this.pinepeakBakeOnce().catch((error: unknown) => {
+      console.warn('GameApp: pinepeak bake warm-up falhou (tenta de novo no Play)', error);
+    });
+    void this.pinepeakLibraryOnce().catch((error: unknown) => {
+      console.warn('GameApp: pinepeak library warm-up falhou (tenta de novo no Play)', error);
+    });
     this.modeMenu = new ModeMenu(this.container, (mode) => void this.beginRun(mode));
   }
 
@@ -253,39 +209,16 @@ export class GameApp {
       this.modeMenu?.dispose();
       this.modeMenu = null;
     } catch (error) {
-      document.title = 'STG-ERR: ' + String(error && (error as Error).message || error).slice(0, 120);
+      document.title =
+        'STG-ERR: ' + String((error && (error as Error).message) || error).slice(0, 120);
       throw error;
-    }
-  }
-
-  /** The ONE map-selection branch (see selectedMountainId). */
-  private bundleFactory(): BundleFactory {
-    switch (selectedMountainId()) {
-      case 'graybox':
-        return async () => buildGrayboxBundle();
-      case 'dream':
-        return () =>
-          buildDreamBundle({
-            terrain: this.dreamTerrainOnce(),
-            library: this.dreamLibraryOnce(),
-            onStage: (label) => {
-              document.title = label;
-            },
-          });
-      case 'pinepeak':
-        return async () =>
-          buildPinePeakBundle({
-            library: this.pinepeakLibraryOnce(),
-            baked: await this.pinepeakBakeOnce(),
-          });
     }
   }
 
   private async start(mode: ControlMode): Promise<void> {
     stage('enter');
-    // ONE mountain, ONE world space, ONE terrain (P7 §1). Built once; every
-    // system consumes it as data. The DREAM showcase carries El Colorado's
-    // real piste traces; `#graybox` keeps the old fixture for regression.
+    // One mountain, one world space, one terrain. Built once; every system
+    // consumes it as data.
     this.physics = new RapierPhysicsAdapter(GRAVITY);
     this.renderer = new Renderer(this.container);
     this.renderer.setStance(loadStance());
@@ -296,10 +229,10 @@ export class GameApp {
     // contract is unaffected).
     const characterLoad = this.loadCharacter();
 
-    // ONE mountain behind ONE interface (P12.1 C1): the flavor builders own
-    // terrain extraction, dressing, obstacle colliders, look and fog — the
-    // app layer never assembles a mountain by hand.
-    const bundle = await this.bundleFactory()();
+    const bundle: MountainBundle = buildPinePeakBundle({
+      library: this.pinepeakLibraryOnce(),
+      baked: await this.pinepeakBakeOnce(),
+    });
     const definition = bundle.definition;
 
     this.boardingZones = resolveBoardingZones(definition);
@@ -408,13 +341,6 @@ export class GameApp {
     } catch (error) {
       console.warn('GameApp: prancha Blender não carregou; prancha procedural mantida', error);
     }
-  }
-
-  /** Loads the Blender-authored dream template library (r9 hybrid pipeline). */
-  private async loadDreamLibrary(): Promise<ThreeGroup> {
-    const assets = new AssetManager(dreamLibraryManifest);
-    await assets.loadAll();
-    return assets.get('dream-library') as ThreeGroup;
   }
 
   dispose(): void {
@@ -538,7 +464,11 @@ export class GameApp {
       if (this.debugControls.feedback.landingImpulse) {
         this.renderer.addLandingDip(impact.verticalSpeedMs);
       }
-      this.audio.landing(audioOn, (impact.verticalSpeedMs - 3) / 9, player.landingGrade === 'sketchy');
+      this.audio.landing(
+        audioOn,
+        (impact.verticalSpeedMs - 3) / 9,
+        player.landingGrade === 'sketchy',
+      );
       rumble(Math.min(1, impact.verticalSpeedMs / 10), 120);
     }
     this.updateAudio(audioOn, frameDeltaSec);
@@ -551,7 +481,14 @@ export class GameApp {
     if (this.debugOverlay.isVisible) {
       this.debugOverlay.update(buildDebugRows(hudCtx));
     }
-    this.motionAudit?.frame(nowMs, this.simulation, this.clock, this.renderer, steps, frameDeltaSec);
+    this.motionAudit?.frame(
+      nowMs,
+      this.simulation,
+      this.clock,
+      this.renderer,
+      steps,
+      frameDeltaSec,
+    );
   };
 
   /**
@@ -584,14 +521,21 @@ export class GameApp {
       if (!landing.clean || landing.grade === 'sketchy') continue;
       const size = Math.min(
         1,
-        0.25 + landing.spinDeg / 720 + Math.abs(landing.flipDeg) / 360 + landing.grabSec * 0.4 +
-          landing.slideSec * 0.3 + (landing.perfect ? 0.2 : 0) + landing.amplitudeM * 0.05,
+        0.25 +
+          landing.spinDeg / 720 +
+          Math.abs(landing.flipDeg) / 360 +
+          landing.grabSec * 0.4 +
+          landing.slideSec * 0.3 +
+          (landing.perfect ? 0.2 : 0) +
+          landing.amplitudeM * 0.05,
       );
       this.audio.cheer(on, size * crowd);
     }
 
     const along = travelAlong(player.velocity, player.boardForward);
-    const liftPath = state.transport.liftId ? this.liftPaths.get(state.transport.liftId) : undefined;
+    const liftPath = state.transport.liftId
+      ? this.liftPaths.get(state.transport.liftId)
+      : undefined;
     this.audio.update(
       on,
       {
@@ -673,13 +617,20 @@ export class GameApp {
 function rumble(strength01: number, durationMs: number): void {
   const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
   for (const pad of pads) {
-    const actuator = (pad as (Gamepad & { vibrationActuator?: { playEffect?: (t: string, p: object) => Promise<unknown> } }) | null)
-      ?.vibrationActuator;
-    void actuator?.playEffect?.('dual-rumble', {
-      duration: durationMs,
-      strongMagnitude: strength01 * 0.8,
-      weakMagnitude: strength01,
-    }).catch(() => undefined);
+    const actuator = (
+      pad as
+        | (Gamepad & {
+            vibrationActuator?: { playEffect?: (t: string, p: object) => Promise<unknown> };
+          })
+        | null
+    )?.vibrationActuator;
+    void actuator
+      ?.playEffect?.('dual-rumble', {
+        duration: durationMs,
+        strongMagnitude: strength01 * 0.8,
+        weakMagnitude: strength01,
+      })
+      .catch(() => undefined);
   }
 }
 

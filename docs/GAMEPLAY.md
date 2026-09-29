@@ -1,169 +1,52 @@
-# Gameplay
+# Gameplay e controles
 
-## Objetivo do produto
+## Ciclo da montanha
 
-O jogador desce uma montanha tentando:
+O jogador começa no cume, escolhe uma linha, cruza a largada e tenta chegar
+ao portal associado no menor tempo possível. O resultado aparece sem parar
+o mundo. É possível continuar até a estação, embarcar com `F` e voltar ao
+topo. O mapa (`M`) mostra posição, pistas, lifts e recordes. Os melhores
+tempos ficam no armazenamento local do navegador quando disponível.
 
-- completar o percurso no menor tempo possível;
-- acumular pontos;
-- executar linhas tecnicamente boas;
-- realizar carving, skids, saltos e tricks;
-- assumir riscos para aumentar o score.
+| Pista           | Dificuldade | Chegada            |
+| --------------- | ----------- | ------------------ |
+| Summit Line     | vermelha    | vila               |
+| Pine Traverse   | azul        | base do Pine Lift  |
+| Ridge Run       | preta       | base do Ridge Lift |
+| Lake Route      | verde       | vila               |
+| Village Descent | laranja     | vila               |
 
-## Modos de controle
+Cada pista tem metas de ouro, prata e bronze definidas em
+`src/simulation/mountain/pinepeak/pinepeakLayout.ts`. O tempo da corrida vem
+dos ticks da simulação. A sessão também registra distância, velocidade,
+tempo no ar, curvas, derrapagens e quedas.
 
-### Simple (alvo do design inicial)
+## Modos e movimento
 
-O jogador expressa **intenção**; o sistema administra a execução.
+**Simple** transforma direção e sugestões de borda/peso em uma intenção de
+controle assistida. **Pro** dá controle direto de heel/toe edge (`Q`/`E`) e
+peso longitudinal (`W`/`S`). Os dois modos usam a mesma física. O modo é
+escolhido antes de iniciar e permanece fixo até reiniciar (`R`).
 
-| Intenção   | Ação do jogador  | Sistema resolve                              |
-| ---------- | ---------------- | -------------------------------------------- |
-| Direção    | esquerda/direita | escolha heel/toe edge, transferência de peso |
-| Freio/skid | botão de freio   | skid controlado, perda de grip progressiva   |
-| Velocidade | tuck             | postura aerodinâmica                         |
-| Salto      | pop              | pressão + extensão                           |
+`A`/`D` dirigem no chão e giram o corpo no ar; `Espaço` carrega o pop e soltar
+executa o salto. `Shift` freia. `C` ou `Ctrl` abaixa o corpo no chão e faz
+grab no ar. `V` dá uma remada em baixa velocidade; segurar `V` por 0,5 s
+solta ou encaixa a prancha para andar a pé. A pé, `WASD` é relativo à câmera.
+Regular/Goofy é selecionado no menu e salvo no navegador. O rider também
+pode descer em switch.
 
-### Pro
+## Truques e park
 
-O jogador controla aspectos físicos do snowboard diretamente: toe/heel edge,
-edge angle, distribuição longitudinal de peso, pressão, balance, pop, tuck e
-rotação aérea. Carving e J-turns devem **emergir do modelo físico**, não de
-animações ou comandos especiais.
+Giros, flips, grabs e slides em boxes somam pontos. O jogo avalia rotação,
+velocidade, zona e impacto do pouso; quedas e pousos instáveis podem quebrar
+o combo. O park tem kickers e boxes, incluindo a linha da Village Descent.
+Flocos nas pistas são colecionáveis; alguns ficam no ar sobre saltos. O áudio
+acompanha borda, superfície, vento, lifts, impactos e truques; vibração e
+efeitos visuais reforçam velocidade e aterrissagens.
 
-## Escopo atual (bootstrap — milestone 1)
+## Teleféricos e apresentação
 
-Apenas a fundação:
-
-- arena plana (plano 300×300 m) com cápsula-jogador;
-- locomoção placeholder (intenção → velocidade, ver DECISIONS.md ADR-008);
-- pulo simples quando grounded;
-- HUD com FPS, tick, posição, velocidade, grounded e clock da simulação.
-
-**Nada de snowboard ainda** — edge, pressão, carving etc. são o próximo
-milestone (ver PROGRESS.md).
-
-## Dois controladores, uma física (P3)
-
-Os modos **Simple** e **Pro** produzem o mesmo `SnowboardControlIntent` e
-alimentam a mesma simulação (`docs/PHYSICS.md`); quem interpreta a intenção é
-o `ControlIntentResolver` com `AssistSettings` (ADR-013).
-
-### Simple (acessível — o assist joga junto)
-
-| Ação                    | Teclado                             | Gamepad          |
-| ----------------------- | ----------------------------------- | ---------------- |
-| Steering                | `A`/`D`                             | stick esquerdo X |
-| Freio (skid controlado) | `Shift`                             | B                |
-| Tuck                    | `C`/`Ctrl`                          | X                |
-| Pop                     | `Espaço`                            | A                |
-| Sugestões ao assist     | `Q`/`E` (heel/toe) · `W`/`S` (peso) | LT/RT · LY       |
-
-O assist decide: lado do edge (pelo steering), edge alvo, transferência de
-peso e pressão mínima. **Não é ótimo de propósito**: pressão automática tem
-teto 0,75 e rampa lenta (~2,5/s) — timing ruim ainda derrapa; estabilização
-(0,65) amortece, mas não cria grip que não existe.
-
-### Pro (expressivo — virar é colocar edge)
-
-| Ação                | Teclado    | Gamepad          |
-| ------------------- | ---------- | ---------------- |
-| Lean / balance      | `A`/`D`    | stick esquerdo X |
-| Peso nariz/cauda    | `W`/`S`    | stick esquerdo Y |
-| Heel edge           | `Q`        | LT               |
-| Toe edge            | `E`        | RT               |
-| Pop                 | `Espaço`   | A                |
-| Brake/skid modifier | `Shift`    | B                |
-| Tuck                | `C`/`Ctrl` | X                |
-
-A autoridade de yaw escala com o edge engajado (prancha plana pivota mal);
-lean tem contribuição direta reduzida (0,35). Assist reduzido (stab 0,15),
-autos desligados. Dominar = carves limpos, menos scrub, linhas mais rápidas.
-
-### Skating e quedas (P8 — nos dois modos)
-
-| Ação                      | Teclado | Gamepad |
-| ------------------------- | ------- | ------- |
-| Skate (empurrão no plano) | `V`     | RB      |
-
-- **Skate**: impulso ao longo do board, só com a prancha no chão, em
-  velocidade baixa (morre em 8 m/s) e terreno aproximadamente plano (desliga
-  acima de 4°; rampa leve = lento). Cooldown 0,7 s — atravessar o plano ou o
-  runout exige empurrões repetidos; descendo rápido não vira turbo.
-- **Queda (FSM RIDING → FALLEN → RECOVERING → RIDING)**: pouso duro (impacto
-  no normal ≥ 8,5 m/s) ou skid instável sustentado em alta velocidade derruba
-  o rider por ~2,1 s (0,9 em baixo + 1,2 recuperando o controle de forma
-  rampeada). Derrubado: sem autoridade de direção/edge/pop, a prancha desliza
-  e perde velocidade sozinha. `RunStats.falls` conta a transição exatamente
-  uma vez. Embarcar no lift limpa a condição.
-
-### Troca de modo
-
-Selecionada no menu pré-corrida (teclas 1/2 ou clique). A sessão nasce com o
-modo fixo na `Simulation` — **não existe troca durante a sessão**; `R` volta
-ao menu (escape explícito de dev — o loop da montanha NUNCA passa por menu;
-ver P7).
-
-## Montanha contínua (P7 — o loop principal)
-
-UMA montanha, UM mundo, UM terreno — sem levels, sem troca de scene, sem
-menu entre runs. Detalhes técnicos em `MOUNTAIN_SYSTEM.md`.
-
-```text
-TOPO → escolher linha (espacial: ← BLUE · ↓ RED · → BLACK)
-  → DESCER → cruzar finish → ver stats (overlay não bloqueante)
-  → continuar deslizando até o lift → embarcar (F / Y)
-  → subir → desembarcar no topo → nova linha → nova run
-```
-
-- **Run** começa ao cruzar uma região `run-start` (tick-based, sem relógio de
-  parede) e congela ao cruzar o `run-finish` comum na base — o personagem
-  segue deslizando.
-- **Run ≠ piste**: a rota real (blue → off-piste → red) é registrada e
-  exibida no resultado. Sair da pista é livre; nada teleporta de volta.
-- **Stats da run**: tempo, distância, vertical, max/avg speed, clean carve,
-  skid, airtime, falls. Score final vem depois.
-- **Sessão** acumula runs, lifts e totais enquanto a página viver.
-
-### Controles do mundo (além do ride)
-
-| Ação                           | Teclado | Gamepad |
-| ------------------------------ | ------- | ------- |
-| Embarcar no lift (na zona)     | `F`     | Y       |
-| Velocidade do lift 1x ↔ 4x     | `G`     | —       |
-| Skip to top (dev, mesmo mundo) | `H`     | —       |
-
-### Conteúdo atual (El Colorado blockout, P9)
-
-- Resort autoriado no Blender a partir dos trail maps (topologia, não GPS):
-  ~4,0 × 3,2 km, ~880 m de vertical, summit dome + face frontal + setores
-  oeste (Yaretas), leste (Olimpo/Pioneros/Copa) e Las Zorras.
-- **40 pistes** numeradas dos mapas (03–100) com dificuldade/largura autorais;
-  **12 lifts** legíveis (Cóndor, El León, La Liebre, Cornisa, Yaretas,
-  Colorado Chico, Pingüino, Cururo, Cono Este, Los Pioneros, La Copa, Las
-  Zorras) — rede sem retorno único; offs-piste abertos entre linhas.
-- Runs por regiões (18 starts em hubs altos, 4 finishes de base); rota
-  piste→off-piste→piste continua livre. **F2** desenha a topologia no mundo
-  (centerlines, larguras, estações, saídas, labels); **F5** é a câmera de
-  overview dev. Detalhes: docs/EL_COLORADO_BLOCKOUT.md.
-- A graybox anterior permanece como fixture via `#graybox` na URL (regressão
-  de física/terreno; o app default carrega o El Colorado do manifest).
-
-## Percepção de movimento (P3.5 — render only)
-
-Câmera chase com spring/damper (vertical mais macio), look-ahead por
-velocidade, blend board↔velocidade (acima de ~12 m/s a câmera confia no
-movimento), collision avoidance por raycast injetado, FOV dinâmico (65°→80°
-com velocidade), roll sutil pelo edge (≤ ±5°) e antecipação de pouso no ar.
-Feedback provisório: vento procedural, shake/dip em impactos (|intensity| =
-|vy| pré-contato) e speed lines em alta velocidade — tudo desligável
-(**F6** vento · **F7** shake · **F8** speed lines · **F10** dip). Física
-intocada; curvas em `render/cameras/cameraTuning.ts`.
-
-## Roadmap de gameplay (ordem de chegada prevista)
-
-1. El Colorado real: `terrain.glb` + JSONs (contrato MOUNTAIN_BLENDER_CONTRACT.md).
-2. Score final sobre `RunStats` (combo, pontos por linha/trick).
-3. Sidecut geométrico + pressão longitudinal/pop por pressão (restante do P2
-   reescrito — ver PROGRESS.md).
-4. Terreno/setores com snow conditions; asset pipeline GLB + compressão.
-5. Exposição gradual do modo Pro + tutoriais espaciais no mundo.
+Pare na zona de embarque e aperte `F`. Durante a subida, `G` acelera o lift
+e `H` pula até o topo. `T` alterna dia, fim de tarde e manhã. `#low` reduz
+a qualidade visual; `#golden` e `#morning` escolhem a luz inicial. Opções de
+diagnóstico ficam em [desenvolvimento e assets](DEVELOPMENT.md).
