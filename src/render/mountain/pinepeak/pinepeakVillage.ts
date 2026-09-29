@@ -312,6 +312,8 @@ function villageSpecs(blocked: BuildingFilter): ChaletSpec[] {
 
 export interface VillageVisuals {
   group: THREE.Group;
+  /** The lit-window material (pinepeakAmbience raises its glow toward dusk). */
+  windowMaterial: THREE.MeshStandardMaterial;
   dispose(): void;
 }
 
@@ -467,6 +469,7 @@ export function buildVillage(
   group.add(body, win);
   return {
     group,
+    windowMaterial: windowMat,
     dispose() {
       bodyGeo.dispose();
       windowGeo.dispose();
@@ -475,6 +478,24 @@ export function buildVillage(
       group.removeFromParent();
     },
   };
+}
+
+/**
+ * Plaza street-lamp posts (world XZ): a ring of eleven around the southern
+ * half of the square and a sparser arc across its northern side. Shared with
+ * the string lights hung between them (pinepeakAmbience).
+ */
+export function plazaLampPositions(): Array<{ x: number; z: number; ring: 'inner' | 'outer' }> {
+  const out: Array<{ x: number; z: number; ring: 'inner' | 'outer' }> = [];
+  for (let deg = 195; deg <= 345; deg += 15) {
+    const a = (deg * Math.PI) / 180;
+    out.push({ x: VILLAGE.x + Math.cos(a) * 58, z: VILLAGE.z + Math.sin(a) * 58, ring: 'inner' });
+  }
+  for (let deg = 35; deg <= 150; deg += 23) {
+    const a = (deg * Math.PI) / 180;
+    out.push({ x: VILLAGE.x + Math.cos(a) * 128, z: VILLAGE.z + Math.sin(a) * 128, ring: 'outer' });
+  }
+  return out;
 }
 
 const JACKETS = [0xe8412c, 0x2f6fe0, 0xf2b705, 0x2fae4e, 0x8e44ad, 0xff7a1a, 0x1abc9c, 0xf5f5f5];
@@ -487,6 +508,8 @@ const JACKETS = [0xe8412c, 0x2f6fe0, 0xf2b705, 0x2fae4e, 0x8e44ad, 0xff7a1a, 0x1
 export function buildPlazaLife(
   groundY: (x: number, z: number) => number,
   liftQueue: { x: number; z: number },
+  /** Spots a standing figure must not take (café tables, the fire pit…). */
+  blocked: (x: number, z: number) => boolean = () => false,
 ): {
   group: THREE.Group;
   /** Where people stand (the rider-clone crowd reuses these spots). */
@@ -516,14 +539,7 @@ export function buildPlazaLife(
     bulb.translate(x, y + 4.15, z);
     bulbParts.push(colored(bulb, new THREE.Color(0xffffff)));
   };
-  for (let deg = 195; deg <= 345; deg += 15) {
-    const a = (deg * Math.PI) / 180;
-    lampAt(cx + Math.cos(a) * 58, cz + Math.sin(a) * 58);
-  }
-  for (let deg = 35; deg <= 150; deg += 23) {
-    const a = (deg * Math.PI) / 180;
-    lampAt(cx + Math.cos(a) * 128, cz + Math.sin(a) * 128);
-  }
+  for (const lamp of plazaLampPositions()) lampAt(lamp.x, lamp.z);
   const lampGeo = mergeGeometries(lampParts)!;
   const bulbGeo = mergeGeometries(bulbParts)!;
   for (const g of [...lampParts, ...bulbParts]) g.dispose();
@@ -567,6 +583,7 @@ export function buildPlazaLife(
     for (let i = 0; i < n; i++) {
       const a = hash01(seed, i, 71) * Math.PI * 2;
       const r = Math.sqrt(hash01(seed, i, 73)) * spread;
+      if (blocked(x0 + Math.cos(a) * r, z0 + Math.sin(a) * r)) continue;
       people.push({
         x: x0 + Math.cos(a) * r,
         z: z0 + Math.sin(a) * r,

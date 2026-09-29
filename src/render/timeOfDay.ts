@@ -83,6 +83,20 @@ export const TIMES_OF_DAY: readonly TimeOfDay[] = [
  */
 export const SUN_UNIFORM = { value: SUN_DIR.clone() };
 
+/**
+ * Multiplier for sun-facing snow: the preset's sun colour leaning warm, with
+ * a gain that grows as the sun drops (grazing light lands weaker on the
+ * terrain, so a low sun must be pushed to keep the lit facets readable).
+ */
+export const SUN_TINT_UNIFORM = { value: new THREE.Color(1.0, 0.95, 0.88) };
+const WARM = new THREE.Color(1.0, 0.88, 0.72);
+
+/** Recomputes the shared snow sun tint for a preset (Renderer.setTimeOfDay). */
+export function applySunTint(tod: TimeOfDay): void {
+  const gain = 1 + 0.9 * THREE.MathUtils.smoothstep(0.52 - tod.sunDir.y, 0, 0.32);
+  SUN_TINT_UNIFORM.value.setHex(tod.sunColor).lerp(WARM, 0.55).multiplyScalar(gain);
+}
+
 export function timeOfDayById(id: string | null | undefined): TimeOfDay {
   return TIMES_OF_DAY.find((t) => t.id === id) ?? TIMES_OF_DAY[0]!;
 }

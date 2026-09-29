@@ -45,6 +45,12 @@ import {
   snowcatBaseY,
   type SnowcatVisuals,
 } from './pinepeakSnowcats';
+import {
+  addAmbientColliders,
+  ambientBlocksStanding,
+  ambientKeepOuts,
+} from './pinepeakAmbientProps';
+import { buildAmbience } from './pinepeakAmbience';
 import { addStationColliders } from './pinepeakStations';
 import {
   addLiftTowerColliders,
@@ -100,6 +106,8 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
       radius: Math.hypot(SNOWCAT_BOX.width, SNOWCAT_BOX.depth) / 2 + 3,
     });
   }
+  // Ambient props (café terraces, snowmen, wildlife…) likewise.
+  keepOut.push(...ambientKeepOuts());
   const trees = placeTrees(mountain.terrain, mountain.definition.lifts, keepOut);
   const liftSegments = mountain.definition.lifts.map((l) => {
     const a = l.path[0]!;
@@ -145,6 +153,8 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
       cat.yaw,
     );
   }
+  // Ambient props: the solid ones (café sets, snowmen, fire pit, igloo, benches).
+  addAmbientColliders(builder, mountain.terrain.heightAt);
   return { trees, rocks, buildings, village, obstacles: builder.build() };
 }
 
@@ -190,9 +200,15 @@ export function buildPinePeakWorld(
   // Summit Express exists in every layout (LIFTS is static data); its bottom
   // station IS the lift-queue point.
   const express = mountain.definition.lifts.find((l) => l.id === 'summit-express')!;
-  const life = buildPlazaLife(heightAt, express.path[0]!);
+  const life = buildPlazaLife(heightAt, express.path[0]!, ambientBlocksStanding);
   root.add(life.group);
   disposers.push(() => life.dispose());
+  // Chimney smoke, window glow, string lights and the ambient props.
+  const ambience = buildAmbience(scenery.village, heightAt);
+  ambience.bindWindows(village.windowMaterial);
+  root.add(ambience.group);
+  disposers.push(() => ambience.dispose());
+  updaters.push((camera) => ambience.update(camera));
   let crowd: CrowdVisuals | null = null;
   let crowdBoard: THREE.Object3D | null = null;
   updaters.push((camera) => crowd?.update(camera));
@@ -298,6 +314,7 @@ export function buildPinePeakWorld(
         village.dispose();
         village = buildVillage(scenery.village, library.buildings);
         root.add(village.group);
+        ambience.bindWindows(village.windowMaterial);
       }
       if (library.boardRack) {
         racks?.dispose();
@@ -309,6 +326,7 @@ export function buildPinePeakWorld(
         cats = buildSnowcats(library.snowcat, heightAt);
         root.add(cats.group);
       }
+      ambience.applyLibrary(library);
       mountLifts(library);
       if (library.park) {
         language?.dispose();

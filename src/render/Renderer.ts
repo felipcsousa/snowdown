@@ -20,12 +20,15 @@ import {
 import { PINEPEAK_PRESENTATION, type PresentationProfile } from './presentation';
 import { FogRestore } from './fogRestore';
 import { addCumulusField, type CumulusField } from './mountain/CloudSea';
+import { addDriftClouds, type DriftClouds } from './DriftClouds';
+import { addSnowfall, type Snowfall } from './Snowfall';
+import { addBirds, type Birds } from './Birds';
 import { SnowSpray } from './objects/SnowSpray';
 import { SnowTrail } from './objects/SnowTrail';
 import { RiderPresentation } from './objects/riderPresentation';
 import { PostFX } from './PostFX';
 import type { Stance } from './stance';
-import { SUN_UNIFORM, timeOfDayFromHash, type TimeOfDay } from './timeOfDay';
+import { applySunTint, SUN_UNIFORM, timeOfDayFromHash, type TimeOfDay } from './timeOfDay';
 import { disposeObject3D } from './disposeObject3D';
 import { renderQuality } from './quality';
 
@@ -104,6 +107,7 @@ export class Renderer {
   private readonly seatUp: Vec3 = { x: 0, y: 1, z: 0 };
   private readonly resizeObserver: ResizeObserver;
   private containerSize = { width: 1, height: 1 };
+  private readonly drawingSize = new THREE.Vector2();
 
   // --- cena ---
   readonly scene = new THREE.Scene();
@@ -119,6 +123,10 @@ export class Renderer {
   /** Idempotent F5 fog save/restore (P12.1 C) — see fogRestore.ts. */
   private readonly fogRestore: FogRestore;
   private cloudSea: CumulusField | null = null;
+  private driftClouds: DriftClouds | null = null;
+  private birds: Birds | null = null;
+  /** Light snowfall around the camera (off in `#low`). */
+  private snowfall: Snowfall | null = null;
   private world: WorldVisuals | null = null;
   private readonly spray = new SnowSpray();
   private readonly sprayOrigin = new THREE.Vector3();
@@ -184,6 +192,7 @@ export class Renderer {
     this.sky = addSky(this.scene, this.gl);
     this.scene.add(this.spray.points);
     this.scene.add(this.trail.mesh);
+    if (renderQuality() !== 'low') this.snowfall = addSnowfall(this.scene);
 
     this.avatar = new SnowboarderAvatar();
     this.scene.add(this.avatar.object);
@@ -338,6 +347,13 @@ export class Renderer {
     const elapsed = performance.now() / 1000;
     this.sky?.follow(camera, elapsed);
     this.world?.update?.(camera);
+    this.driftClouds?.update(elapsed);
+    this.birds?.update(elapsed);
+    this.snowfall?.update(
+      elapsed,
+      this.gl.getDrawingBufferSize(this.drawingSize).y,
+      camera as THREE.PerspectiveCamera,
+    );
     if (this.postFX) {
       // Overview/debug cameras get the grade but never the speed blur.
       const blurSpeed = camera === this.camera.camera ? speed * 3.6 : 0;
@@ -372,6 +388,7 @@ export class Renderer {
     const profile = this.lightingProfile;
     this.sky?.setColors(tod.zenith, tod.mid, tod.horizon, tod.sunDir);
     SUN_UNIFORM.value.copy(tod.sunDir);
+    applySunTint(tod);
     this.sunOffset.copy(tod.sunDir).multiplyScalar(profile.sunDistanceM);
     this.sun.color.setHex(tod.sunColor);
     this.sun.intensity = profile.sun.intensity * tod.sunScale;
@@ -465,6 +482,18 @@ export class Renderer {
       (b.minX + b.maxX) / 2,
       (b.minZ + b.maxZ) / 2,
     );
+    this.driftClouds = addDriftClouds(
+      this.scene,
+      b.maxY + 90,
+      (b.minX + b.maxX) / 2,
+      (b.minZ + b.maxZ) / 2,
+    );
+    // Flocks circle over the valleys beside the first piste.
+    const line = definition.pistes[0]?.centerline ?? [];
+    const anchors = [0.12, 0.4, 0.75]
+      .map((t) => line[Math.floor((line.length - 1) * t)])
+      .filter((p): p is NonNullable<typeof p> => p !== undefined);
+    this.birds = addBirds(this.scene, anchors, groundY, b.maxY + 40);
     this.overviewCamera = this.buildOverviewCamera(b);
   }
 
@@ -604,6 +633,12 @@ export class Renderer {
     this.avatar.dispose();
     this.spray.dispose();
     this.trail.dispose();
+    this.driftClouds?.dispose();
+    this.driftClouds = null;
+    this.birds?.dispose();
+    this.birds = null;
+    this.snowfall?.dispose();
+    this.snowfall = null;
     if (this.cloudSea) {
       this.cloudSea.dispose();
       this.cloudSea = null;

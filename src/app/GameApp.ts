@@ -58,6 +58,7 @@ import { AssetManager } from '../assets/AssetManager';
 import {
   pinepeakLibraryManifest,
   parkLibraryManifest,
+  ambientPropsManifest,
   snowboardManifest,
 } from '../assets/AssetManifest';
 import {
@@ -150,7 +151,16 @@ export class GameApp {
       } catch (error) {
         console.warn('GameApp: park library indisponível; sinalização procedural mantida', error);
       }
-      return extractPinePeakLibrary(assets.get('pinepeak-library') as ThreeGroup, park);
+      // Likewise the ambient set dressing (café sets, snowmen, wildlife).
+      let ambient: ThreeGroup | null = null;
+      try {
+        const ambientAssets = new AssetManager(ambientPropsManifest);
+        await ambientAssets.loadAll();
+        ambient = ambientAssets.get('ambient-props') as ThreeGroup;
+      } catch (error) {
+        console.warn('GameApp: props de ambiente indisponíveis; sem decoração extra', error);
+      }
+      return extractPinePeakLibrary(assets.get('pinepeak-library') as ThreeGroup, park, ambient);
     },
   );
   private readonly onRestartKey = (e: KeyboardEvent): void => {

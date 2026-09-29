@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { TemplatePart } from './pinepeakVillage';
 import type { BuildingType } from './pinepeakVillageTypes';
 import type { ParkLibrary } from './parkLibrary';
+import { AMBIENT_KINDS, type AmbientKind } from './pinepeakAmbientProps';
 
 const BUILDINGS: readonly BuildingType[] = [
   'CHALET',
@@ -59,6 +60,15 @@ export interface StationVariants {
   top: StationTemplate;
 }
 
+/**
+ * Ambient set dressing (tools/blender/import_ai_props.py → ambient-props.glb):
+ * one flat-coloured geometry per prop, origin on the ground at the footprint
+ * centre, front toward glTF +Z. Shipped as its own GLB (optional: an older
+ * checkout has none), so the placements in pinepeakAmbientProps.ts simply do
+ * not mount without it.
+ */
+export type AmbientPropTemplates = Partial<Record<AmbientKind, THREE.BufferGeometry>>;
+
 export interface PinePeakLibrary {
   /** Near-LOD conifer variants (vertex-coloured, share the forest material). */
   pines: THREE.BufferGeometry[];
@@ -79,6 +89,8 @@ export interface PinePeakLibrary {
   boardRack: BoardRackTemplate | null;
   /** Mountain-language props (P21); null when the park GLB is absent. */
   park: ParkLibrary | null;
+  /** AI-generated ambient props (null when ambient-props.glb is absent). */
+  ambient: AmbientPropTemplates | null;
   dispose(): void;
 }
 
@@ -150,9 +162,36 @@ function meshTemplate(root: THREE.Object3D, ...names: string[]): MeshTemplate {
   return { geometry, materials };
 }
 
+/**
+ * The ambient props' flat colours as float RGB, so every kind merges with the
+ * others (the GLB stores them as normalised bytes). Faces own their vertices:
+ * `computeVertexNormals` then gives flat normals.
+ */
+export function extractAmbientProps(root: THREE.Object3D): AmbientPropTemplates {
+  const out: AmbientPropTemplates = {};
+  for (const kind of AMBIENT_KINDS) {
+    const name = `AMB_${kind.toUpperCase()}`;
+    if (!root.getObjectByName(name)) continue;
+    const geometry = vertexColorGeometry(root, name);
+    const color = geometry.getAttribute('color');
+    if (color && color.itemSize !== 3) {
+      const rgb = new Float32Array(color.count * 3);
+      for (let i = 0; i < color.count; i++) {
+        rgb[i * 3] = color.getX(i);
+        rgb[i * 3 + 1] = color.getY(i);
+        rgb[i * 3 + 2] = color.getZ(i);
+      }
+      geometry.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+    }
+    out[kind] = geometry;
+  }
+  return out;
+}
+
 export function extractPinePeakLibrary(
   root: THREE.Object3D,
   park: ParkLibrary | null = null,
+  ambientRoot: THREE.Object3D | null = null,
 ): PinePeakLibrary {
   const pines = [vertexColorGeometry(root, 'PINE_A'), vertexColorGeometry(root, 'PINE_B')];
   const pineFar = vertexColorGeometry(root, 'PINE_FAR');
@@ -192,6 +231,7 @@ export function extractPinePeakLibrary(
         boards: vertexColorGeometry(root, 'BOARD_RACK_boards'),
       }
     : null;
+  const ambient = ambientRoot ? extractAmbientProps(ambientRoot) : null;
   const buildings = new Map<BuildingType, TemplatePart[]>();
   for (const type of BUILDINGS) {
     if (!root.getObjectByName(`BLD_${type}`)) continue; // older library GLB
@@ -223,8 +263,10 @@ export function extractPinePeakLibrary(
     buildings,
     boardRack,
     park,
+    ambient,
     dispose() {
       park?.dispose();
+      for (const g of Object.values(ambient ?? {})) g.dispose();
       for (const parts of buildings.values()) for (const p of parts) p.geometry.dispose();
       for (const g of [...pines, pineFar]) g.dispose();
       pineMid?.dispose();

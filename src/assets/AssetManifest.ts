@@ -26,3 +26,8 @@ export const pinepeakLibraryManifest: readonly AssetEntry[] = [
 export const parkLibraryManifest: readonly AssetEntry[] = [
   { id: 'park-library', type: 'glb', url: 'assets/pinepeak/park-library.glb' },
 ];
+
+/** AI-generated ambient props (café sets, snowmen, wildlife…), flat-coloured. */
+export const ambientPropsManifest: readonly AssetEntry[] = [
+  { id: 'ambient-props', type: 'glb', url: 'assets/pinepeak/ambient-props.glb' },
+];
