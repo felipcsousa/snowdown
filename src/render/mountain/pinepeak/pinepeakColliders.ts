@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { TrimeshDesc } from '../../../physics/PhysicsWorld';
 import type { LiftDefinition } from '../../../simulation/mountain/MountainDefinition';
 import { towerIndicesAlong } from '../../../simulation/mountain/LiftPath';
+import { liftFrame } from '../../../simulation/mountain/LiftLoop';
 import type { TreeInstance } from './pinepeakForest';
 import { rockMatrix, rockVariants, type RockInstance } from './pinepeakRocks';
 
@@ -101,9 +102,9 @@ export function addLiftTowerColliders(
   for (const lift of lifts) {
     const a = lift.path[0]!;
     const b = lift.path[lift.path.length - 1]!;
-    const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-    const lx = (-(b.z - a.z) / len) * cableGapM * 0.5;
-    const lz = ((b.x - a.x) / len) * cableGapM * 0.5;
+    const frame = liftFrame(a, b, lift.returnSide ?? 1);
+    const lx = frame.lx * cableGapM * 0.5;
+    const lz = frame.lz * cableGapM * 0.5;
     for (const idx of towerIndicesAlong(lift.path.length)) {
       const p = lift.path[idx]!;
       const x = p.x + lx;

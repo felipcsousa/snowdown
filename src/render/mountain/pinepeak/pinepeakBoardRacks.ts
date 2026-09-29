@@ -34,7 +34,7 @@ export const BOARD_RACKS: readonly BoardRackSpot[] = [
   // Pine Lift base: behind and left of the terminal, angled at the flat pad.
   { x: -936, z: -292, yaw: Math.PI + 0.34 },
   // Ridge Lift base: south-east of the terminal, angled at the flat pad.
-  { x: 984, z: -252, yaw: Math.PI - 0.3 },
+  { x: 986, z: -252, yaw: Math.PI - 0.3 },
 ];
 
 export interface BoardRackVisuals {

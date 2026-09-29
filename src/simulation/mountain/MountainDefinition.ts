@@ -123,15 +123,37 @@ export interface LiftDefinition {
   exitSpawnId: string;
   /** Vertical seat offset below the cable path, in meters. */
   seatDropM: number;
+  /**
+   * Side of the line the return rope runs (+1 left of travel — the default —
+   * or −1 right). The up rope is `path` itself; the rider loads at its start
+   * and unloads at its end, on the side AWAY from the return rope.
+   */
+  returnSide?: 1 | -1;
 }
 
 export type RegionKind = 'run-start' | 'run-finish' | 'lift-boarding';
+
+/**
+ * Oriented rectangle replacing the circle of a region (a lift's boarding
+ * gate is a few metres, not a disc): centred on `position`, `dirX/dirZ` (unit)
+ * along its length.
+ */
+export interface RegionBox {
+  dirX: number;
+  dirZ: number;
+  halfLength: number;
+  halfWidth: number;
+}
 
 /** Shared shape of every trigger volume (circular, world space). */
 interface RegionBase {
   id: string;
   position: Vec3;
+  /** Circle radius; with a `box` it is only the bounding radius (debug, graph). */
   radius: number;
+  /** Optional oriented rectangle: when present it, not the circle, decides
+   *  `regionContains`. */
+  box?: RegionBox;
   /**
    * Optional vertical band (runtime guard, NOT authored in the current JSON
    * pipeline): when present, triggers/boarding may additionally require the
@@ -185,6 +207,12 @@ export interface SignDefinition {
 export function regionContains(region: RegionDefinition, x: number, z: number): boolean {
   const dx = x - region.position.x;
   const dz = z - region.position.z;
+  const box = region.box;
+  if (box) {
+    const along = dx * box.dirX + dz * box.dirZ;
+    const across = -dx * box.dirZ + dz * box.dirX;
+    return Math.abs(along) <= box.halfLength && Math.abs(across) <= box.halfWidth;
+  }
   return dx * dx + dz * dz < region.radius * region.radius;
 }
 

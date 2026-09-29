@@ -2,31 +2,37 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { LiftDefinition } from '../../../simulation/mountain/MountainDefinition';
 import type { ChairPose } from '../../../simulation/mountain/LiftSystem';
-import { LiftPath, towerIndicesAlong } from '../../../simulation/mountain/LiftPath';
+import { towerIndicesAlong } from '../../../simulation/mountain/LiftPath';
 import {
-  arcToPhase,
-  detachProfile,
-  type DetachProfile,
-} from '../../../simulation/mountain/detachProfile';
+  LIFT_CABLE_GAP_M,
+  LiftLoop,
+  bullwheelAngle,
+  type LoopSample,
+} from '../../../simulation/mountain/LiftLoop';
+import { arcToPhase, type DetachProfile } from '../../../simulation/mountain/detachProfile';
 import { CHAIR_SEAT_OFFSET_Y } from '../../../simulation/mountain/pinepeak/pinepeakMountain';
 import { bakeTemplate, type PinePeakLibrary } from './pinepeakLibrary';
+import { liftStationPlacements } from './pinepeakStations';
 
 /**
- * PinePeak chairlift visuals. The simulation path is the UP cable (the rider
- * sits on it); the return cable runs parallel 5.2 m to its left, towers
- * stand between both, and the return chairs mirror the up chairs so the
- * loop reads as one moving rope. Stations: concrete deck + grey bullwheel
+ * PinePeak chairlift visuals. The rope is ONE closed loop (LiftLoop, shared
+ * with the simulation): the up line is the sim path (the rider sits on it),
+ * the return rope runs parallel 5.2 m to its return side, and both wrap the
+ * bullwheels at the stations (half circle, radius 2.6 m, hub 12 m past the
+ * loading/unloading point). Every chair — up, over the wheel, down, round the
+ * bottom wheel — is a simulated chair with the pose the simulation gives it;
+ * towers stand between both lines. Stations: concrete deck + grey bullwheel
  * housing with an orange band (trail-map reference).
  *
  * With the Blender library (pinepeakLibrary) the chair, tower heads and
- * terminals are the authored models; the bullwheels spin at cable speed and
- * chairs swing gently about their grip. Without it, the procedural pieces
- * below stand in (same frames, same cable geometry).
+ * terminals are the authored models (LIFT_STATION_BASE at the bottom,
+ * LIFT_STATION_TOP at the top — or the older LIFT_STATION / LIFT_TERMINAL —
+ * placed by pinepeakStations.ts); the bullwheels spin at rope speed and chairs
+ * swing gently about their grip. Without it, the procedural pieces below
+ * stand in (same frames, same rope geometry).
  */
 
-export const CABLE_GAP_M = 5.2;
-/** Bullwheel radius: the wheel spans both cables. */
-const BULLWHEEL_R = CABLE_GAP_M / 2;
+export const CABLE_GAP_M = LIFT_CABLE_GAP_M;
 /** Haul rope radius (a 45 mm rope reads as a line beyond ~150 m). */
 const ROPE_RADIUS_M = 0.045;
 /** Crossarm/column top above the cable at a tower (template frame). */
@@ -69,14 +75,14 @@ export class PinePeakLiftVisuals {
   readonly centroid = new THREE.Vector3();
   /** Chair sync gate (Renderer stays map-agnostic; see LiftChairView). */
   readonly syncRadiusM = PINEPEAK_CHAIR_SYNC_DIST_M;
-  private readonly path: LiftPath;
-  private readonly upChairs: THREE.InstancedMesh;
-  private readonly downChairs: THREE.InstancedMesh;
-  /** Spinning bullwheels (library only), and the cable arc they follow. */
+  private readonly loop: LiftLoop;
+  /** Every chair, on the one loop (simulation poses, same order/count). */
+  private readonly chairs: THREE.InstancedMesh;
+  /** Spinning bullwheels (library only): rotation follows the rope phase. */
   private readonly bullwheels: THREE.Mesh[] = [];
-  private lastArc = Number.NaN;
+  private lastPhase = Number.NaN;
   private readonly profile: DetachProfile;
-  private wheelAngle = 0;
+  private wheelPhase = 0;
   private readonly swayQ = new THREE.Quaternion();
   private readonly yawQ = new THREE.Quaternion();
   private readonly swayEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -87,8 +93,7 @@ export class PinePeakLiftVisuals {
   private readonly euler = new THREE.Euler();
   private readonly one = new THREE.Vector3(1, 1, 1);
   private readonly pos = new THREE.Vector3();
-  private readonly scratch = { x: 0, y: 0, z: 0 };
-  private readonly tangent = { x: 0, y: 0, z: 0 };
+  private readonly sample: LoopSample = { x: 0, y: 0, z: 0, yaw: 0 };
 
   constructor(
     private readonly lift: LiftDefinition,
@@ -97,21 +102,18 @@ export class PinePeakLiftVisuals {
     library?: PinePeakLibrary,
   ) {
     this.group.name = `lift-${lift.id}`;
-    this.path = new LiftPath(lift.path);
-    this.profile = detachProfile(this.path.totalLength);
+    const side = lift.returnSide ?? 1;
+    this.loop = new LiftLoop(lift.path, side);
+    this.profile = this.loop.detachProfile();
     const pts = lift.path;
     for (const p of pts) this.centroid.add(new THREE.Vector3(p.x, p.y, p.z));
     this.centroid.divideScalar(pts.length);
 
     const first = pts[0]!;
     const last = pts[pts.length - 1]!;
-    const dirX = last.x - first.x;
-    const dirZ = last.z - first.z;
-    const dirLen = Math.hypot(dirX, dirZ) || 1;
-    // Left of travel (looking uphill) = return side.
-    const leftX = -dirZ / dirLen;
-    const leftZ = dirX / dirLen;
-    const yaw = Math.atan2(dirX, dirZ);
+    const { lx: leftX, lz: leftZ } = this.loop.frame;
+    // Yaw of the line (bottom → top); the return side is `side` × left of it.
+    const yaw = Math.atan2(last.x - first.x, last.z - first.z);
 
     const steel = new THREE.MeshStandardMaterial({
       color: 0x4a5058,
@@ -136,7 +138,7 @@ export class PinePeakLiftVisuals {
     // --- cables (up + return), with sag between towers ---
     const towerIdx = towerIndicesAlong(pts.length);
     const knots = [0, ...towerIdx, pts.length - 1];
-    for (const side of [0, 1]) {
+    for (const lateral of [0, 1]) {
       const cable: THREE.Vector3[] = [];
       for (let j = 0; j < knots.length - 1; j++) {
         const a = pts[knots[j]!]!;
@@ -148,18 +150,18 @@ export class PinePeakLiftVisuals {
           const t = s / steps;
           cable.push(
             new THREE.Vector3(
-              a.x + (b.x - a.x) * t + leftX * CABLE_GAP_M * side,
+              a.x + (b.x - a.x) * t + leftX * CABLE_GAP_M * lateral,
               a.y + (b.y - a.y) * t - sag * 4 * t * (1 - t),
-              a.z + (b.z - a.z) * t + leftZ * CABLE_GAP_M * side,
+              a.z + (b.z - a.z) * t + leftZ * CABLE_GAP_M * lateral,
             ),
           );
         }
       }
       cable.push(
         new THREE.Vector3(
-          last.x + leftX * CABLE_GAP_M * side,
+          last.x + leftX * CABLE_GAP_M * lateral,
           last.y,
-          last.z + leftZ * CABLE_GAP_M * side,
+          last.z + leftZ * CABLE_GAP_M * lateral,
         ),
       );
       this.addRope(cable, cableMat, ropeMat);
@@ -258,10 +260,37 @@ export class PinePeakLiftVisuals {
     }
 
     // --- stations ---
+    const placements = library?.station ? liftStationPlacements(lift, CABLE_GAP_M) : null;
     for (const [station, isTop] of [
       [first, false],
       [last, true],
     ] as const) {
+      const placement = placements?.[isTop ? 1 : 0];
+      const variant = library?.station
+        ? isTop
+          ? library.station.top
+          : library.station.base
+        : null;
+      if (variant && placement) {
+        // Authored terminal: it brings its own apron, piers, cabin and
+        // wheel well, and its hub sits at the rope's height at the loading
+        // point, so the rope into the wheel runs level. A lift whose return
+        // rope runs to the right gets the template mirrored across X.
+        const rq = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, placement.faceYaw, 0));
+        const scale = new THREE.Vector3(placement.mirror, 1, 1);
+        for (const mesh of bakeTemplate(variant.body, [
+          new THREE.Matrix4().compose(placement.root, rq, scale),
+        ])) {
+          this.group.add(mesh);
+          this.disposables.push(mesh.geometry);
+        }
+        const wheel = new THREE.Mesh(variant.wheel.geometry, variant.wheel.materials);
+        wheel.position.copy(placement.hub);
+        wheel.castShadow = true;
+        this.group.add(wheel);
+        this.bullwheels.push(wheel);
+        continue;
+      }
       const sx = station.x + cx;
       const sz = station.z + cz;
       const ground = groundY(sx, sz);
@@ -316,19 +345,6 @@ export class PinePeakLiftVisuals {
       bodyGeo.dispose();
       band.dispose();
       cap.dispose();
-      // Rope loop from the loading point into the bullwheel.
-      for (const side of [0, 1]) {
-        const ox = leftX * CABLE_GAP_M * side;
-        const oz = leftZ * CABLE_GAP_M * side;
-        this.addRope(
-          [
-            new THREE.Vector3(station.x + ox, station.y, station.z + oz),
-            new THREE.Vector3(hx - cx + ox, hubY, hz - cz + oz),
-          ],
-          cableMat,
-          ropeMat,
-        );
-      }
       // Operator hut.
       const hut = new THREE.BoxGeometry(3.2, 2.8, 3.2);
       const hutX = sx + Math.cos(yaw) * 7.5;
@@ -339,6 +355,12 @@ export class PinePeakLiftVisuals {
       put('orange', hutRoof, hutX, groundY(hutX, hutZ) + 2.95, hutZ);
       hutRoof.dispose();
     }
+
+    // Rope round each bullwheel: level run-out to the hub, half circle
+    // (radius 2.6 m), level run back — the same loop the chairs ride.
+    const { breaks, totalLength } = this.loop;
+    this.addRope(this.ropeAlong(breaks[0]!, breaks[3]!), cableMat, ropeMat);
+    this.addRope(this.ropeAlong(breaks[4]!, totalLength), cableMat, ropeMat);
 
     const snowMat = new THREE.MeshStandardMaterial({ color: 0xf2f6fb, roughness: 0.85 });
     this.disposables.push(snowMat);
@@ -365,21 +387,23 @@ export class PinePeakLiftVisuals {
     // Library chair is owned by the library (shared by every lift).
     const chair = library ? library.chair : chairGeometry();
     if (!library) this.disposables.push(chair.geometry, ...chair.materials);
-    const chairSlots = chairCount;
-    this.upChairs = new THREE.InstancedMesh(chair.geometry, chair.materials, chairSlots);
-    this.downChairs = new THREE.InstancedMesh(chair.geometry, chair.materials, chairSlots);
-    for (const mesh of [this.upChairs, this.downChairs]) {
-      mesh.count = 0;
-      mesh.castShadow = true;
-      mesh.frustumCulled = false;
-      this.group.add(mesh);
-    }
-    this.leftX = leftX;
-    this.leftZ = leftZ;
+    this.chairs = new THREE.InstancedMesh(chair.geometry, chair.materials, chairCount);
+    this.chairs.count = 0;
+    this.chairs.castShadow = true;
+    this.chairs.frustumCulled = false;
+    this.group.add(this.chairs);
   }
 
-  private leftX = 0;
-  private leftZ = 0;
+  /** Polyline of the rope loop between two arcs (arcs sampled every ~0.6 m). */
+  private ropeAlong(a0: number, a1: number): THREE.Vector3[] {
+    const n = Math.max(2, Math.ceil((a1 - a0) / 0.6));
+    const out: THREE.Vector3[] = [];
+    for (let i = 0; i <= n; i++) {
+      const p = this.loop.poseAt(a0 + ((a1 - a0) * i) / n, this.sample);
+      out.push(new THREE.Vector3(p.x, p.y, p.z));
+    }
+    return out;
+  }
 
   /** A rope as a thin line (reads at any distance) plus a shaded tube
    *  (reads up close, catches the sun). */
@@ -400,46 +424,37 @@ export class PinePeakLiftVisuals {
   }
 
   /**
-   * Syncs both chair lines to the simulation poses (every chair is a
-   * simulated, boardable chair) and spins the bullwheels by the cable
-   * distance travelled since the last sync.
+   * Syncs the chairs to the simulation poses (every chair is a simulated,
+   * boardable chair on the one rope loop) and spins the bullwheels by the
+   * rope distance travelled since the last sync.
    */
   update(poses: readonly ChairPose[]): void {
-    const n = poses.length;
+    const n = Math.min(poses.length, this.chairs.instanceMatrix.count);
     if (n === 0) return;
-    const L = this.path.totalLength;
-    const step = L / n;
     const t = performance.now() / 1000;
     for (let i = 0; i < n; i++) {
       const pose = poses[i]!;
-      const sUp = this.arcOf(pose);
       // Chair faces −Z locally; θ = −yaw aligns it with the travel heading.
       this.euler.set(0, -pose.yaw, 0);
       this.pos.set(pose.position.x, pose.position.y + CHAIR_SEAT_OFFSET_Y, pose.position.z);
-      this.writeChair(this.upChairs, i, t, i * 1.7);
-      // Return line: arc mirrored along the loop, offset half a gap.
-      this.placeOnLine((L - sUp + step * 0.5 + L) % L, CABLE_GAP_M, true);
-      this.writeChair(this.downChairs, i, t, i * 1.7 + 0.9);
+      this.writeChair(this.chairs, i, t, i * 1.7);
     }
-    this.upChairs.count = n;
-    this.downChairs.count = n;
-    this.upChairs.instanceMatrix.needsUpdate = true;
-    this.downChairs.instanceMatrix.needsUpdate = true;
+    this.chairs.count = n;
+    this.chairs.instanceMatrix.needsUpdate = true;
 
-    // Bullwheels: both turn counter-clockwise seen from above (up line on
-    // the right going away, return on the left) — arc / radius.
-    // Diff in PHASE (cable distance): chairs crawl through the detachable
-    // terminals, the rope never does.
-    const arc = arcToPhase(this.arcOf(poses[0]!), this.profile);
+    // Bullwheels turn with the ROPE: rope phase (cable distance), not chair
+    // arc — chairs crawl through the terminals, the rope never does.
+    const phase = arcToPhase(poses[0]!.arc, this.profile);
     const P = this.profile.phaseLength;
-    if (!Number.isNaN(this.lastArc)) {
-      let d = arc - this.lastArc;
+    if (!Number.isNaN(this.lastPhase)) {
+      let d = phase - this.lastPhase;
       if (d < -P / 2) d += P;
       if (d > P / 2) d -= P;
-      this.wheelAngle += d / BULLWHEEL_R;
-      for (const wheel of this.bullwheels) wheel.rotation.y = this.wheelAngle;
+      this.wheelPhase += d;
+      const angle = bullwheelAngle(this.wheelPhase, this.lift.returnSide ?? 1);
+      for (const wheel of this.bullwheels) wheel.rotation.y = angle;
     }
-    this.lastArc = arc;
+    this.lastPhase = phase;
   }
 
   /** Composes one chair: yaw from this.euler, a gentle pendulum sway about
@@ -462,33 +477,9 @@ export class PinePeakLiftVisuals {
     mesh.setMatrixAt(index, this.matrix);
   }
 
-  /** Writes pos/euler for a chair at arc `s` on the up (0) or return line. */
-  private placeOnLine(s: number, lateral: number, returning: boolean): void {
-    this.path.positionAt(s, this.scratch);
-    this.path.tangentAt(s, this.tangent);
-    const heading = Math.atan2(this.tangent.x, -this.tangent.z) + (returning ? Math.PI : 0);
-    this.euler.set(0, -heading, 0);
-    this.pos.set(
-      this.scratch.x + this.leftX * lateral,
-      this.scratch.y - this.lift.seatDropM + CHAIR_SEAT_OFFSET_Y,
-      this.scratch.z + this.leftZ * lateral,
-    );
-  }
-
-  /** Arc length of a chair from its XZ position (straight lifts). */
-  private arcOf(pose: ChairPose): number {
-    const a = this.lift.path[0]!;
-    const b = this.lift.path[this.lift.path.length - 1]!;
-    const dx = b.x - a.x;
-    const dz = b.z - a.z;
-    const t = ((pose.position.x - a.x) * dx + (pose.position.z - a.z) * dz) / (dx * dx + dz * dz);
-    return Math.min(1, Math.max(0, t)) * this.path.totalLength;
-  }
-
   dispose(): void {
     for (const d of this.disposables) d.dispose();
-    this.upChairs.dispose();
-    this.downChairs.dispose();
+    this.chairs.dispose();
     this.group.removeFromParent();
   }
 }

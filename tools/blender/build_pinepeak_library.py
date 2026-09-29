@@ -10,12 +10,32 @@ named for the runtime lookup (src/render/mountain/pinepeak/pinepeakLibrary.ts):
   BOARD_RACK       snowboard rack; a root empty over BOARD_RACK_frame (timber
                    + steel + bindings) and BOARD_RACK_boards (five
                    vertex-coloured boards — see board_rack.py)
-  LIFT_CHAIR       detachable quad chair; origin = seat, faces −Z (glTF),
-                   grip on the cable at (0, 2.3, 0.35)
+  LIFT_CHAIR       detachable quad chair (lift_chair.py); origin = seat,
+                   faces −Z (glTF), grip on the cable at (0, 2.3, 0.35)
   LIFT_TOWER_HEAD  crossarm + sheave trains; origin = midpoint between the
                    two cables at cable height, cables at x = ±2.6
   LIFT_TERMINAL    bullwheel housing; origin = bullwheel hub at cable height
   LIFT_BULLWHEEL   the wheel alone (rotated by the runtime at cable speed)
+  LIFT_STATION_BASE  bottom terminal, LOADING ONLY (lift_station.py); a root
+                   empty on the ground at the footprint centre, nose toward the
+                   line (glTF −Z), over LIFT_STATION_BASE_shell (gabled
+                   timber roof, trusses, columns, glazed machine bay, drive
+                   house, hub pedestal, nets, LOAD board, lamps), _wheel
+                   (ORIGIN = the hub at cable height: spun by the runtime),
+                   _ground (packed-snow pad, deck, loading carpet + paint, the
+                   switchback queue maze on the up-line side, 4 turnstiles),
+                   _hut (operator cabin, window on the loading point) and _snow
+  LIFT_STATION_TOP   top terminal, UNLOADING ONLY: same children as BASE
+                   (LIFT_STATION_TOP_shell/_wheel/_ground/_hut/_snow) but the
+                   ground is an unloading ramp under the arriving line and an
+                   exit chute, with an UNLOAD board. Hub at (0, 2.8, +4.3) from
+                   the root in glTF axes for both; chairs travel the whole loop
+                   around the wheel (see lift_station.py for the swept-volume
+                   contract and which X side is the up line).
+                   These REPLACE the old single LIFT_STATION.
+  SNOWCAT          parked piste groomer (snowcat.py); a root empty on the
+                   ground at the footprint centre, front toward glTF +Z,
+                   over SNOWCAT_body, _tracks and _implements (blade + tiller)
 
 Blender is Z-up / front = +Y; glTF export turns that into Y-up / front = −Z.
 Trees carry a COLOR_0 attribute (linear) and share one material; the lift
@@ -23,6 +43,10 @@ parts use a few named flat materials.
 
 Run:  blender -b -P tools/blender/build_pinepeak_library.py
   or  exec() it from the MCP bridge (SNOWDOWN_ROOT must point at the repo).
+
+The board rack, lift chair, lift station and snowcat live in sibling modules
+(board_rack.py, lift_chair.py, lift_station.py, snowcat.py — all built with
+prop_build.py); this script imports them and lists them in the GLB.
 """
 
 import math
@@ -295,55 +319,6 @@ def join(parts, name):
     return ob
 
 
-def lift_chair(steel, red, dark):
-    # Seat at origin (top of cushion ≈ 0.16), back toward −Y, grip over the
-    # cable at z = 2.3, y = −0.35 (glTF: y 2.3, z +0.35).
-    W = 2.3
-
-    def frame(bm):
-        # hanger: grip down behind the back, bending forward under the seat
-        tube(bm, (0, -0.35, 2.25), (0, -0.62, 1.2), 0.055)
-        tube(bm, (0, -0.62, 1.2), (0, -0.55, 0.05), 0.055)
-        tube(bm, (-W / 2, -0.5, 0.02), (W / 2, -0.5, 0.02), 0.045)
-        # side frames + armrests
-        for sx in (-W / 2 - 0.03, W / 2 + 0.03):
-            tube(bm, (sx, -0.5, 0.02), (sx, 0.32, 0.02), 0.04)
-            tube(bm, (sx, -0.46, 0.02), (sx, -0.56, 0.72), 0.04)
-            tube(bm, (sx, -0.42, 0.34), (sx, 0.22, 0.34), 0.035)
-        # safety bar: pivots at the back top, lowered over the laps
-        tube(bm, (-W / 2 - 0.03, -0.52, 0.72), (-W / 2 - 0.03, 0.55, 0.62), 0.03)
-        tube(bm, (W / 2 + 0.03, -0.52, 0.72), (W / 2 + 0.03, 0.55, 0.62), 0.03)
-        tube(bm, (-W / 2 - 0.03, 0.55, 0.62), (W / 2 + 0.03, 0.55, 0.62), 0.03)
-        # footrest
-        tube(bm, (0, 0.55, 0.62), (0, 0.62, -0.42), 0.03)
-        tube(bm, (-0.7, 0.62, -0.42), (0.7, 0.62, -0.42), 0.035)
-
-    def grip(bm):
-        # detachable grip: jaw on the rope + carriage with guide wheels that
-        # ride the station rails when the chair unclips
-        soft_box(bm, Vector((0, -0.35, 2.32)), (0.5, 0.34, 0.26), 0.04)
-        box(bm, Vector((0, -0.35, 2.52)), (0.26, 0.2, 0.16))
-        for sx in (-1, 1):
-            m = Matrix.Translation((sx * 0.33, -0.35, 2.36)) @ Matrix.Rotation(math.pi / 2, 4, "Y")
-            bmesh.ops.create_cone(bm, cap_ends=True, segments=10, radius1=0.11, radius2=0.11, depth=0.08, matrix=m)
-        # tag plate on the hanger (chair number)
-        box(bm, Vector((0, -0.6, 1.55)), (0.26, 0.03, 0.2))
-
-    def seat(bm):
-        # four bevelled cushions + four back pads read as a padded quad chair
-        tilt = Matrix.Rotation(-0.14, 4, "X")
-        for i in range(4):
-            x = -W / 2 + W / 8 + i * W / 4
-            soft_box(bm, Vector((x, -0.08, 0.1)), (W / 4 - 0.05, 0.64, 0.15), 0.045)
-            soft_box(bm, Vector((x, -0.5, 0.52)), (W / 4 - 0.05, 0.11, 0.7), 0.04, tilt)
-
-    def trim(bm):
-        # dark backrest shell behind the pads
-        box(bm, Vector((0, -0.57, 0.5)), (W + 0.02, 0.04, 0.74), Matrix.Rotation(-0.14, 4, "X"))
-
-    return join([(frame, steel), (grip, dark), (seat, red), (trim, dark)], "LIFT_CHAIR")
-
-
 def tower_head(steel, orange, dark):
     half = CABLE_GAP / 2
 
@@ -462,23 +437,42 @@ def build():
 
     steel = flat_material("LIFT_STEEL", 0x4A5058, 0.5, 0.45)
     dark = flat_material("LIFT_DARK", 0x2A2E35, 0.55, 0.4)
-    red = flat_material("LIFT_SEAT_RED", 0xD8382B, 0.55)
     orange = flat_material("LIFT_ORANGE", 0xF06A1F, 0.6)
     housing = flat_material("LIFT_HOUSING", 0x8B9199, 0.45, 0.35)
     snow = flat_material("LIFT_SNOW", 0xF2F6FB, 0.85)
     glass = flat_material("LIFT_GLASS", 0x2B3B4A, 0.2, 0.3)
-    objs.append(lift_chair(steel, red, dark))
     objs.append(tower_head(steel, orange, dark))
     objs.append(terminal(steel, orange, housing, snow, glass))
     objs.append(bullwheel(dark, orange))
 
-    # village building types (see village_buildings.py)
     import importlib
     import sys
 
     tools_dir = os.path.join(ROOT, "tools", "blender")
     if tools_dir not in sys.path:
         sys.path.insert(0, tools_dir)
+
+    # authored lift chair (see lift_chair.py). Built AFTER reset_scene and the
+    # flat materials above: its palette reuses LIFT_DARK/STEEL/HOUSING/SNOW by
+    # name and adds the navy cushions.
+    import lift_chair
+
+    importlib.reload(lift_chair)
+    objs.append(lift_chair.build_all(lift_chair.materials()))
+
+    # chairlift terminals (see lift_station.py) — two roots (BASE, TOP), five children each
+    import lift_station
+
+    importlib.reload(lift_station)
+    objs.extend(lift_station.build_all(lift_station.materials()))
+
+    # piste groomer (see snowcat.py) — a root empty with three children
+    import snowcat
+
+    importlib.reload(snowcat)
+    objs.append(snowcat.build_all(snowcat.materials()))
+
+    # village building types (see village_buildings.py)
     import village_buildings
 
     importlib.reload(village_buildings)
@@ -505,7 +499,7 @@ def export(objs):
     bpy.ops.object.select_all(action="DESELECT")
     for ob in objs:
         ob.select_set(True)
-        for child in ob.children:  # BOARD_RACK is an empty with mesh children
+        for child in ob.children:  # BOARD_RACK, LIFT_STATION_BASE/TOP, SNOWCAT: empties with mesh children
             child.select_set(True)
     bpy.ops.export_scene.gltf(
         filepath=GLB_OUT,

@@ -37,6 +37,28 @@ export interface BoardRackTemplate {
   boards: THREE.BufferGeometry;
 }
 
+/**
+ * Chairlift terminal (tools/blender/lift_station.py): one static body (volume,
+ * piers, apron, hut, roof snow — merged, one group per material) plus the
+ * bullwheel, whose origin is its hub so the runtime can spin it in place.
+ * The body's origin is on the ground at the footprint centre; the hub sits
+ * at (0, 2.8, +4.3) from it (see pinepeakStations.ts).
+ */
+export interface StationTemplate {
+  body: MeshTemplate;
+  wheel: MeshTemplate;
+}
+
+/**
+ * The two terminal variants: `base` (LIFT_STATION_BASE, loading side) at the
+ * bottom of a lift and `top` (LIFT_STATION_TOP, unloading side) at the top.
+ * Same origin/hub contract; an older GLB with only LIFT_STATION serves both.
+ */
+export interface StationVariants {
+  base: StationTemplate;
+  top: StationTemplate;
+}
+
 export interface PinePeakLibrary {
   /** Near-LOD conifer variants (vertex-coloured, share the forest material). */
   pines: THREE.BufferGeometry[];
@@ -47,6 +69,10 @@ export interface PinePeakLibrary {
   towerHead: MeshTemplate;
   terminal: MeshTemplate;
   bullwheel: MeshTemplate;
+  /** Authored lift terminals (null with an older library GLB: `terminal`). */
+  station: StationVariants | null;
+  /** Parked piste groomer (null with an older library GLB). */
+  snowcat: MeshTemplate | null;
   /** Village building types (repainted per building by material name). */
   buildings: Map<BuildingType, TemplatePart[]>;
   /** Snowboard rack (null with an older library GLB). */
@@ -89,24 +115,37 @@ function vertexColorGeometry(root: THREE.Object3D, name: string): THREE.BufferGe
   return merged;
 }
 
-/** Multi-material template → one geometry with groups (InstancedMesh-ready). */
-function meshTemplate(root: THREE.Object3D, name: string): MeshTemplate {
-  const parts = collect(root, name);
-  const materials = parts.map(({ material }) => {
-    const m = material.clone();
-    if (m instanceof THREE.MeshStandardMaterial) m.flatShading = true;
-    return m;
-  });
-  const geometries = parts.map(({ geometry }) => {
+/**
+ * Multi-material template → one geometry with groups (InstancedMesh-ready).
+ * Several root names (a prop authored as a group of meshes) fold into one
+ * template with a single group per material, however many objects share it.
+ */
+function meshTemplate(root: THREE.Object3D, ...names: string[]): MeshTemplate {
+  const parts = names.flatMap((name) => collect(root, name));
+  const materials: THREE.Material[] = [];
+  const buckets: THREE.BufferGeometry[][] = [];
+  for (const { material, geometry } of parts) {
+    let slot = names.length > 1 ? materials.findIndex((m) => m.name === material.name) : -1;
+    if (slot < 0) {
+      const m = material.clone();
+      if (m instanceof THREE.MeshStandardMaterial) m.flatShading = true;
+      slot = materials.push(m) - 1;
+      buckets.push([]);
+    }
     const g = geometry.index ? geometry.toNonIndexed() : geometry;
     if (g !== geometry) geometry.dispose();
     for (const key of Object.keys(g.attributes)) {
       if (key !== 'position' && key !== 'normal') g.deleteAttribute(key);
     }
-    return g;
+    buckets[slot]!.push(g);
+  }
+  const perMaterial = buckets.map((list) => {
+    const merged = list.length === 1 ? list[0]! : mergeGeometries(list)!;
+    if (merged !== list[0]) for (const g of list) g.dispose();
+    return merged;
   });
-  const geometry = mergeGeometries(geometries, true)!;
-  for (const g of geometries) g.dispose();
+  const geometry = mergeGeometries(perMaterial, true)!;
+  for (const g of perMaterial) g.dispose();
   geometry.computeBoundingSphere();
   return { geometry, materials };
 }
@@ -122,6 +161,31 @@ export function extractPinePeakLibrary(
   const towerHead = meshTemplate(root, 'LIFT_TOWER_HEAD');
   const terminal = meshTemplate(root, 'LIFT_TERMINAL');
   const bullwheel = meshTemplate(root, 'LIFT_BULLWHEEL');
+  // Terminal and groomer are groups of meshes under a root empty; the station
+  // wheel stays a template of its own (its origin is the hub).
+  const stationOf = (prefix: string): StationTemplate | null =>
+    root.getObjectByName(`${prefix}_shell`)
+      ? {
+          body: meshTemplate(
+            root,
+            `${prefix}_shell`,
+            `${prefix}_ground`,
+            `${prefix}_hut`,
+            `${prefix}_snow`,
+          ),
+          wheel: meshTemplate(root, `${prefix}_wheel`),
+        }
+      : null;
+  const stationBase = stationOf('LIFT_STATION_BASE');
+  const stationTop = stationOf('LIFT_STATION_TOP');
+  // Older GLBs: one shared LIFT_STATION (built once, shared by both ends).
+  const stationAny = stationBase ?? stationTop ?? stationOf('LIFT_STATION');
+  const station: StationVariants | null = stationAny
+    ? { base: stationBase ?? stationAny, top: stationTop ?? stationAny }
+    : null;
+  const snowcat = root.getObjectByName('SNOWCAT_body')
+    ? meshTemplate(root, 'SNOWCAT_body', 'SNOWCAT_tracks', 'SNOWCAT_implements')
+    : null;
   const boardRack = root.getObjectByName('BOARD_RACK_frame')
     ? {
         frame: meshTemplate(root, 'BOARD_RACK_frame'),
@@ -154,6 +218,8 @@ export function extractPinePeakLibrary(
     towerHead,
     terminal,
     bullwheel,
+    station,
+    snowcat,
     buildings,
     boardRack,
     park,
@@ -162,7 +228,13 @@ export function extractPinePeakLibrary(
       for (const parts of buildings.values()) for (const p of parts) p.geometry.dispose();
       for (const g of [...pines, pineFar]) g.dispose();
       pineMid?.dispose();
-      for (const t of [chair, towerHead, terminal, bullwheel]) {
+      const templates = [chair, towerHead, terminal, bullwheel];
+      if (station) {
+        // base/top may be the same shared template: dispose each once.
+        for (const st of new Set([station.base, station.top])) templates.push(st.body, st.wheel);
+      }
+      if (snowcat) templates.push(snowcat);
+      for (const t of templates) {
         t.geometry.dispose();
         for (const m of t.materials) m.dispose();
       }
@@ -173,6 +245,22 @@ export function extractPinePeakLibrary(
       }
     },
   };
+}
+
+/** Reverses the triangle winding of a non-indexed geometry (position + normal). */
+function flipWinding(geometry: THREE.BufferGeometry): void {
+  for (const key of ['position', 'normal'] as const) {
+    const attr = geometry.getAttribute(key) as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+    for (let v = 0; v + 8 < arr.length; v += 9) {
+      for (let c = 0; c < 3; c++) {
+        const tmp = arr[v + 3 + c]!;
+        arr[v + 3 + c] = arr[v + 6 + c]!;
+        arr[v + 6 + c] = tmp;
+      }
+    }
+    attr.needsUpdate = true;
+  }
 }
 
 /**
@@ -198,7 +286,13 @@ export function bakeTemplate(
       const arr = attr.array.slice(group.start * 3, (group.start + group.count) * 3);
       slice.setAttribute(key, new THREE.BufferAttribute(arr, 3));
     }
-    for (const m of matrices) pieces.push(slice.clone().applyMatrix4(m));
+    for (const m of matrices) {
+      const piece = slice.clone().applyMatrix4(m);
+      // A mirrored transform flips the winding: swap two vertices of every
+      // triangle (the geometry is non-indexed) to keep the faces outward.
+      if (m.determinant() < 0) flipWinding(piece);
+      pieces.push(piece);
+    }
     slice.dispose();
     const merged = mergeGeometries(pieces)!;
     for (const p of pieces) p.dispose();
