@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { runScenario } from './Scenario';
 import { grayboxTrackScenario } from './definitions';
-import { RapierPhysicsAdapter } from '../../physics/RapierPhysicsAdapter';
-import { GRAVITY } from '../config';
-import { TelemetryRecorder } from '../telemetry/TelemetryRecorder';
-import { GRAYBOX_TRACK, TRACK_SPAWN, buildTrackSegments } from '../systems/GrayboxTrack';
+import { RapierPhysicsAdapter } from '../../src/physics/RapierPhysicsAdapter';
+import { GRAVITY } from '../../src/simulation/config';
+import { TelemetryRecorder } from '../../src/simulation/telemetry/TelemetryRecorder';
+import { GRAYBOX_TRACK, TRACK_SPAWN, buildTrackSegments } from '../fixtures/GrayboxTrack';
 
 /** Longest run of ungrounded ticks (the ramp launch should stand out). */
 function longestAirtimeTicks(samples: readonly { grounded: boolean }[]): number {

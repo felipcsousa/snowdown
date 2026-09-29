@@ -2,18 +2,22 @@
 
 ## Verificar alterações
 
-| Comando             | Verifica                        |
-| ------------------- | ------------------------------- |
-| `npm run typecheck` | Tipos TypeScript                |
-| `npm run lint`      | Regras ESLint                   |
-| `npm test`          | Testes unitários e de simulação |
-| `npm run build`     | Typecheck e bundle de produção  |
-| `npm run preview`   | Serve o build gerado            |
+| Comando                | Verifica                        |
+| ---------------------- | ------------------------------- |
+| `npm run typecheck`    | Tipos TypeScript                |
+| `npm run lint`         | Regras ESLint                   |
+| `npm run format:check` | Formatação Prettier             |
+| `npm test`             | Testes unitários e de simulação |
+| `npm run build`        | Typecheck e bundle de produção  |
+| `npm run preview`      | Serve o build gerado            |
 
-Os testes em `tests/pinepeak*.test.ts` cobrem terreno, descida, lifts,
-park e mobiliário. Os testes em `src/` cobrem as regras compartilhadas de
-entrada, simulação, física e renderização. O jogo distribuído carrega apenas
-o PinePeak; fixtures de teste não são rotas do app.
+`npm run format` aplica o Prettier. Os testes em `tests/pinepeak*.test.ts`
+cobrem terreno, descida, lifts, park e mobiliário. Os testes em `src/` cobrem
+as regras compartilhadas de entrada, simulação, física e renderização.
+
+O jogo distribuído carrega apenas o PinePeak. As montanhas usadas só em
+testes (a graybox e as sintéticas) vivem em `tests/fixtures/` e
+`tests/helpers/`; o código de produção em `src/` não as importa.
 
 ## Assets do jogo
 
@@ -26,6 +30,7 @@ necessário para rodar o jogo.
 | Asset                                 | Fonte e gerador                                                                                                                      |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Rider animado                         | `assets/characters/explorer_rigged.blend` → `tools/blender/animate_rider.py`                                                         |
+| Rider de fallback (poses e rígido)    | `public/assets/characters/snowboarder-poses.glb` e `snowboarder.glb`; `assets/characters/snowboarder_poses.blend`; sem script        |
 | Prancha e bindings                    | `tools/blender/build_snowboard.py` → `assets/characters/snowboard.blend` e `public/assets/characters/snowboard.glb`                  |
 | Pinheiros, lifts e racks              | `tools/blender/build_pinepeak_library.py` → `assets/pinepeak/pinepeak_library.blend` e `public/assets/pinepeak/pinepeak-library.glb` |
 | Placas, pórticos e mobiliário do park | `tools/blender/build_park_library.py` → `assets/pinepeak/park_library.blend` e `public/assets/pinepeak/park-library.glb`             |
@@ -53,12 +58,17 @@ node tools/pinepeak/run.mjs /tools/pinepeak/inspect.ts pinepeak.png
 node tools/pinepeak/run.mjs /tools/pinepeak/flow.ts
 node tools/pinepeak/run.mjs /tools/pinepeak/curvature.ts
 node tools/pinepeak/run.mjs /tools/pinepeak/edges.ts
+node tools/pinepeak/run.mjs /tools/pinepeak/timing.ts
 ```
 
-`F2` mostra a topologia no mundo; `F3` abre telemetria; `F4` ativa gizmos
-(teclas `1`–`8` escolhem cada um); `F5` usa a câmera aérea; `F9` exporta a
-telemetria da sessão. `F6`, `F7`, `F8` e `F10` alternam camadas de feedback.
-`#motionAudit` habilita a auditoria de movimento no carregamento.
+`inspect.ts` grava um PNG do terreno (o argumento é o nome do arquivo);
+`timing.ts` mede o tempo de bake do terreno, da montanha e do cenário.
+
+No jogo, `F2` mostra a topologia no mundo; `F3` abre telemetria; `F4` ativa
+gizmos (teclas `1`–`8` escolhem cada um); `F5` usa a câmera aérea; `F9`
+exporta a telemetria da sessão. `F6`, `F7`, `F8` e `F10` alternam camadas de
+feedback. `#debug` mostra o HUD de depuração e `#motionAudit` habilita a
+auditoria de movimento no carregamento.
 
 O build atual inclui Rapier no chunk principal e o Vite pode avisar sobre
 seu tamanho. Para investigar desempenho em uma máquina específica, use o

@@ -35,6 +35,14 @@ solta ou encaixa a prancha para andar a pé. A pé, `WASD` é relativo à câmer
 Regular/Goofy é selecionado no menu e salvo no navegador. O rider também
 pode descer em switch.
 
+## Gamepad e teclas alternativas
+
+As setas equivalem a `W`/`A`/`S`/`D`. No gamepad (layout padrão), o analógico
+esquerdo dirige (eixo X) e distribui o peso (eixo Y); `A`/Cross faz o pop,
+`B`/Circle freia, `X`/Square agacha ou agarra, `Y`/Triangle embarca no
+teleférico e `RB`/R1 rema. Em Pro, `LT` e `RT` aplicam pressão no heel e no
+toe edge; o Simple ignora os gatilhos.
+
 ## Truques e park
 
 Giros, flips, grabs e slides em boxes somam pontos. O jogo avalia rotação,

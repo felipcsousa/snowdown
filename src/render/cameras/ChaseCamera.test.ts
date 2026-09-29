@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { Simulation } from '../../simulation/Simulation';
-import { grayboxTrackScenario } from '../../simulation/scenarios/definitions';
+import { grayboxTrackScenario } from '../../../tests/scenarios/definitions';
 import { RapierPhysicsAdapter } from '../../physics/RapierPhysicsAdapter';
 import { GRAVITY } from '../../simulation/config';
 import { ChaseCamera, type CameraFrameInput } from './ChaseCamera';

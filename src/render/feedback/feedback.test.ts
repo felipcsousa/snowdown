@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { detectImpact } from './feedbackSettings';
 import { Simulation } from '../../simulation/Simulation';
-import { landingScenario } from '../../simulation/scenarios/definitions';
+import { landingScenario } from '../../../tests/scenarios/definitions';
 import { RapierPhysicsAdapter } from '../../physics/RapierPhysicsAdapter';
 import { GRAVITY } from '../../simulation/config';
 import { testPlayerState } from '../../../tests/helpers/testPlayerState';

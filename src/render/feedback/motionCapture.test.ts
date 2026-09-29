@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Simulation } from '../../simulation/Simulation';
-import { constantInput } from '../../simulation/scenarios/Scenario';
-import { constantSlopeScenario } from '../../simulation/scenarios/definitions';
+import { constantInput } from '../../../tests/scenarios/Scenario';
+import { constantSlopeScenario } from '../../../tests/scenarios/definitions';
 import { RapierPhysicsAdapter } from '../../physics/RapierPhysicsAdapter';
 import { GRAVITY } from '../../simulation/config';
 import { ChaseCamera } from '../cameras/ChaseCamera';

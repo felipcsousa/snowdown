@@ -23,7 +23,7 @@ export interface GroundHit {
 
 /**
  * Ground probing via raycasts — authoritative ground state, independent of
- * collision callbacks (docs/PHYSICS.md). Three parallel rays along −worldUp
+ * collision callbacks. Three parallel rays along −worldUp
  * (center + fore/aft along the board) average their normals to smooth segment
  * seams; the central ray defines grounded/groundPoint/distance.
  */

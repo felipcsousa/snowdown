@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { runScenario, constantInput } from './Scenario';
-import { createInputSnapshot } from '../state/InputSnapshot';
+import { createInputSnapshot } from '../../src/simulation/state/InputSnapshot';
 import type { ScenarioDefinition } from './Scenario';
 import { grayboxTrackScenario, constantSlopeScenario } from './definitions';
-import { RapierPhysicsAdapter } from '../../physics/RapierPhysicsAdapter';
-import { GRAVITY } from '../config';
-import { SnowboardPhysicsSystem } from '../systems/SnowboardPhysicsSystem';
-import { StubPhysicsWorld } from '../../../tests/helpers/StubPhysicsWorld';
-import { testPlayerState } from '../../../tests/helpers/testPlayerState';
-import { TelemetryRecorder, type TelemetrySample } from '../telemetry/TelemetryRecorder';
-import type { ResolvedControls } from '../controls/ControlTypes';
+import { RapierPhysicsAdapter } from '../../src/physics/RapierPhysicsAdapter';
+import { GRAVITY } from '../../src/simulation/config';
+import { SnowboardPhysicsSystem } from '../../src/simulation/systems/SnowboardPhysicsSystem';
+import { StubPhysicsWorld } from '../helpers/StubPhysicsWorld';
+import { testPlayerState } from '../helpers/testPlayerState';
+import {
+  TelemetryRecorder,
+  type TelemetrySample,
+} from '../../src/simulation/telemetry/TelemetryRecorder';
+import type { ResolvedControls } from '../../src/simulation/controls/ControlTypes';
 
 function resolved(partial: Partial<ResolvedControls>): ResolvedControls {
   return {

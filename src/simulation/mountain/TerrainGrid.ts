@@ -3,9 +3,9 @@ import type { Vec3 } from '../state/Vec3';
 /**
  * Baked height terrain: the single shared numeric surface consumed by physics
  * (heightfield collider), rendering (mesh) and tests. Pure data + sampling —
- * no Three.js, no physics engine (P7). The graybox generator bakes it once;
- * a future GLB pipeline will produce the same structure (or a trimesh — the
- * simulation only ever sees physics raycasts, never this type directly).
+ * no Three.js, no physics engine (P7). The PinePeak terrain bake produces it
+ * once; the simulation only ever sees physics raycasts, never this type
+ * directly.
  */
 export interface TerrainGrid {
   /** Grid points along +X. */
@@ -60,7 +60,7 @@ export type TerrainSampleGrid = Pick<
 
 /**
  * Bilinear height at a world position. Positions outside the grid clamp to
- * the border (the graybox valley walls rise at the edges, so clamping is
+ * the border (the valley walls rise at the edges, so clamping is
  * visually and physically benign).
  */
 export function terrainHeightAt(grid: TerrainSampleGrid, x: number, z: number): number {

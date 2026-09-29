@@ -1,3 +1,8 @@
+import type { MountainDefinition } from '../simulation/mountain/MountainDefinition';
+import type { Renderer } from '../render/Renderer';
+import type { PisteInfo, TokenInfo } from '../simulation/game/GameSession';
+import type { MinimapLandmark } from '../ui/Minimap';
+import type { TrailMapSource } from '../ui/TrailMapOverlay';
 import type { PhysicsWorld, TrimeshDesc } from '../physics/PhysicsWorld';
 import type { ArenaHandles } from '../simulation/systems/WorldSetup';
 import type { WorldSetup } from '../simulation/Simulation';
@@ -8,12 +13,39 @@ import {
   type PinePeakMountain,
 } from '../simulation/mountain/pinepeak/pinepeakMountain';
 import { buildPinePeakWorld } from '../render/mountain/pinepeak/pinepeakWorld';
-import type { MountainBundle } from './mountainBundle';
 import { renderTrailMap } from '../render/mountain/pinepeak/pinepeakTrailMap';
 import { PINEPEAK_PRESENTATION } from '../render/presentation';
 import type { PinePeakLibrary } from '../render/mountain/pinepeak/pinepeakLibrary';
 import { bakePinePeakSync, type PinePeakBaked } from './pinepeakBake';
 import { LAKE, PISTES, SUMMIT_Y, VILLAGE } from '../simulation/mountain/pinepeak/pinepeakLayout';
+
+/**
+ * PinePeak data and world assembly consumed by GameApp. The bundle owns the
+ * terrain collider, scenery, lift visuals and game content.
+ */
+export interface PinePeakBundle {
+  /** Authoritative gameplay metadata (pistes, lifts, regions, spawns). */
+  readonly definition: MountainDefinition;
+  /** Arena builder handed straight to `SimulationOptions.worldSetup`. */
+  readonly worldSetup: WorldSetup;
+  /**
+   * Adds PinePeak visuals after the Simulation exists. `chairCountOf` reads
+   * per-lift chair counts from the live LiftSystem.
+   */
+  attach(renderer: Renderer, chairCountOf: (liftId: string) => number): void;
+  /** Medal targets, pickups and map landmarks. */
+  readonly game?: {
+    pistes: PisteInfo[];
+    tokens: TokenInfo[];
+    landmarks: MinimapLandmark[];
+    /** Trail-map altitude of world y = 0 and metres per world metre. */
+    altitude: { baseM: number; scale: number };
+    /** Per-piste length / average pitch for the trail-map legend. */
+    pisteStats: Record<string, { lengthM: number; avgDeg: number }>;
+    /** Lazily drawn trail map (M key). */
+    trailMap(): TrailMapSource;
+  };
+}
 
 /**
  * Physics arena for PinePeak: the baked heightfield (same grid the renderer
@@ -53,7 +85,7 @@ export function createPinePeakWorld(
  *  world mounts on procedural fallbacks and hot-swaps them when it lands. */
 export function buildPinePeakBundle(
   opts: { library?: Promise<PinePeakLibrary>; baked?: PinePeakBaked } = {},
-): MountainBundle {
+): PinePeakBundle {
   // The bake normally arrives from the menu-time worker (pinepeakBake.ts).
   const { mountain, scenery } = opts.baked ?? bakePinePeakSync();
   return {

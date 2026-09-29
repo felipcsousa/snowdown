@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { runScenario, type ScenarioDefinition } from '../src/simulation/scenarios/Scenario';
+import { runScenario, type ScenarioDefinition } from './scenarios/Scenario';
 import { StubPhysicsWorld } from './helpers/StubPhysicsWorld';
 import { syntheticMountain } from './helpers/syntheticMountain';
 import { createTerrainGrid } from '../src/simulation/mountain/TerrainGrid';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MountainSession } from './MountainSession';
-import { GRAYBOX_IDS } from '../mountain/graybox/grayboxMountain';
+import { GRAYBOX_IDS } from '../../../tests/fixtures/graybox/grayboxMountain';
 import type { CompletedRun } from '../runs/RunSystem';
 import { createRunStats } from '../runs/RunStats';
 

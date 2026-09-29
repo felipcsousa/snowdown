@@ -1,17 +1,17 @@
-import { Simulation } from '../Simulation';
-import type { MountainDefinition } from '../mountain/MountainDefinition';
-import type { SimulationState } from '../state/SimulationState';
-import type { InputSnapshot } from '../state/InputSnapshot';
-import { createInputSnapshot } from '../state/InputSnapshot';
-import type { PhysicsWorld } from '../../physics/PhysicsWorld';
-import type { WorldSetup } from '../Simulation';
-import type { TelemetryRecorder } from '../telemetry/TelemetryRecorder';
-import type { SnowboardTuning } from '../tuning/SnowboardTuning';
-import type { AssistSettings, ControlMode } from '../controls/ControlTypes';
-import { Rng } from '../Rng';
+import { Simulation } from '../../src/simulation/Simulation';
+import type { MountainDefinition } from '../../src/simulation/mountain/MountainDefinition';
+import type { SimulationState } from '../../src/simulation/state/SimulationState';
+import type { InputSnapshot } from '../../src/simulation/state/InputSnapshot';
+import { createInputSnapshot } from '../../src/simulation/state/InputSnapshot';
+import type { PhysicsWorld } from '../../src/physics/PhysicsWorld';
+import type { WorldSetup } from '../../src/simulation/Simulation';
+import type { TelemetryRecorder } from '../../src/simulation/telemetry/TelemetryRecorder';
+import type { SnowboardTuning } from '../../src/simulation/tuning/SnowboardTuning';
+import type { AssistSettings, ControlMode } from '../../src/simulation/controls/ControlTypes';
+import { Rng } from '../../src/simulation/Rng';
 
 /**
- * Headless, reproducible simulation scenarios (docs/PROGRESS.md — P1.5).
+ * Headless, reproducible simulation scenarios.
  * A scenario is pure data + a builder; the caller picks the physics backend
  * (StubPhysicsWorld for fast determinism tests, Rapier for contact realism).
  */

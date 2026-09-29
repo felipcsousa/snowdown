@@ -1,7 +1,7 @@
 import type { Vec3 } from '../state/Vec3';
 
 /**
- * Pure math for the rudimentary snowboard model (docs/PHYSICS.md).
+ * Pure math for the rudimentary snowboard model.
  * No physics engine, no state — every function here is unit-tested and used
  * by SnowboardPhysicsSystem / GroundProbeSystem inside the fixed tick.
  */
@@ -14,10 +14,7 @@ export const GRAVITY_ACCEL = 9.81;
  * nose-first, −1 tail-first (0 = sideways). Callers pick their own
  * commitment threshold — the projection itself is this one function.
  */
-export function travelAlong(
-  velocity: Readonly<Vec3>,
-  boardForward: Readonly<Vec3>,
-): number {
+export function travelAlong(velocity: Readonly<Vec3>, boardForward: Readonly<Vec3>): number {
   const hv = Math.hypot(velocity.x, velocity.z);
   if (hv <= 1e-3) return 1;
   return (velocity.x * boardForward.x + velocity.z * boardForward.z) / hv;

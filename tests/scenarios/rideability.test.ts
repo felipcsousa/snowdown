@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { runScenario, constantInput } from './Scenario';
 import { flatGroundScenario, constantSlopeScenario } from './definitions';
-import { StubPhysicsWorld } from '../../../tests/helpers/StubPhysicsWorld';
-import { RapierPhysicsAdapter } from '../../physics/RapierPhysicsAdapter';
-import { GRAVITY } from '../config';
-import { TelemetryRecorder } from '../telemetry/TelemetryRecorder';
-import { createInputSnapshot, type InputSnapshot } from '../state/InputSnapshot';
-import type { SimulationState } from '../state/SimulationState';
-import { buildGrayboxMountain } from '../mountain/graybox/grayboxMountain';
-import { terrainHeightAt } from '../mountain/TerrainGrid';
-import { createTerrainGrid } from '../mountain/TerrainGrid';
-import type { MountainDefinition } from '../mountain/MountainDefinition';
-import type { WorldSetup } from '../Simulation';
-import type { ArenaHandles } from '../systems/WorldSetup';
+import { StubPhysicsWorld } from '../helpers/StubPhysicsWorld';
+import { RapierPhysicsAdapter } from '../../src/physics/RapierPhysicsAdapter';
+import { GRAVITY } from '../../src/simulation/config';
+import { TelemetryRecorder } from '../../src/simulation/telemetry/TelemetryRecorder';
+import { createInputSnapshot, type InputSnapshot } from '../../src/simulation/state/InputSnapshot';
+import type { SimulationState } from '../../src/simulation/state/SimulationState';
+import { buildGrayboxMountain } from '../fixtures/graybox/grayboxMountain';
+import { terrainHeightAt } from '../../src/simulation/mountain/TerrainGrid';
+import { createTerrainGrid } from '../../src/simulation/mountain/TerrainGrid';
+import type { MountainDefinition } from '../../src/simulation/mountain/MountainDefinition';
+import type { WorldSetup } from '../../src/simulation/Simulation';
+import type { ArenaHandles } from '../../src/simulation/systems/WorldSetup';
 
 /** Comprimentos dos trechos no ar (runs de ticks consecutivos airborne). */
 function airtimeRuns(samples: readonly { grounded: boolean; tick: number }[]): number[] {

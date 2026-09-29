@@ -29,7 +29,7 @@ function wrapDeg(deg: number): number {
 }
 
 /**
- * Snowboard model (P3 — one physics for both controllers, docs/PHYSICS.md).
+ * Snowboard model (P3 — one physics for both controllers).
  *
  * Consumes ResolvedControls (the output of the mode/assist layer): steering
  * rotates the board's yaw with authority that scales with EDGE ENGAGEMENT

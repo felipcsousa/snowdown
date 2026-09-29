@@ -50,9 +50,8 @@ import {
 } from '../simulation/mountain/MountainDefinition';
 import { difficultyCss } from '../render/difficultyPalette';
 import { buildDebugRows, buildHudData, type HudViewContext } from '../ui/hudViewModel';
-import { buildPinePeakBundle } from './pinepeakBundle';
+import { buildPinePeakBundle, type PinePeakBundle } from './pinepeakBundle';
 import { GameController } from './gameController';
-import type { MountainBundle } from './mountainBundle';
 import { MountainSession } from '../simulation/session/MountainSession';
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
 import { AssetManager } from '../assets/AssetManager';
@@ -229,7 +228,7 @@ export class GameApp {
     // contract is unaffected).
     const characterLoad = this.loadCharacter();
 
-    const bundle: MountainBundle = buildPinePeakBundle({
+    const bundle: PinePeakBundle = buildPinePeakBundle({
       library: this.pinepeakLibraryOnce(),
       baked: await this.pinepeakBakeOnce(),
     });

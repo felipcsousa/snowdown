@@ -6,7 +6,7 @@ export default defineConfig({
     target: 'es2022',
     sourcemap: true,
     // Rapier compat inlines its WASM as base64, which inflates the JS chunk.
-    // Review the warning budget in docs/PERFORMANCE.md when assets grow.
+    // Raise or split chunks deliberately when assets grow (see docs/DEVELOPMENT.md).
     chunkSizeWarningLimit: 2500,
   },
   server: {
