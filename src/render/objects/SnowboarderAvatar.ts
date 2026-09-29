@@ -230,9 +230,7 @@ export class SnowboarderAvatar {
     const scale = RIDER_HEIGHT_M / Math.max(size.y, 1e-4);
     // Model +Z is chest-facing. Convert the board's +X rail to model space
     // for the independent, signed upper-body lean morph.
-    this.morphs.bind(
-      gltfScene, box.min.y, size.y, 0, 1, Math.cos(MODEL_YAW), Math.sin(MODEL_YAW),
-    );
+    this.morphs.bind(gltfScene, box.min.y, size.y, 0, 1, Math.cos(MODEL_YAW), Math.sin(MODEL_YAW));
 
     // Low-poly pivot: facets on the character too. The GLB's baked jacket reads
     // dark crimson at distance — reddish materials get hue-snapped so the rider
@@ -425,8 +423,7 @@ export class SnowboarderAvatar {
     const edgeSign = bodyEdgeSign(this.stance);
     const layer = this.body.update(
       {
-        active:
-          !input.seated && !input.onFoot && input.condition === 'RIDING',
+        active: !input.seated && !input.onFoot && input.condition === 'RIDING',
         grounded: input.grounded,
         grabbing: input.grabbing,
         speedMs: input.speedMs,
@@ -738,8 +735,15 @@ export class SnowboarderAvatar {
   }
 
   setPose(
-    position: Vec3, right: Vec3, up: Vec3, forward: Vec3, leanRad: number,
-    edgePressure = 0, speed = 0, grounded = true, controlAuthority = 1,
+    position: Vec3,
+    right: Vec3,
+    up: Vec3,
+    forward: Vec3,
+    leanRad: number,
+    edgePressure = 0,
+    speed = 0,
+    grounded = true,
+    controlAuthority = 1,
     drive?: { brake?: number; skate?: number },
   ): void {
     this.tmpRight.set(right.x, right.y, right.z);

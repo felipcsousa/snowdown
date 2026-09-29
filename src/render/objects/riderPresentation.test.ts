@@ -99,7 +99,11 @@ describe('RiderPresentation — fall side and landing pulse', () => {
 
   it('a hard touchdown spikes the landing pulse and it decays to zero', () => {
     const pres = new RiderPresentation();
-    const airborne = riding(10, { grounded: false, airtimeSec: 0.6, velocity: { x: 0, y: -7, z: -10 } });
+    const airborne = riding(10, {
+      grounded: false,
+      airtimeSec: 0.6,
+      velocity: { x: 0, y: -7, z: -10 },
+    });
     const landed = riding(10);
     let frame = pres.frame(airborne, landed, false, INPUT, DT);
     expect(frame.anim.landing).toBeGreaterThan(0.9);

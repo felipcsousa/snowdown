@@ -10,5 +10,16 @@ export function main(): void {
   console.log('mountain', (performance.now() - t).toFixed(0), 'ms');
   t = performance.now();
   const s = placePinePeakScenery(m);
-  console.log('scenery', (performance.now() - t).toFixed(0), 'ms', 'trees', s.trees.core.length, s.trees.far.length, 'rocks', s.rocks.length, 'collider tris', s.obstacles.indices.length / 3);
+  console.log(
+    'scenery',
+    (performance.now() - t).toFixed(0),
+    'ms',
+    'trees',
+    s.trees.core.length,
+    s.trees.far.length,
+    'rocks',
+    s.rocks.length,
+    'collider tris',
+    s.obstacles.indices.length / 3,
+  );
 }

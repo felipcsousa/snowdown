@@ -190,7 +190,8 @@ export class RideAudio {
     if (sketchy) {
       // Saving it: the edge chatters and scrapes before it bites again.
       this.noiseBurst(
-        g, now + 0.03,
+        g,
+        now + 0.03,
         0.2,
         520 * (1 - 0.3 * powder + 1.2 * ice),
         0.8,
@@ -258,7 +259,15 @@ export class RideAudio {
       [0.38, 0.3, 70],
     ] as const) {
       this.thump(g, now + dt, gv, hz, 38, 0.14);
-      this.noiseBurst(g, now + dt, 0.3 * gv, 700 * (1 - 0.4 * soft), 0.8, 0.1 + 0.1 * soft, 'bandpass');
+      this.noiseBurst(
+        g,
+        now + dt,
+        0.3 * gv,
+        700 * (1 - 0.4 * soft),
+        0.8,
+        0.1 + 0.1 * soft,
+        'bandpass',
+      );
     }
     // slide out: a decaying scrape
     this.noiseBurst(g, now + 0.1, 0.22, 520 * (1 - 0.3 * soft), 0.7, 0.35, 'bandpass', 0.05);
@@ -626,11 +635,32 @@ function buildGraph(ctx: AudioContext): AudioGraph {
   }
 
   return {
-    ctx, white, brown, master, duck, fx,
-    carve, iceRing, edgePan,
-    scrape, scrapeAm, scrapeDepth, chatter,
-    glide, glideAm, glideDepth, powder, grind,
-    windLow, windHigh, gustAm, gustDepth, cloth, flutter,
-    ambience, crowd, liftHum,
+    ctx,
+    white,
+    brown,
+    master,
+    duck,
+    fx,
+    carve,
+    iceRing,
+    edgePan,
+    scrape,
+    scrapeAm,
+    scrapeDepth,
+    chatter,
+    glide,
+    glideAm,
+    glideDepth,
+    powder,
+    grind,
+    windLow,
+    windHigh,
+    gustAm,
+    gustDepth,
+    cloth,
+    flutter,
+    ambience,
+    crowd,
+    liftHum,
   };
 }
