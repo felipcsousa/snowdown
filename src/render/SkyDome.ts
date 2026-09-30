@@ -45,9 +45,11 @@ const FRAGMENT = /* glsl */ `
     // to ~25°, then rolls into the pale horizon band.
     float t = pow(1.0 - clamp(h, 0.0, 1.0), 3.1);
     vec3 color = mix(zenith, mid, smoothstep(0.0, 0.55, t));
-    color = mix(color, horizon, smoothstep(0.38, 1.0, t));
+    color = mix(color, horizon, smoothstep(0.55, 1.15, t));
+    // Below the horizon t is pinned at 1, so color already holds the h = 0
+    // value: darken from there (not from pure horizon) to avoid a seam.
     if (h < 0.0) {
-      color = mix(horizon, horizon * 0.94, clamp(-h * 3.0, 0.0, 1.0));
+      color = mix(color, color * 0.94, clamp(-h * 3.0, 0.0, 1.0));
     }
 
     // Keep the gradient clean; the separate low-poly cloud field supplies
