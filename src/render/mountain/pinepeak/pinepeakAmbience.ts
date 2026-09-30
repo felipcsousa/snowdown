@@ -303,7 +303,7 @@ function buildStringLights(groundY: (x: number, z: number) => number): StringLig
  * same factor: dark and glassy in the sun, warm and soft at dusk.
  */
 const GLOW_DAY = 0.04;
-const GLOW_DUSK = 1.5;
+const GLOW_DUSK = 1.85;
 const ROUGH_DAY = 0.16; // smooth enough to hold a little sky reflection
 const ROUGH_DUSK = 0.45;
 

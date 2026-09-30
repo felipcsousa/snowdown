@@ -95,6 +95,31 @@ class Builder:
         bmesh.ops.delete(self.bm, geom=[g for g in res["geom_interior"]], context="VERTS")
         self._tag(before, mat)
 
+    def ring(self, mat, cx, cy, cz, w, h, t, depth, rz=0.0):
+        """A picture frame standing `depth` proud of the wall: one 16-vertex
+        solid with a hole in the middle, `rz` radians about Z.
+
+        The window frames are the most repeated part of these types, so they
+        are a single solid rather than four rails that overlap at the corners.
+        """
+        before = set(self.bm.faces)
+        R = Matrix.Rotation(rz, 3, "Z")
+        hw, hh = w / 2 + t, h / 2 + t
+        iw, ih = w / 2, h / 2
+        d0, d1 = -depth / 2, depth / 2
+        outer = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)]
+        inner = [(-iw, -ih), (iw, -ih), (iw, ih), (-iw, ih)]
+        rings = [[self.bm.verts.new(R @ Vector((cx + u, cy + d, cz + v))) for u, v in loop]
+                 for loop, d in ((outer, d0), (outer, d1), (inner, d0), (inner, d1))]
+        of, ob, if_, ib = rings
+        for i in range(4):
+            j = (i + 1) % 4
+            self.bm.faces.new((of[i], of[j], if_[j], if_[i]))  # back face
+            self.bm.faces.new((ob[j], ob[i], ib[i], ib[j]))  # front face
+            self.bm.faces.new((of[j], of[i], ob[i], ob[j]))  # outer rim
+            self.bm.faces.new((if_[i], if_[j], ib[j], ib[i]))  # inner reveal
+        self._tag(before, mat)
+
     def build(self, name):
         me = bpy.data.meshes.new(name)
         self.bm.normal_update()
@@ -170,29 +195,21 @@ def window(b, x, y_face, z, w=1.1, h=1.3, shutters=True, front=True):
     s = -1 if front else 1
     yf = y_face + s * 0.07  # the frame plane, standing proud of the render
     b.box("V_GLASS", x, y_face + s * 0.02, z, w, 0.1, h)
-    b.box("V_FASCIA", x, yf, z + h / 2 + 0.035, w + 0.14, 0.14, 0.07)  # head
-    b.box("V_FASCIA", x, yf, z - h / 2 - 0.035, w + 0.14, 0.14, 0.07)  # sill
-    for side in (-1, 1):  # jambs
-        b.box("V_FASCIA", x + side * (w / 2 + 0.035), yf, z, 0.07, 0.14, h)
+    b.ring("V_FASCIA", x, yf, z, w, h, 0.07, 0.14)
     b.box("V_TRIM", x, yf + s * 0.015, z, 0.06, 0.12, h)  # mullions
     b.box("V_TRIM", x, yf + s * 0.015, z, w, 0.12, 0.06)
     if shutters:
         for side in (-1, 1):
             b.box("V_SHUTTER", x + side * (w / 2 + 0.36), y_face + s * 0.05, z, 0.58, 0.09, h + 0.14)
-            b.box("V_TRIM", x + side * (w / 2 + 0.36), y_face + s * 0.08, z, 0.5, 0.05, 0.06)
 
 
 def side_window(b, x_face, y, z, w=1.1, h=1.3):
     """The same reveal and mullions on a wall facing ±X."""
     s = 1 if x_face > 0 else -1
-    xf = x_face + s * 0.07
     b.box("V_GLASS", x_face + s * 0.02, y, z, 0.1, w, h)
-    b.box("V_FASCIA", xf, y, z + h / 2 + 0.035, 0.14, w + 0.14, 0.07)
-    b.box("V_FASCIA", xf, y, z - h / 2 - 0.035, 0.14, w + 0.14, 0.07)
-    for side in (-1, 1):
-        b.box("V_FASCIA", xf, y + side * (w / 2 + 0.035), z, 0.14, 0.07, h)
-    b.box("V_TRIM", xf + s * 0.015, y, z, 0.12, 0.06, h)
-    b.box("V_TRIM", xf + s * 0.015, y, z, 0.12, w, 0.06)
+    b.ring("V_FASCIA", x_face + s * 0.07, y, z, w, h, 0.07, 0.14, rz=s * math.pi / 2)
+    b.box("V_TRIM", x_face + s * 0.085, y, z, 0.12, 0.06, h)
+    b.box("V_TRIM", x_face + s * 0.085, y, z, 0.12, w, 0.06)
 
 
 def door(b, x, y_face, z0, w=1.2, h=2.1, canopy=True, step=0.3):

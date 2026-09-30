@@ -60,12 +60,81 @@ const FRAME_D = 0.14; // how far the frame stands proud of the render
 const GLASS_IN = 0.05; // how far the glass sits back behind the frame face
 
 /**
- * Unlit glass: dark blue-grey, so at midday a window is a dark pane that
- * catches the sky rather than a lamp someone left on. pinepeakAmbience lerps
- * this toward the lit colour with duskFactor().
+ * Unlit glass, in daylight. A flat dark tone reads as a hole punched in the
+ * wall; a pane catches the sky along its top and stays dark at the sill, so
+ * the gradient is painted per vertex (no texture) and the pane reads as glass.
+ * pinepeakAmbience warms the whole thing with duskFactor().
  */
-export const WINDOW_DAY_COLOR = new THREE.Color(0x3d5166);
+export const WINDOW_DAY_COLOR = new THREE.Color(0xffffff);
 export const WINDOW_DUSK_COLOR = new THREE.Color(0xffd79a);
+/** Bottom of a pane (sill shadow) and top of a pane (the sky it reflects). */
+export const GLASS_LOW = new THREE.Color(0x31465c);
+export const GLASS_HIGH = new THREE.Color(0xa8c8e8);
+
+/**
+ * The sky gradient, painted into COLOR_0.
+ *
+ * One GLB primitive holds EVERY pane of a building, so the panes are split
+ * back out first: a single ramp over the whole facade would leave the top
+ * storey reading as glass and the ground floor as a hole. Panes are never
+ * within `tol` of each other, so a greedy pass over triangle centroids is
+ * enough — and on the procedural path, where a geometry is already a single
+ * pane, it finds one cluster and does the obvious thing.
+ *
+ * Expects world-space vertices: `buildTyped` bakes a building before calling
+ * this, and a building only ever yaws, so world height is pane height.
+ */
+function skyGlass(geo: THREE.BufferGeometry, tol = 1.0): THREE.BufferGeometry {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  g.deleteAttribute('uv');
+  const pos = g.attributes.position!;
+  const tris = pos.count / 3;
+  const cluster = new Int32Array(tris);
+  const centers: THREE.Vector3[] = [];
+  const lo: number[] = [];
+  const hi: number[] = [];
+  const c = new THREE.Vector3();
+  for (let t = 0; t < tris; t++) {
+    c.set(
+      (pos.getX(t * 3) + pos.getX(t * 3 + 1) + pos.getX(t * 3 + 2)) / 3,
+      (pos.getY(t * 3) + pos.getY(t * 3 + 1) + pos.getY(t * 3 + 2)) / 3,
+      (pos.getZ(t * 3) + pos.getZ(t * 3 + 1) + pos.getZ(t * 3 + 2)) / 3,
+    );
+    let k = -1;
+    for (let j = 0; j < centers.length; j++) {
+      if (centers[j]!.distanceTo(c) < tol) {
+        k = j;
+        break;
+      }
+    }
+    if (k < 0) {
+      k = centers.length;
+      centers.push(c.clone());
+      lo.push(Number.POSITIVE_INFINITY);
+      hi.push(Number.NEGATIVE_INFINITY);
+    }
+    cluster[t] = k;
+    for (let v = 0; v < 3; v++) {
+      const y = pos.getY(t * 3 + v);
+      if (y < lo[k]!) lo[k] = y;
+      if (y > hi[k]!) hi[k] = y;
+    }
+  }
+  const colors = new Float32Array(pos.count * 3);
+  for (let t = 0; t < tris; t++) {
+    const k = cluster[t]!;
+    const span = Math.max(1e-6, hi[k]! - lo[k]!);
+    for (let v = 0; v < 3; v++) {
+      const i = t * 3 + v;
+      const u = THREE.MathUtils.clamp((pos.getY(i) - lo[k]!) / span, 0, 1);
+      colors[i * 3] = GLASS_LOW.r + (GLASS_HIGH.r - GLASS_LOW.r) * u;
+      colors[i * 3 + 1] = GLASS_LOW.g + (GLASS_HIGH.g - GLASS_LOW.g) * u;
+      colors[i * 3 + 2] = GLASS_LOW.b + (GLASS_HIGH.b - GLASS_LOW.b) * u;
+    }
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return g;
+}
 
 function colored(geo: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeometry {
   const g = geo.index ? geo.toNonIndexed() : geo;
@@ -157,7 +226,7 @@ function paneZ(
 ): void {
   const g = new THREE.BoxGeometry(WIN_W, WIN_H, 0.1);
   g.translate(x, y, zFace - side * (FRAME_D / 2 - GLASS_IN));
-  win.push(g);
+  win.push(skyGlass(g));
   const zf = zFace + side * (FRAME_D / 2 - 0.02);
   parts.push(box(WIN_W + FRAME_T * 2, FRAME_T, FRAME_D, x, y + WIN_H / 2 + FRAME_T / 2, zf, FASCIA));
   parts.push(box(WIN_W + FRAME_T * 2, FRAME_T, FRAME_D, x, y - WIN_H / 2 - FRAME_T / 2, zf, FASCIA));
@@ -185,7 +254,7 @@ function paneX(
 ): void {
   const g = new THREE.BoxGeometry(0.1, WIN_H, WIN_W);
   g.translate(xFace - side * (FRAME_D / 2 - GLASS_IN), y, z);
-  win.push(g);
+  win.push(skyGlass(g));
   const xf = xFace + side * (FRAME_D / 2 - 0.02);
   parts.push(box(FRAME_D, FRAME_T, WIN_W + FRAME_T * 2, xf, y + WIN_H / 2 + FRAME_T / 2, z, FASCIA));
   parts.push(box(FRAME_D, FRAME_T, WIN_W + FRAME_T * 2, xf, y - WIN_H / 2 - FRAME_T / 2, z, FASCIA));
@@ -262,7 +331,7 @@ function buildChalet(
     for (let c = 0; c < cols; c++) {
       const wx = -w / 2 + (w / cols) * (c + 0.5);
       const bay = lodge && f > 0 && c % 3 === 1;
-      const skip = lodge && f > 0 && !bay && hash01(salt, f * 31 + c, 7) < 0.18;
+      const skip = lodge && f > 0 && !bay && hash01(salt, f * 31 + c, 7) < 0.15;
       for (const side of [-1, 1] as const) {
         if (skip) continue;
         paneZ(parts, win, wx, (side * d) / 2, wy, side, lodge && f > 0);
@@ -513,7 +582,8 @@ function buildTyped(
   parts.forEach((part, i) => {
     const g = part.geometry.clone().applyMatrix4(m);
     if (part.material === 'V_GLASS') {
-      glass.push(colored(g, new THREE.Color(0xffffff)));
+      // in world space now, and a building only yaws: world Y is pane height
+      glass.push(skyGlass(g));
       return;
     }
     const color = pick(part.material, 31 + i) ?? part.color;
@@ -584,12 +654,14 @@ export function buildVillage(
     roughness: 0.85,
   });
   const windowMat = new THREE.MeshStandardMaterial({
-    // Unlit glass is dark blue-grey and fairly smooth, so it catches the sky;
-    // pinepeakAmbience warms it and brings the emission up as the sun drops.
+    // The pane's own sky gradient lives in COLOR_0; this tint rides on top and
+    // pinepeakAmbience warms it as the sun drops. Unlit glass is smooth, so it
+    // holds a little sky; lit glass is softer.
+    vertexColors: true,
     color: WINDOW_DAY_COLOR,
     emissive: 0xffa640,
     emissiveIntensity: 0,
-    roughness: 0.18,
+    roughness: 0.16,
   });
   const body = new THREE.Mesh(bodyGeo, bodyMat);
   body.castShadow = true;
