@@ -56,16 +56,17 @@ import { MountainSession } from '../simulation/session/MountainSession';
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
 import { AssetManager } from '../assets/AssetManager';
 import {
+  ambientPropsManifest,
   pinepeakLibraryManifest,
   parkLibraryManifest,
-  ambientPropsManifest,
   snowboardManifest,
+  type AssetEntry,
 } from '../assets/AssetManifest';
 import {
   extractPinePeakLibrary,
   type PinePeakLibrary,
 } from '../render/mountain/pinepeak/pinepeakLibrary';
-import { extractParkLibrary, type ParkLibrary } from '../render/mountain/pinepeak/parkLibrary';
+import { extractParkLibrary } from '../render/mountain/pinepeak/parkLibrary';
 import { characterAssetManager, loadCharacterByPriority } from '../assets/characterFallback';
 import { createSingleFlightLoader } from '../assets/singleFlight';
 
@@ -74,6 +75,24 @@ function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[
   return definition.lifts
     .map((lift) => regionById(definition, lift.boardingRegionId))
     .filter((region): region is RegionDefinition => region !== null);
+}
+
+/** An optional library GLB, extracted: null (with a warning) when the asset
+ *  fails to load — the world keeps its procedural fallback. */
+async function optionalLibrary<T>(
+  manifest: readonly AssetEntry[],
+  id: string,
+  extract: (group: ThreeGroup) => T,
+  warn: string,
+): Promise<T | null> {
+  try {
+    const assets = new AssetManager(manifest);
+    await assets.loadAll();
+    return extract(assets.get(id) as ThreeGroup);
+  } catch (error) {
+    console.warn(warn, error);
+    return null;
+  }
 }
 
 /**
@@ -140,27 +159,28 @@ export class GameApp {
   private readonly pinepeakBakeOnce = createSingleFlightLoader(() => bakePinePeak());
   private readonly pinepeakLibraryOnce = createSingleFlightLoader(
     async (): Promise<PinePeakLibrary> => {
-      const assets = new AssetManager(pinepeakLibraryManifest);
-      await assets.loadAll();
-      // The mountain-language GLB is optional (older checkouts ship none).
-      let park: ParkLibrary | null = null;
-      try {
-        const parkAssets = new AssetManager(parkLibraryManifest);
-        await parkAssets.loadAll();
-        park = extractParkLibrary(parkAssets.get('park-library') as ThreeGroup);
-      } catch (error) {
-        console.warn('GameApp: park library indisponível; sinalização procedural mantida', error);
-      }
-      // Likewise the ambient set dressing (café sets, snowmen, wildlife).
-      let ambient: ThreeGroup | null = null;
-      try {
-        const ambientAssets = new AssetManager(ambientPropsManifest);
-        await ambientAssets.loadAll();
-        ambient = ambientAssets.get('ambient-props') as ThreeGroup;
-      } catch (error) {
-        console.warn('GameApp: props de ambiente indisponíveis; sem decoração extra', error);
-      }
-      return extractPinePeakLibrary(assets.get('pinepeak-library') as ThreeGroup, park, ambient);
+      // The main library and the two optional GLBs are independent fetches:
+      // load them in parallel (each optional one falls back on its own).
+      const [group, park, ambient] = await Promise.all([
+        (async () => {
+          const assets = new AssetManager(pinepeakLibraryManifest);
+          await assets.loadAll();
+          return assets.get('pinepeak-library') as ThreeGroup;
+        })(),
+        optionalLibrary(
+          parkLibraryManifest,
+          'park-library',
+          extractParkLibrary,
+          'GameApp: park library indisponível; sinalização procedural mantida',
+        ),
+        optionalLibrary(
+          ambientPropsManifest,
+          'ambient-props',
+          (loaded) => loaded,
+          'GameApp: props de ambiente indisponíveis; sem decoração extra',
+        ),
+      ]);
+      return extractPinePeakLibrary(group, park, ambient);
     },
   );
   private readonly onRestartKey = (e: KeyboardEvent): void => {
