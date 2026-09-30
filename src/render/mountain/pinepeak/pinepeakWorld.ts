@@ -52,6 +52,7 @@ import {
 } from './pinepeakAmbientProps';
 import { buildAmbience } from './pinepeakAmbience';
 import { addStationColliders } from './pinepeakStations';
+import { buildBeacons, placeBeacons, MAST_BOX, type BeaconMast } from './pinepeakBeacons';
 import { buildBerms, placeEnclosure, type Berm } from './pinepeakEnclosure';
 import {
   addLiftTowerColliders,
@@ -65,6 +66,8 @@ import {
  * the physics obstacles (before the Simulation exists) and the visuals.
  */
 export interface PinePeakScenery {
+  /** Flag masts: the landmark of each arrival area. */
+  beacons: BeaconMast[];
   /** Snow berms that close in the village and the lift bases. */
   berms: Berm[];
   trees: { core: TreeInstance[]; far: TreeInstance[] };
@@ -111,6 +114,10 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
   }
   // Ambient props (café terraces, snowmen, wildlife…) likewise.
   keepOut.push(...ambientKeepOuts());
+  // Beacons (village flag mast, base flag clusters) are placed before the
+  // forest so the trees keep off them, then baked into the colliders below.
+  const beacons = placeBeacons(mountain.terrain, mountain.definition.lifts, keepOut);
+  for (const m of beacons) keepOut.push({ x: m.x, z: m.z, radius: 4 });
   const trees = placeTrees(mountain.terrain, mountain.definition.lifts, keepOut);
   // Pine clusters and berms close in the arrival areas (never on gameplay).
   const enclosure = placeEnclosure(mountain.terrain, mountain.definition.lifts, keepOut, buildings);
@@ -147,6 +154,18 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
       rack.yaw,
     );
   }
+  // Flag masts: solid poles (thin, but a rider can hit one).
+  for (const m of beacons) {
+    builder.addBox(
+      m.x,
+      mountain.terrain.heightAt(m.x, m.z) - 0.3,
+      m.z,
+      MAST_BOX.width,
+      m.height,
+      MAST_BOX.depth,
+      0,
+    );
+  }
   // Parked snowcats: solid too (seated on the lowest ground under the box).
   for (const cat of SNOWCATS) {
     builder.addBox(
@@ -161,7 +180,15 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
   }
   // Ambient props: the solid ones (café sets, snowmen, fire pit, igloo, benches).
   addAmbientColliders(builder, mountain.terrain.heightAt);
-  return { trees, rocks, buildings, village, berms: enclosure.berms, obstacles: builder.build() };
+  return {
+    trees,
+    rocks,
+    buildings,
+    village,
+    beacons,
+    berms: enclosure.berms,
+    obstacles: builder.build(),
+  };
 }
 
 export interface PinePeakWorldVisuals extends WorldVisuals {
@@ -198,6 +225,11 @@ export function buildPinePeakWorld(
   const berms = buildBerms(scenery.berms, mountain.terrain.heightAt);
   root.add(berms.group);
   disposers.push(() => berms.dispose());
+
+  const beaconVisuals = buildBeacons(scenery.beacons, mountain.terrain.heightAt);
+  root.add(beaconVisuals.group);
+  disposers.push(() => beaconVisuals.dispose());
+  updaters.push(() => beaconVisuals.update());
 
   const rocks = buildRocks(scenery.rocks);
   root.add(rocks.group);

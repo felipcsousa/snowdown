@@ -1,0 +1,252 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
+import {
+  LIFTS,
+  VILLAGE,
+  liftLoadingPlan,
+  type XZ,
+} from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import type { PinePeakTerrain } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
+import type { LiftDefinition } from '../../../simulation/mountain/MountainDefinition';
+import { gameplayGap } from './pinepeakEnclosure';
+import {
+  VILLAGE_CAFE_EAST,
+  VILLAGE_CAFE_WEST,
+  VILLAGE_FIRE,
+  baseCafeCentre,
+} from './pinepeakNodes';
+
+/**
+ * BEACONS (P22): a landmark per arrival area that reads from the summit, 1.5 km
+ * away, where a chalet is a speck: a tall flag mast with big saturated flags
+ * on the village plaza and a small flag cluster at each lift base. The wind
+ * always blows toward +X, so every flag streams the same way (a coherent
+ * breeze). Poles and flags of ALL beacons are merged into two meshes; the flag
+ * ripple runs in the vertex shader (one time uniform, no CPU per flag).
+ */
+
+export interface BeaconMast {
+  x: number;
+  z: number;
+  /** Pole height above the ground (m). */
+  height: number;
+  /** Flag (width, height) in m, and the colours from the top down. */
+  flag: readonly [number, number];
+  colors: readonly number[];
+  /** Zone the mast belongs to (for the report / tests). */
+  zone: string;
+}
+
+/** Collider footprint of a mast's pole (m). */
+export const MAST_BOX = { width: 0.5, depth: 0.5 } as const;
+
+const PLAZA_COLORS = [0xe63b2e, 0xffc81f, 0x1f78d6, 0x22a35a, 0xff7a1a];
+const BASE_COLORS: Record<string, readonly number[]> = {
+  'summit-express': [0xe63b2e, 0xffffff, 0xe63b2e],
+  'pine-lift': [0x22a35a, 0xffffff, 0x22a35a],
+  'ridge-lift': [0x1f78d6, 0xffc81f, 0x1f78d6],
+};
+
+/** Clear metres a mast keeps from a piste edge, a lift line and a station pad. */
+const MIN_GAP_M = 8;
+
+interface Placer {
+  keepOut: ReadonlyArray<{ x: number; z: number; radius: number }>;
+  terrain: PinePeakTerrain;
+  lifts: readonly LiftDefinition[];
+  placed: XZ[];
+}
+
+function free(p: Placer, x: number, z: number, avoid: readonly XZ[], node: number): boolean {
+  if (gameplayGap(p.terrain, p.lifts, x, z) < MIN_GAP_M) return false;
+  if (p.keepOut.some((o) => Math.hypot(x - o.x, z - o.z) < o.radius + 1.5)) return false;
+  if (p.placed.some((q) => Math.hypot(x - q.x, z - q.z) < 7)) return false;
+  return !avoid.some((n) => Math.hypot(x - n.x, z - n.z) < node);
+}
+
+/**
+ * Deterministic mast spots: for each arrival area the free candidate closest
+ * to its preferred spot (a search, so it survives any layout tweak).
+ */
+export function placeBeacons(
+  terrain: PinePeakTerrain,
+  lifts: readonly LiftDefinition[],
+  keepOut: ReadonlyArray<{ x: number; z: number; radius: number }>,
+): BeaconMast[] {
+  const placer: Placer = { keepOut, terrain, lifts, placed: [] };
+  const masts: BeaconMast[] = [];
+  const take = (
+    zone: string,
+    want: XZ,
+    cands: readonly XZ[],
+    avoid: readonly XZ[],
+    node: number,
+    rest: Omit<BeaconMast, 'x' | 'z' | 'zone'>,
+  ): boolean => {
+    const sorted = [...cands].sort(
+      (a, b) => Math.hypot(a.x - want.x, a.z - want.z) - Math.hypot(b.x - want.x, b.z - want.z),
+    );
+    const spot = sorted.find((c) => free(placer, c.x, c.z, avoid, node));
+    if (!spot) return false;
+    placer.placed.push(spot);
+    masts.push({ ...spot, zone, ...rest });
+    return true;
+  };
+
+  // Village: on the plaza, as far up-slope (north, toward the summit) as the
+  // pistes' run-outs allow, off the fire and the two terraces.
+  const plaza: XZ[] = [];
+  for (let dz = -30; dz <= 60; dz += 3) {
+    for (let dx = -60; dx <= 60; dx += 3) plaza.push({ x: VILLAGE.x + dx, z: VILLAGE.z + dz });
+  }
+  take(
+    'village',
+    { x: VILLAGE.x, z: VILLAGE.z + 18 },
+    plaza,
+    [VILLAGE_FIRE, VILLAGE_CAFE_EAST, VILLAGE_CAFE_WEST],
+    13,
+    { height: 54, flag: [14, 8], colors: PLAZA_COLORS },
+  );
+
+  // Lift bases: two 20 m masts near the queue's far side, off the terrace.
+  for (const lift of LIFTS) {
+    const plan = liftLoadingPlan(lift);
+    const at = (along: number, out: number): XZ => ({
+      x: plan.load.x + plan.along.x * along + plan.out.x * out,
+      z: plan.load.z + plan.along.z * along + plan.out.z * out,
+    });
+    const cands: XZ[] = [];
+    for (let along = -40; along <= 24; along += 3) {
+      for (let out = 9; out <= 40; out += 3) cands.push(at(along, out));
+    }
+    const colors = BASE_COLORS[lift.id] ?? PLAZA_COLORS;
+    for (const want of [at(-14, 13), at(6, 13)]) {
+      take(lift.id, want, cands, [baseCafeCentre(lift.id)], 11, {
+        height: 20,
+        flag: [6, 3.6],
+        colors,
+      });
+    }
+  }
+  return masts;
+}
+
+const POLE = new THREE.Color(0x4a4f58);
+const KNOB = new THREE.Color(0xffc81f);
+
+function paint(g: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeometry {
+  const n = g.getAttribute('position').count;
+  const arr = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) arr.set([color.r, color.g, color.b], i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  g.deleteAttribute('uv');
+  return g;
+}
+
+export interface BeaconVisuals {
+  group: THREE.Group;
+  update(): void;
+  dispose(): void;
+}
+
+const FLAG_SEGMENTS = 8;
+
+export function buildBeacons(
+  masts: readonly BeaconMast[],
+  groundY: (x: number, z: number) => number,
+): BeaconVisuals {
+  const group = new THREE.Group();
+  group.name = 'pinepeak-beacons';
+  const poles: THREE.BufferGeometry[] = [];
+  const flags: THREE.BufferGeometry[] = [];
+  masts.forEach((m, mi) => {
+    const y0 = groundY(m.x, m.z) - 0.3;
+    const pole = new THREE.CylinderGeometry(0.11, 0.2, m.height + 0.3, 6);
+    pole.translate(m.x, y0 + (m.height + 0.3) / 2, m.z);
+    poles.push(paint(pole, POLE));
+    const knob = new THREE.IcosahedronGeometry(0.34, 0);
+    knob.translate(m.x, y0 + m.height + 0.4, m.z);
+    poles.push(paint(knob, KNOB));
+    const [w, h] = m.flag;
+    m.colors.forEach((hex, i) => {
+      // Flags hang from the top down, each on its own slice of the pole.
+      const top = y0 + m.height - 0.6 - i * (h + 0.35);
+      const g = new THREE.PlaneGeometry(w, h, FLAG_SEGMENTS, 3);
+      g.translate(w / 2 + 0.12, top - h / 2, 0);
+      const pos = g.getAttribute('position');
+      const wave = new Float32Array(pos.count);
+      for (let v = 0; v < pos.count; v++) {
+        wave[v] = THREE.MathUtils.clamp((pos.getX(v) - 0.12) / w, 0, 1);
+      }
+      g.setAttribute('aWave', new THREE.BufferAttribute(wave, 1));
+      const phase = new Float32Array(pos.count).fill(hash01(mi, i, 401) * 6.28);
+      g.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
+      g.translate(m.x, 0, m.z);
+      flags.push(paint(g, new THREE.Color(hex)));
+    });
+  });
+
+  const poleGeo = poles.length > 0 ? mergeGeometries(poles) : null;
+  const flagGeo = flags.length > 0 ? mergeGeometries(flags) : null;
+  for (const g of [...poles, ...flags]) g.dispose();
+  const disposables: Array<{ dispose(): void }> = [];
+  const time = { value: 0 };
+  if (poleGeo) {
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.5,
+      metalness: 0.3,
+      flatShading: true,
+    });
+    const mesh = new THREE.Mesh(poleGeo, mat);
+    mesh.name = 'beacon-poles';
+    mesh.castShadow = true;
+    group.add(mesh);
+    disposables.push(poleGeo, mat);
+  }
+  if (flagGeo) {
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.75,
+      side: THREE.DoubleSide,
+      flatShading: true,
+    });
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = time;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          'void main() {',
+          'attribute float aWave;\nattribute float aPhase;\nuniform float uTime;\nvoid main() {',
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          {
+            // Pinned at the pole (aWave 0), rippling harder toward the tip.
+            float ph = uTime * 3.2 - aWave * 8.0 + aPhase;
+            transformed.z += sin(ph) * aWave * 1.1 + sin(ph * 2.3) * aWave * 0.3;
+            transformed.y += sin(ph * 1.7) * aWave * aWave * 0.35 - aWave * aWave * 0.4;
+          }`,
+        );
+    };
+    mat.customProgramCacheKey = () => 'pinepeak-beacon-flag';
+    const mesh = new THREE.Mesh(flagGeo, mat);
+    mesh.name = 'beacon-flags';
+    mesh.castShadow = false;
+    // The vertex shader moves vertices a little: never cull on the tight box.
+    mesh.frustumCulled = false;
+    group.add(mesh);
+    disposables.push(flagGeo, mat);
+  }
+  return {
+    group,
+    update() {
+      time.value = performance.now() / 1000;
+    },
+    dispose() {
+      for (const d of disposables) d.dispose();
+      group.removeFromParent();
+    },
+  };
+}

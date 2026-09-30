@@ -90,13 +90,20 @@ function candidates(): { clusters: Cluster[]; berms: Berm[] } {
       for (let deg = 0; deg < 360; deg += 20) {
         const a = (deg * Math.PI) / 180;
         const r = 40 + ring * 13 + (hash01(seed++, 9, 5) - 0.5) * 6;
-        const p = at(Math.cos(a) * r, Math.sin(a) * r);
-        clusters.push({ ...p, seed });
+        const along = Math.cos(a) * r;
+        const out = Math.sin(a) * r;
+        // The approach lane (from the plaza / the run-out, past the queue up to
+        // the station) stays open: trees only close in the flanks.
+        if (along < 14 && Math.abs(out) < 26) continue;
+        clusters.push({ ...at(along, out), seed });
       }
     }
     for (let deg = 0; deg < 360; deg += 24) {
       const a = (deg * Math.PI) / 180;
-      const p = at(Math.cos(a) * 34, Math.sin(a) * 34);
+      const bAlong = Math.cos(a) * 34;
+      const bOut = Math.sin(a) * 34;
+      if (bAlong < 14 && Math.abs(bOut) < 26) continue;
+      const p = at(bAlong, bOut);
       berms.push({
         ...p,
         a: 3.6 + hash01(seed++, 1, 3) * 2,
@@ -176,6 +183,39 @@ export function placeEnclosure(
     }
   }
   return { trees, berms: berms.filter((b) => fits(b.x, b.z, Math.max(b.a, 4))) };
+}
+
+/**
+ * Metres of free space around (x, z) from the three things gameplay owns: the
+ * nearest groomed piste edge, a lift line and a station pad. Negative = on one.
+ */
+export function gameplayGap(
+  terrain: PinePeakTerrain,
+  lifts: readonly LiftDefinition[],
+  x: number,
+  z: number,
+): number {
+  let gap = Infinity;
+  for (const profile of terrain.pisteProfiles) {
+    for (const s of profile.samples) {
+      gap = Math.min(gap, Math.hypot(s.x - x, s.z - z) - profile.halfWidth);
+    }
+  }
+  for (const l of lifts) {
+    const a = l.path[0]!;
+    const b = l.path[l.path.length - 1]!;
+    gap = Math.min(gap, segmentDistance(x, z, a.x, a.z, b.x, b.z));
+  }
+  for (const lift of LIFTS) {
+    for (const isTop of [false, true]) {
+      const local = worldToStation(liftStationFrame(lift, isTop), x, z);
+      gap = Math.min(
+        gap,
+        padSignedDistance(STATION_PAD_BOUNDS[isTop ? 'top' : 'base'], local.x, local.y),
+      );
+    }
+  }
+  return gap;
 }
 
 export interface BermVisuals {
