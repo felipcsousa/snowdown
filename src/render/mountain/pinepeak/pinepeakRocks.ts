@@ -5,11 +5,11 @@ import { CORE_BOUNDS } from '../../../simulation/mountain/pinepeak/pinepeakLayou
 
 /**
  * Low-poly boulders and outcrops: faceted grey rock in the terrain's own
- * palette with snow settled on the upward faces, seated into the slope (not
- * floating over it) and tilted part-way to the ground normal. Placed on steep
- * ground, along rocky crests and as scattered boulders off-piste; all
- * collidable — the collider reuses `rockMatrix`, so what you see is what
- * you hit.
+ * palette with snow only on the truly up-facing faces, seated INTO the slope
+ * (highest base vertex at ground level, never a floating belly) and tilted
+ * part-way to the ground normal. Placed on steep ground, along rocky crests
+ * and as scattered boulders off-piste; all collidable — the collider reuses
+ * `rockMatrix`, so what you see is what you hit.
  */
 
 export interface RockInstance {
@@ -34,15 +34,23 @@ const ROCK_WARM = new THREE.Color(0x857c7a);
 const SNOW = new THREE.Color(0xf0f5fb);
 const UP = new THREE.Vector3(0, 1, 0);
 
-function makeRockVariant(seed: number): THREE.BufferGeometry {
-  // Detail 1 com deformação coerente por ruído e achatamento em Y: leitura de
-  // bloco de pedra, não de gema (detail 0 virava um dado de 20 faces).
-  const base = new THREE.IcosahedronGeometry(1, 1);
+/**
+ * Detail 1 (80 faces) só nas rochas maiores, onde a forma aparece de perto;
+ * as pequenas usam detail 0 (20 faces) bem deformado. Com a distribuição
+ * real do placement (~91% das rochas são crag ≥ 2.5), o corte em 6.5 mantém
+ * o orçamento de ≤ 1.6× os 74.780 triângulos originais nos mesmos 4 draw
+ * calls — verificado no teste.
+ */
+const DETAIL1_MIN_SCALE = 6.5;
+const ROCK_VARIANTS_PER_SIZE = 2;
+
+function makeRockVariant(seed: number, detail: 0 | 1): THREE.BufferGeometry {
+  const base = new THREE.IcosahedronGeometry(1, detail);
   const pos = base.attributes.position!;
   const flat = 0.55 + 0.2 * hash01(seed, 7, 3);
   // Cantos compartilhados recebem o MESMO deslocamento (hash da posição
-  // arredondada), mantendo a malha estanque: o fbm largo dá as lajes, o hash
-  // fino quebra a regularidade das facetas.
+  // arredondada), mantendo a malha estanque: o fbm largo dá as lajes de
+  // pedra, o hash fino quebra a regularidade das facetas.
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
@@ -60,15 +68,16 @@ function makeRockVariant(seed: number): THREE.BufferGeometry {
   const normals = base.attributes.normal!;
   const colors = new Float32Array(pos.count * 3);
   const c = new THREE.Color();
-  // Cap de neve só nas faces para cima, com borda irregular: o limiar varia
-  // por face em torno de 0.7.
+  // Cap de neve APENAS nas faces realmente para cima (normal.y > ~0.75
+  // depois da deformação), com borda irregular por face; a lateral fica na
+  // paleta de rocha — sem "rocha branca".
   for (let f = 0; f < pos.count; f += 3) {
     const ny = (normals.getY(f) + normals.getY(f + 1) + normals.getY(f + 2)) / 3;
     const warm = hash01(f, seed, 3) > 0.5;
     c.copy(warm ? ROCK_WARM : ROCK);
-    const line = 0.62 + 0.12 * hash01(f * 3 + seed, seed, 5);
+    const line = 0.72 + 0.1 * hash01(f * 3 + seed, seed, 5);
     if (ny > line) c.copy(SNOW);
-    else if (ny > line - 0.12) c.lerp(SNOW, 0.4);
+    else if (ny > line - 0.08) c.lerp(SNOW, 0.35);
     for (let v = 0; v < 3; v++) {
       colors[(f + v) * 3] = c.r;
       colors[(f + v) * 3 + 1] = c.g;
@@ -82,10 +91,74 @@ function makeRockVariant(seed: number): THREE.BufferGeometry {
 
 export const ROCK_VARIANTS = 4;
 let variantCache: THREE.BufferGeometry[] | null = null;
+/** Variantes 0–1: detail 1 (rochas grandes); 2–3: detail 0 (pequenas). */
 export function rockVariants(): THREE.BufferGeometry[] {
   if (!variantCache)
-    variantCache = Array.from({ length: ROCK_VARIANTS }, (_, i) => makeRockVariant(i + 1));
+    variantCache = [
+      makeRockVariant(1, 1),
+      makeRockVariant(2, 1),
+      makeRockVariant(3, 0),
+      makeRockVariant(4, 0),
+    ];
   return variantCache;
+}
+
+interface VariantBase {
+  /** Altura local da variante (escala 1). */
+  height: number;
+  /** Vértices da base (quarto inferior), em espaço local. */
+  vertices: Array<[number, number, number]>;
+}
+
+let baseCache: VariantBase[] | null = null;
+function variantBases(): VariantBase[] {
+  if (!baseCache)
+    baseCache = rockVariants().map((geo) => {
+      geo.computeBoundingBox();
+      const bb = geo.boundingBox!;
+      const height = bb.max.y - bb.min.y;
+      const cut = bb.min.y + 0.25 * height;
+      const pos = geo.attributes.position!;
+      const vertices: Array<[number, number, number]> = [];
+      for (let i = 0; i < pos.count; i++) {
+        if (pos.getY(i) <= cut) vertices.push([pos.getX(i), pos.getY(i), pos.getZ(i)]);
+      }
+      return { height, vertices };
+    });
+  return baseCache;
+}
+
+/** Altura do terreno por raio vertical na diagonal única do mesh core
+ *  (a,d,b / b,d,e) — a MESMA convenção do collider de física e do teste de
+ *  aceite, para o assentamento bater com a medição. */
+function groundY(
+  grid: PinePeakTerrain['grid'],
+  x: number,
+  z: number,
+): number {
+  const { cols, rows, cellSize, originX, originZ, heights } = grid;
+  const c = Math.min(cols - 2, Math.max(0, Math.floor((x - originX) / cellSize)));
+  const r = Math.min(rows - 2, Math.max(0, Math.floor((z - originZ) / cellSize)));
+  const p = (cc: number, rr: number): THREE.Vector3 =>
+    new THREE.Vector3(
+      grid.originX + cc * cellSize,
+      heights[rr * cols + cc]!,
+      grid.originZ + rr * cellSize,
+    );
+  const a = p(c, r);
+  const b = p(c + 1, r);
+  const d = p(c, r + 1);
+  const e = p(c + 1, r + 1);
+  const ray = new THREE.Ray(new THREE.Vector3(x, 1e4, z), new THREE.Vector3(0, -1, 0));
+  const hit = new THREE.Vector3();
+  let best = -Infinity;
+  for (const tri of [
+    [a, d, b] as const,
+    [b, d, e] as const,
+  ]) {
+    if (ray.intersectTriangle(tri[0], tri[1], tri[2], false, hit)) best = Math.max(best, hit.y);
+  }
+  return best;
 }
 
 export function placeRocks(
@@ -94,6 +167,7 @@ export function placeRocks(
 ): RockInstance[] {
   const { grid } = terrain;
   const rocks: RockInstance[] = [];
+  const bases = variantBases();
   const nearSegment = (x: number, z: number): boolean =>
     keepOutSegments.some(([ax, az, bx, bz]) => {
       const dx = bx - ax;
@@ -120,18 +194,16 @@ export function placeRocks(
       const scatter = 0.05 + 0.06 * smoothstep(0.2, 0.6, fbm(px / 200, pz / 200, 2, 47));
       if (hash01(ix, iz, 45) > Math.min(0.85, crag * 0.7 + scatter)) continue;
       const big = crag > 0.5 ? 2.5 + hash01(ix, iz, 49) * 5 : 1 + hash01(ix, iz, 49) * 2.2;
-      // Assentamento pela inclinação: 5 amostras do footprint (centro + 4 no
-      // raio) e a rocha afunda até a MENOR altura, menos uma margem — em
-      // encosta nenhum vértice da base fica pendurado no ar.
+      const pick = hash01(ix, iz, 53);
+      const variant =
+        big >= DETAIL1_MIN_SCALE ? Math.floor(pick * ROCK_VARIANTS_PER_SIZE) : 2 + Math.floor(pick * ROCK_VARIANTS_PER_SIZE);
+      // Inclina 50–70% do caminho até a normal do terreno; o alinhamento vem
+      // ANTES do yaw (o giro é em torno do próprio eixo da rocha).
       const foot = 0.8 * big;
-      const hC = terrain.heightAt(px, pz);
       const hE = terrain.heightAt(px + foot, pz);
       const hW = terrain.heightAt(px - foot, pz);
       const hS = terrain.heightAt(px, pz + foot);
       const hN = terrain.heightAt(px, pz - foot);
-      const y = Math.min(hC, hE, hW, hS, hN) - 0.15 * big;
-      // Inclina 50–70% do caminho até a normal do terreno; o alinhamento vem
-      // ANTES do yaw (o giro é em torno do próprio eixo da rocha).
       const normal = new THREE.Vector3(-(hE - hW) / (2 * foot), 1, -(hS - hN) / (2 * foot)).normalize();
       const q = new THREE.Quaternion().slerp(
         new THREE.Quaternion().setFromUnitVectors(UP, normal),
@@ -142,6 +214,23 @@ export function placeRocks(
           new THREE.Euler(0, hash01(ix, iz, 51) * Math.PI * 2, 0),
         ),
       );
+      // Assentamento: desce a rocha até o vértice da base mais ALTO ficar a
+      // +2..6% da altura acima do chão (nunca uma barriga no ar, nunca
+      // 3/4 enterrado — a rocha ASSENTA na encosta). Como mudar y desloca
+      // todas as folgas 1:1, uma correção fecha o sistema.
+      const info = bases[variant]!;
+      const height = info.height * big;
+      const target = (0.02 + 0.04 * hash01(ix, iz, 59)) * height;
+      let y = terrain.heightAt(px, pz) - 0.15 * big;
+      const v = new THREE.Vector3();
+      for (let iter = 0; iter < 2; iter++) {
+        let gmax = -Infinity;
+        for (const [lx, ly, lz] of info.vertices) {
+          v.set(lx, ly, lz).applyQuaternion(q).multiplyScalar(big);
+          gmax = Math.max(gmax, y + v.y - groundY(grid, px + v.x, pz + v.z));
+        }
+        y -= gmax - target;
+      }
       rocks.push({
         x: px,
         y,
@@ -151,7 +240,7 @@ export function placeRocks(
         qy: q.y,
         qz: q.z,
         qw: q.w,
-        variant: Math.floor(hash01(ix, iz, 53) * ROCK_VARIANTS),
+        variant,
       });
     }
   }
