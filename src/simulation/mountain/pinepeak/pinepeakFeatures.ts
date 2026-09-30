@@ -511,17 +511,23 @@ export function shoulderRun(surface: number): number {
 
 /** Cross-section columns of the deck/landing (follows the snow across). */
 const JUMP_COLS = 5;
+/** The bank seats this far INTO the snow — never deeper: render and collider
+ *  are the same mesh, so anything lower is a trench riders fall into. */
+const BANK_SEAT_M = 0.05;
 
 /**
  * The whole jump as an indexed mesh (world space): ramp rows up to the lip,
  * the back face, the deck, knuckle and landing easing back into the snow,
- * with side walls skirted 0.6 m into the slope so it grows out of the piste.
- * `surface` = ridable top triangles (index range [0, surfaceCount)).
+ * plus shaped-snow banks carried out from each top edge and down ONTO the
+ * piste (seated at ground − 5 cm, ≈35–40° with a steeper chamfer off the
+ * edge and a wobbling toe). `surface` = ridable top triangles (index range
+ * [0, surfaceCount)); `toeCount` = triangles of the low toe band, the last
+ * `toeCount` indices.
  */
 export function kickerMesh(
   kicker: Kicker,
   heightAt: (x: number, z: number) => number,
-): { positions: number[]; indices: number[]; surfaceCount: number; sideCount: number } {
+): { positions: number[]; indices: number[]; surfaceCount: number; toeCount: number } {
   const positions: number[] = [];
   const indices: number[] = [];
   const nx = -kicker.dirZ;
@@ -569,54 +575,83 @@ export function kickerMesh(
     }
   }
   const surfaceCount = indices.length;
-  // Shoulders: from the top edge, out and down to the snow in two bands — a
-  // bank you can actually ride (the run has a floor, so the landing banks too
-  // instead of standing as a wall) and then a roughened toe. Park jumps are
-  // shaped, not walled: a rider clipping the side rolls over the bank instead
-  // of hitting a box. These bands ARE the collider, so the painted lateral is
-  // the lateral you hit.
-  const band = (t: number, sideSign: number): number =>
-    sideSign * (half * flare(t) + Math.max(SHOULDER_RUN * surfaceAbove(t), SHOULDER_MIN_RUN_M));
-  const toeOf = (t: number, sideSign: number): number =>
-    TOE_RUN_M * (0.8 + 0.4 * hash01(Math.round(t * 3), sideSign > 0 ? 5 : 6, 23));
-  // The inner face drops well below the snow line, not just to it. The piste
-  // beside a jump is graded almost up to the jump's own shoulder, so a bank
-  // that only reaches the snow has almost no face left to see; sinking it
-  // guarantees a real slope from the lip down into the drift. It is all
-  // collider, so the rider rolls down the same face they can see.
-  const BANK_DROP_M = -1.4;
-  for (const [c, sideSign] of [
-    [0, -1],
-    [JUMP_COLS - 1, 1],
-  ] as const) {
-    for (let r = 0; r < stations.length - 1; r++) {
+  // Shoulders: piled snow carried OUT from the top edge and down onto the
+  // piste, seating 5 cm into it. The 08b skirt dove 1.4 m below the snow
+  // line and, because render and collider are the same mesh, that was a
+  // trench beside every jump — so the seat is clamped at ground − 0.05 m by
+  // construction and every bank vertex sits on or above the terrain. The run
+  // reuses the SHOULDER_RUN contract (≈35°), wobbling only steeper, so the
+  // park lane, rope and snowbanks that clear by `shoulderRun()` still clear
+  // the mesh. Two bands per side — a chamfer off the edge, then a low toe —
+  // read as shaped snow instead of a wall.
+  const v = (t: number, across: number, y: number): number => {
+    positions.push(
+      kicker.origin.x + kicker.dirX * t + nx * across,
+      y,
+      kicker.origin.z + kicker.dirZ * t + nz * across,
+    );
+    return positions.length / 3 - 1;
+  };
+  const sideSigns: number[] = [-1, 1];
+  const midIdx = sideSigns.map(() => new Array<number>(stations.length));
+  const seatIdx = sideSigns.map(() => new Array<number>(stations.length));
+  sideSigns.forEach((sideSign, s) => {
+    const c = sideSign < 0 ? 0 : JUMP_COLS - 1;
+    for (let r = 0; r < stations.length; r++) {
       const t = stations[r]!;
-      const t1 = stations[r + 1]!;
+      const edge = rows[r]![c]!;
+      const edgeY = positions[edge * 3 + 1]!;
+      // Wobble runs only STEEPER than the 35° contract (0.85–0.96 × run), so
+      // the silhouette varies without ever eating into the clearances.
+      const w = 0.85 + 0.11 * hash01(r, sideSign > 0 ? 5 : 6, 23);
+      const run = Math.max(SHOULDER_RUN * surfaceAbove(t), SHOULDER_MIN_RUN_M) * w;
+      const seatAcross = sideSign * (half * flare(t) + run);
+      const sx = kicker.origin.x + kicker.dirX * t + nx * seatAcross;
+      const sz = kicker.origin.z + kicker.dirZ * t + nz * seatAcross;
+      const seatY = heightAt(sx, sz) - BANK_SEAT_M;
+      // Kink partway down: the chamfer takes most of the drop over under half
+      // the run (steep off the edge), the toe eases the rest into the snow.
+      const midRun = run * (0.45 + 0.1 * hash01(r, sideSign > 0 ? 7 : 8, 29));
+      const midAcross = sideSign * (half * flare(t) + midRun);
+      const mx = kicker.origin.x + kicker.dirX * t + nx * midAcross;
+      const mz = kicker.origin.z + kicker.dirZ * t + nz * midAcross;
+      const midY = Math.max(
+        edgeY -
+          (edgeY - seatY) * (0.55 + 0.08 * hash01(r, sideSign > 0 ? 9 : 10, 31)) +
+          (hash01(r, sideSign > 0 ? 11 : 12, 37) - 0.5) * 0.12,
+        heightAt(mx, mz) - 0.04,
+      );
+      midIdx[s]![r] = v(t, midAcross, midY);
+      seatIdx[s]![r] = v(t, seatAcross, seatY);
+    }
+  });
+  // Winding mirrors per side so both banks face up-and-out under FrontSide;
+  // the same order on both sides (the 08b bug) leaves one bank back-facing.
+  // pinepeakKickerSides.test.ts proves every bank triangle's normal has
+  // ny > 0 and points away from the jump axis.
+  for (const [s, sideSign] of sideSigns.entries()) {
+    const c = sideSign < 0 ? 0 : JUMP_COLS - 1;
+    for (let r = 0; r < stations.length - 1; r++) {
       const a = rows[r]![c]!;
       const b = rows[r + 1]![c]!;
-      const g0 = at(t, band(t, sideSign), () => BANK_DROP_M);
-      const g1 = at(t1, band(t1, sideSign), () => BANK_DROP_M);
-      // The band faces UP-and-out, so the winding is mirrored per side: the
-      // old order wound both sides the same way, which left the whole bank
-      // back-facing and invisible — the jump read as a slab with no side at all.
-      indices.push(a, b, g0, b, g1, g0);
+      const m0 = midIdx[s]![r]!;
+      const m1 = midIdx[s]![r + 1]!;
+      if (sideSign < 0) indices.push(a, b, m0, b, m1, m0);
+      else indices.push(a, m0, b, b, m0, m1);
     }
   }
-  const sideCount = indices.length - surfaceCount;
-  for (const sideSign of [-1, 1] as const) {
+  for (const [s, sideSign] of sideSigns.entries()) {
     for (let r = 0; r < stations.length - 1; r++) {
-      const t = stations[r]!;
-      const t1 = stations[r + 1]!;
-      const mid0 = band(t, sideSign);
-      const mid1 = band(t1, sideSign);
-      const g0 = at(t, mid0, () => BANK_DROP_M);
-      const g1 = at(t1, mid1, () => BANK_DROP_M);
-      const h0 = at(t, mid0 + sideSign * toeOf(t, sideSign), () => -0.05);
-      const h1 = at(t1, mid1 + sideSign * toeOf(t1, sideSign), () => -0.05);
-      indices.push(g0, g1, h0, g1, h1, h0);
+      const m0 = midIdx[s]![r]!;
+      const m1 = midIdx[s]![r + 1]!;
+      const t0 = seatIdx[s]![r]!;
+      const t1 = seatIdx[s]![r + 1]!;
+      if (sideSign < 0) indices.push(m0, m1, t0, m1, t1, t0);
+      else indices.push(m0, t0, m1, m1, t0, t1);
     }
   }
-  return { positions, indices, surfaceCount, sideCount };
+  const toeCount = sideSigns.length * (stations.length - 1) * 6;
+  return { positions, indices, surfaceCount, toeCount };
 }
 
 export function kickerColliders(
