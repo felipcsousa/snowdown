@@ -102,16 +102,31 @@ class Builder:
 
         The window frames are the most repeated part of these types, so they
         are a single solid rather than four rails that overlap at the corners.
+
+        The rotation is about the ring's OWN centre, never about the origin:
+        a frame turned to serve a side wall has to stay on that wall, and
+        rotating its absolute position would fling it across the building.
         """
         before = set(self.bm.faces)
         R = Matrix.Rotation(rz, 3, "Z")
+        centre = Vector((cx, cy, cz))
         hw, hh = w / 2 + t, h / 2 + t
         iw, ih = w / 2, h / 2
         d0, d1 = -depth / 2, depth / 2
         outer = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)]
         inner = [(-iw, -ih), (iw, -ih), (iw, ih), (-iw, ih)]
-        rings = [[self.bm.verts.new(R @ Vector((cx + u, cy + d, cz + v))) for u, v in loop]
+        rings = [[self.bm.verts.new(centre + R @ Vector((u, d, v))) for u, v in loop]
                  for loop, d in ((outer, d0), (outer, d1), (inner, d0), (inner, d1))]
+        # a frame that drifts off its wall plane is the one bug here is silent
+        # about, so it fails the build instead of shipping. The whole solid's
+        # centroid must land on the centre it was asked for; its own front and
+        # back faces sit `depth` apart, which is the point of a frame.
+        all_verts = [v.co for ring in rings for v in ring]
+        mid = sum(all_verts, Vector()) / len(all_verts)
+        if (mid - centre).length > 1e-3:  # 1 mm: float noise, far under the ~0.5 m this bug threw
+            raise ValueError(
+                f"ring at ({cx:.2f}, {cy:.2f}, {cz:.2f}) rz={rz:.3f} landed at "
+                f"({mid.x:.2f}, {mid.y:.2f}, {mid.z:.2f}) — it left the wall")
         of, ob, if_, ib = rings
         for i in range(4):
             j = (i + 1) % 4
