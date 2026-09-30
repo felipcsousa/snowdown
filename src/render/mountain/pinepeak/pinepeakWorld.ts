@@ -52,6 +52,7 @@ import {
 } from './pinepeakAmbientProps';
 import { buildAmbience } from './pinepeakAmbience';
 import { addStationColliders } from './pinepeakStations';
+import { buildBerms, placeEnclosure, type Berm } from './pinepeakEnclosure';
 import {
   addLiftTowerColliders,
   addRockColliders,
@@ -64,6 +65,8 @@ import {
  * the physics obstacles (before the Simulation exists) and the visuals.
  */
 export interface PinePeakScenery {
+  /** Snow berms that close in the village and the lift bases. */
+  berms: Berm[];
   trees: { core: TreeInstance[]; far: TreeInstance[] };
   rocks: RockInstance[];
   buildings: BuildingFootprint[];
@@ -109,6 +112,9 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
   // Ambient props (café terraces, snowmen, wildlife…) likewise.
   keepOut.push(...ambientKeepOuts());
   const trees = placeTrees(mountain.terrain, mountain.definition.lifts, keepOut);
+  // Pine clusters and berms close in the arrival areas (never on gameplay).
+  const enclosure = placeEnclosure(mountain.terrain, mountain.definition.lifts, keepOut, buildings);
+  trees.core.push(...enclosure.trees);
   const liftSegments = mountain.definition.lifts.map((l) => {
     const a = l.path[0]!;
     const b = l.path[l.path.length - 1]!;
@@ -155,7 +161,7 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
   }
   // Ambient props: the solid ones (café sets, snowmen, fire pit, igloo, benches).
   addAmbientColliders(builder, mountain.terrain.heightAt);
-  return { trees, rocks, buildings, village, obstacles: builder.build() };
+  return { trees, rocks, buildings, village, berms: enclosure.berms, obstacles: builder.build() };
 }
 
 export interface PinePeakWorldVisuals extends WorldVisuals {
@@ -188,6 +194,10 @@ export function buildPinePeakWorld(
   root.add(forest.group);
   disposers.push(() => forest.dispose());
   updaters.push((camera) => forest.update(camera));
+
+  const berms = buildBerms(scenery.berms, mountain.terrain.heightAt);
+  root.add(berms.group);
+  disposers.push(() => berms.dispose());
 
   const rocks = buildRocks(scenery.rocks);
   root.add(rocks.group);
