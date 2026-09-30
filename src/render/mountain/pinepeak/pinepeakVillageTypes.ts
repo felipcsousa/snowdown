@@ -21,8 +21,12 @@ export const BUILDING_TYPES: Record<
 
 /** Per-building repaint palette (by Blender material name). */
 export const BUILDING_PALETTE: Record<string, readonly number[]> = {
-  V_WOOD: [0x7b4a2b, 0x8c5a35, 0x6a3f27, 0x94643d, 0x5a3a26],
+  // The two darkest timbers were crushing whole facades to black wherever the
+  // sun did not reach them, so the floor of the range is a dark wood rather
+  // than a hole.
+  V_WOOD: [0x7b4a2b, 0x8c5a35, 0x745030, 0x94643d, 0x6b4630],
   V_PLASTER: [0xede6da, 0xf2e6c8, 0xe9d7c7, 0xdfe6ea, 0xf0dcc0],
+  V_DOOR: [0x4a3020, 0x3a2616, 0x5a3a24],
   V_SHUTTER: [0x2f6b3f, 0x8f2f2a, 0x2c4f7c, 0x3a3f45, 0x6b4a2f],
   V_AWNING: [0xd8382b, 0x2f6fd6, 0x1f9e7a, 0xf06a1f, 0x7b2d8e],
   V_SIGN: [0x2a2e35, 0x3c2a1f, 0x14365e],

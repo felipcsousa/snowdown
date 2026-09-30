@@ -50,6 +50,9 @@ const SNOW = new THREE.Color(0xf3f7fc);
 const FASCIA = new THREE.Color(0x3c2a1f);
 const TRIM = new THREE.Color(0xe9dcc6);
 const SHUTTER = new THREE.Color(0x2f6b3f);
+/** Joinery, not a hole: a leaf in its own canopy's shade crushes FASCIA to
+ *  black, and a black rectangle is not a door. */
+const DOOR = new THREE.Color(0x4a3020);
 
 /** Glass, then the dark reveal around it. At forty metres the frame is what
  *  makes a window read as a window; bare glass is just a bright rectangle. */
@@ -280,10 +283,14 @@ function doorZ(
   h = 2.1,
 ): void {
   const zf = zFace + 0.03;
-  parts.push(box(w, h, 0.1, x, y0 + h / 2, zf, FASCIA));
-  parts.push(box(w * 0.86, 0.09, 0.06, x, y0 + h * 0.6, zf + 0.04, TRIM));
+  parts.push(box(w, h, 0.1, x, y0 + h / 2, zf, DOOR));
+  for (const f of [0.28, 0.68]) {
+    parts.push(box(w * 0.66, h * 0.28, 0.06, x, y0 + h * f, zf + 0.04, TRIM));
+  }
+  parts.push(box(0.09, 0.09, 0.07, x + w * 0.34, y0 + h * 0.46, zf + 0.06, TRIM));
+  parts.push(box(w * 0.86, 0.09, 0.06, x, y0 + h * 0.88, zf + 0.04, TRIM));
   parts.push(box(w + 0.5, 0.16, 0.3, x, y0 + 0.08, zFace + 0.15, STONE));
-  parts.push(box(w + 0.9, 0.13, 0.9, x, y0 + h + 0.2, zFace + 0.45, FASCIA));
+  parts.push(box(w + 0.9, 0.13, 0.9, x, y0 + h + 0.2, zFace + 0.45, DOOR));
   parts.push(box(w + 0.9, 0.09, 0.9, x, y0 + h + 0.31, zFace + 0.45, SNOW));
   for (const s of [-1, 1]) {
     parts.push(box(0.09, 0.44, 0.09, x + s * (w / 2 + 0.32), y0 + h + 0.02, zFace + 0.82, FASCIA));

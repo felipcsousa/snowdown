@@ -33,6 +33,7 @@ PALETTE = {
     "V_STONE": 0x8D8F96,
     "V_SNOW": 0xF3F7FC,
     "V_FASCIA": 0x3C2A1F,
+    "V_DOOR": 0x4A3020,
     "V_TRIM": 0xE9DCC6,
     "V_SHUTTER": 0x2F6B3F,
     "V_AWNING": 0xD8382B,
@@ -213,28 +214,35 @@ def side_window(b, x_face, y, z, w=1.1, h=1.3):
 
 
 def door(b, x, y_face, z0, w=1.2, h=2.1, canopy=True, step=0.3):
-    """A front door: dark leaf, a low stone stoop and a small timber canopy.
+    """A front door: dark-timber leaf, a low stone stoop and a small canopy.
+
+    V_DOOR rather than V_FASCIA: a door in the shade of its own canopy crushes
+    V_FASCIA to a black hole, and a black hole is not a door. The leaf carries
+    a pair of V_TRIM panels and a handle so it reads as joinery.
 
     The stoop stays inside the building's own footprint (a collider edge), so
     it reads as a step up out of the snow rather than a wall you can walk
     through; the canopy is above head height and may overhang.
     """
-    b.box("V_FASCIA", x, y_face - 0.05, z0 + h / 2, w, 0.1, h)  # leaf
-    b.box("V_TRIM", x, y_face - 0.09, z0 + h * 0.6, w * 0.86, 0.06, 0.09)  # lintel band
+    b.box("V_DOOR", x, y_face - 0.05, z0 + h / 2, w, 0.1, h)  # leaf
+    for f in (0.28, 0.68):  # two raised panels
+        b.box("V_TRIM", x, y_face - 0.09, z0 + h * f, w * 0.66, 0.06, h * 0.28)
+    b.box("V_TRIM", x + w * 0.34, y_face - 0.11, z0 + h * 0.46, 0.09, 0.07, 0.09)  # handle
+    b.box("V_TRIM", x, y_face - 0.09, z0 + h * 0.88, w * 0.86, 0.06, 0.09)  # lintel band
     b.box("V_STONE", x, y_face - step / 2, z0 + 0.08, w + 0.5, step, 0.16)  # stoop
     if canopy:
-        b.box("V_FASCIA", x, y_face - 0.45, z0 + h + 0.2, w + 0.9, 0.9, 0.13)
+        b.box("V_DOOR", x, y_face - 0.45, z0 + h + 0.2, w + 0.9, 0.9, 0.13)
         b.box("V_SNOW", x, y_face - 0.45, z0 + h + 0.31, w + 0.9, 0.9, 0.09)
         for side in (-1, 1):  # stays back to the wall
             b.box("V_WOOD", x + side * (w / 2 + 0.32), y_face - 0.82, z0 + h + 0.02, 0.09, 0.09, 0.44)
 
 
 def balcony(b, w, y_face, z, depth=1.3):
-    b.box("V_FASCIA", 0, y_face - depth / 2, z, w, depth, 0.22)
+    b.box("V_DOOR", 0, y_face - depth / 2, z, w, depth, 0.22)
     b.box("V_WOOD", 0, y_face - depth + 0.05, z + 0.55, w, 0.1, 0.9)
     for i in range(int(w / 1.2) + 1):
         x = -w / 2 + i * (w / max(1, int(w / 1.2)))
-        b.box("V_FASCIA", x, y_face - depth + 0.05, z + 0.55, 0.12, 0.14, 1.0)
+        b.box("V_WOOD", x, y_face - depth + 0.05, z + 0.55, 0.12, 0.14, 1.0)
 
 
 def chimney(b, x, y, z0, h):
@@ -261,6 +269,8 @@ def chalet(mats):
     for f in range(2):
         z = 1.2 + 3.0 * f + 1.6
         for x in (-w * 0.3, 0.0, w * 0.3):
+            if f == 0 and x == 0.0:
+                continue  # the door stands here
             window(b, x, -d / 2, z)
             window(b, x, d / 2, z, shutters=False, front=False)
         for y in (-d * 0.22, d * 0.22):
@@ -351,7 +361,16 @@ def hotel(mats):
     for y in (-d * 0.25, d * 0.25):
         side_window(b, w / 2 + plinth, y, 1.7, w=1.5, h=1.8)
         side_window(b, -w / 2 - plinth, y, 1.7, w=1.5, h=1.8)
-    b.box("V_FASCIA", 0, -d / 2 - 1.2, 3.4, 6.0, 2.4, 0.25)
+    # the reception reads as an entrance, not a blank light panel: a pair of
+    # V_DOOR leaves in a V_TRIM frame, standing proud of the lobby glass
+    fy = -d / 2 - plinth - 0.16
+    b.box("V_TRIM", 0, fy, 1.6, 2.5, 0.1, 2.6)
+    for s in (-1, 1):
+        b.box("V_DOOR", s * 0.6, fy - 0.05, 1.5, 1.15, 0.1, 2.4)
+        b.box("V_TRIM", s * 0.6, fy - 0.09, 1.9, 0.85, 0.06, 0.7)
+        b.box("V_TRIM", s * 0.12, fy - 0.11, 1.45, 0.08, 0.07, 0.5)  # pull handles
+    b.box("V_DOOR", 0, -d / 2 - 1.2, 3.4, 6.0, 2.4, 0.25)  # canopy
+    b.box("V_SNOW", 0, -d / 2 - 1.2, 3.58, 6.0, 2.4, 0.11)
     b.box("V_SIGN", 0, -d / 2 - 0.1, 4.2, 5.0, 0.15, 0.9)
     # The upper floors: instead of one uniform grid, every third bay is a
     # shallow balcony stack, so the facade has a rhythm instead of a spreadsheet.
@@ -401,7 +420,9 @@ def shop(mats):
     for x in (-w * 0.28, w * 0.28):
         b.box("V_GLASS", x, -d / 2 - 0.04, 2.1, w * 0.36, 0.12, 2.3)
         b.box("V_TRIM", x, -d / 2 - 0.08, 0.95, w * 0.38, 0.2, 0.18)
-    b.box("V_FASCIA", 0, -d / 2 - 0.05, 1.7, 1.3, 0.12, 2.2)  # door leaf
+    b.box("V_DOOR", 0, -d / 2 - 0.05, 1.7, 1.3, 0.12, 2.2)  # door leaf
+    b.box("V_TRIM", 0, -d / 2 - 0.09, 1.25, 0.9, 0.06, 0.8)  # shopfront panel
+    b.box("V_TRIM", 0, -d / 2 - 0.11, 1.55, 0.09, 0.07, 0.3)  # handle
     b.box("V_STONE", 0, -d / 2 - 0.15, 0.68, 1.8, 0.3, 0.16)  # stoop
     b.box("V_TRIM", 0, -d / 2 - 0.1, 2.62, 1.2, 0.06, 0.09)  # lintel band
     stripes = 8
