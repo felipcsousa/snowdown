@@ -10,7 +10,17 @@ import type {
 import { towerIndicesAlong } from '../LiftPath';
 import type { Vec3 } from '../../state/Vec3';
 import { bakePinePeakTerrain, type PinePeakTerrain, type PisteProfile } from './pinepeakTerrain';
-import { ANCHORS, LIFTS, PISTES, VILLAGE, type LiftLayout, type XZ } from './pinepeakLayout';
+import {
+  ANCHORS,
+  LIFTS,
+  LOADING_GATE,
+  PISTES,
+  VILLAGE,
+  liftLoadingPlan,
+  liftUnloadPlan,
+  type LiftLayout,
+  type XZ,
+} from './pinepeakLayout';
 import {
   placeKickers,
   placeJibs,
@@ -235,22 +245,37 @@ export function buildPinePeakMountain(
   for (const layout of LIFTS) {
     const path = computeLiftPath(layout, heightAt);
     const exitId = `exit-${layout.id}`;
+    // One entry, one exit — both derived from the station placement: riders
+    // board in a small gate on the up lane just before the bottom loading
+    // point, and are released at the top unloading point, a little way down
+    // the unload ramp (see liftLoadingPlan / liftUnloadPlan).
+    const unload = liftUnloadPlan(layout);
     spawnPoints.push({
       id: exitId,
       position: {
-        x: layout.exit.x,
-        y: heightAt(layout.exit.x, layout.exit.z) + 1.1,
-        z: layout.exit.z,
+        x: unload.exit.x,
+        y: heightAt(unload.exit.x, unload.exit.z) + 1.1,
+        z: unload.exit.z,
       },
-      yawDeg: yawToward(layout.exit, layout.exit.toward),
+      yawDeg: yawToward(unload.exit, {
+        x: unload.exit.x + unload.heading.x,
+        z: unload.exit.z + unload.heading.z,
+      }),
     });
     const boardingId = `board-${layout.id}`;
     const bottom = path[0]!;
+    const load = liftLoadingPlan(layout);
     regions.push({
       id: boardingId,
       kind: 'lift-boarding',
-      position: { x: bottom.x, y: heightAt(bottom.x, bottom.z), z: bottom.z },
-      radius: 16,
+      position: { x: load.gate.x, y: heightAt(load.gate.x, load.gate.z), z: load.gate.z },
+      radius: Math.hypot(LOADING_GATE.length, LOADING_GATE.width) / 2,
+      box: {
+        dirX: load.along.x,
+        dirZ: load.along.z,
+        halfLength: LOADING_GATE.length / 2,
+        halfWidth: LOADING_GATE.width / 2,
+      },
     });
     const top = path[path.length - 1]!;
     lifts.push({
@@ -264,6 +289,7 @@ export function buildPinePeakMountain(
       boardingRegionId: boardingId,
       exitSpawnId: exitId,
       seatDropM: SEAT_DROP_M,
+      returnSide: layout.returnSide,
     });
   }
 

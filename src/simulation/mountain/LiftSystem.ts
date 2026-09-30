@@ -7,14 +7,8 @@ import {
   type MountainDefinition,
   type RegionDefinition,
 } from './MountainDefinition';
-import { LiftPath } from './LiftPath';
-import {
-  arcToPhase,
-  detachProfile,
-  detachSpeedFactor,
-  phaseToArc,
-  type DetachProfile,
-} from './detachProfile';
+import { LiftLoop, type LoopSample } from './LiftLoop';
+import { arcToPhase, detachSpeedFactor, phaseToArc, type DetachProfile } from './detachProfile';
 import { createTransportState, type TransportState } from '../state/TransportState';
 import { DOWN, FIXED_DT } from '../config';
 import type { PlayerState } from '../state/PlayerState';
@@ -35,8 +29,12 @@ export interface LiftRideCompleted {
 }
 
 export interface ChairPose {
+  /** Rider seat position (rope height minus the seat drop). */
   position: Vec3;
+  /** Heading of the chair; turns 180° around each bullwheel. */
   yaw: number;
+  /** Arc length along the rope loop (0 = bottom loading point). */
+  arc: number;
 }
 
 /** Real detachable-quad spacing: every chair is simulated (boardable). */
@@ -84,8 +82,9 @@ interface LiftSpec {
 /** Mutable per-lift ride state. */
 interface LiftRuntime {
   spec: LiftSpec;
-  path: LiftPath;
-  /** Detachable terminals: chairs crawl through both stations. */
+  /** The whole rope: up line, both bullwheel turns, return line. */
+  loop: LiftLoop;
+  /** Detachable terminals: chairs crawl through both stations and turns. */
   profile: DetachProfile;
   chairCount: number;
   /** Integrated cable distance in meters, wrapped to the loop length. The
@@ -100,13 +99,17 @@ interface LiftRuntime {
   poses: ChairPose[];
   /** Scratch for seatPlayer (avoids per-tick allocation). */
   seatScratch: ChairPose;
-  tangentScratch: Vec3;
+  sampleScratch: LoopSample;
+  /** Where the rider stood when boarding began (walked in to the loading point). */
+  boardFrom: Vec3;
+  boardFromYaw: number;
 }
 
 /**
  * Chairlift state machine (P7 §15–22): RIDING → LIFT_BOARDING → ON_LIFT →
  * DISEMBARKING → RIDING. No cable mechanics — chairs are equally spaced
- * phases over the path, advanced by integrated cable distance. Every lift's
+ * phases over the closed rope loop (up line, bullwheel turns, return line;
+ * see LiftLoop), advanced by integrated cable distance. Every lift's
  * cable runs every tick (the resort is alive whether or not you ride); during
  * the boarding hold the rider's lift retimes its cable so the next chair
  * reaches the loading point exactly when the hold ends. While not RIDING, the
@@ -130,9 +133,11 @@ export class LiftSystem {
       if (!region || !exit) {
         throw new Error(`LiftSystem: lift ${def.id} sem região de embarque/spawn de saída`);
       }
-      const path = new LiftPath(def.path);
-      // Floor keeps a minimum chair presence (visual density / boarding wait).
-      const chairCount = Math.max(MIN_CHAIRS, Math.floor(path.totalLength / CHAIR_SPACING_M));
+      const loop = new LiftLoop(def.path, def.returnSide ?? 1);
+      const profile = loop.detachProfile();
+      // Every chair is on the one loop; spacing is measured at line speed
+      // (phase). Floor keeps a minimum chair presence (density / boarding wait).
+      const chairCount = Math.max(MIN_CHAIRS, Math.floor(profile.phaseLength / CHAIR_SPACING_M));
       this.lifts.set(def.id, {
         spec: {
           id: def.id,
@@ -141,8 +146,8 @@ export class LiftSystem {
           seatDropM: def.seatDropM,
           exit: { position: exit.position, yawDeg: exit.yawDeg },
         },
-        path,
-        profile: detachProfile(path.totalLength),
+        loop,
+        profile,
         chairCount,
         cableDistance: 0,
         boardingRate: def.speedMetersPerSecond,
@@ -152,9 +157,12 @@ export class LiftSystem {
         poses: Array.from({ length: chairCount }, () => ({
           position: { x: 0, y: 0, z: 0 },
           yaw: 0,
+          arc: 0,
         })),
-        seatScratch: { position: { x: 0, y: 0, z: 0 }, yaw: 0 },
-        tangentScratch: { x: 0, y: 0, z: 0 },
+        seatScratch: { position: { x: 0, y: 0, z: 0 }, yaw: 0, arc: 0 },
+        sampleScratch: { x: 0, y: 0, z: 0, yaw: 0 },
+        boardFrom: { x: 0, y: 0, z: 0 },
+        boardFromYaw: 0,
       });
     }
   }
@@ -181,7 +189,7 @@ export class LiftSystem {
       case 'RIDING': {
         if (input.interactPressed) {
           const lift = this.findBoardableLift(player);
-          if (lift) this.beginBoarding(lift, tick);
+          if (lift) this.beginBoarding(lift, tick, player);
         }
         break;
       }
@@ -190,7 +198,7 @@ export class LiftSystem {
         const lift = this.activeLift();
         if (!lift) break;
         lift.boardingTicksLeft -= 1;
-        this.holdPlayer(player);
+        this.walkToLoadingPoint(lift, player);
         if (lift.boardingTicksLeft <= 0) {
           this.transport.status = 'ON_LIFT';
           this.attachToChair(lift);
@@ -203,9 +211,9 @@ export class LiftSystem {
         const lift = this.activeLift();
         if (!lift) break;
         if (input.liftSkipToTop) this.skipToTop(lift);
-        this.transport.rideProgress = Math.min(1, this.playerPathS(lift) / lift.path.totalLength);
+        this.transport.rideProgress = Math.min(1, this.playerPathS(lift) / lift.loop.lineLength);
         this.seatPlayer(lift, player);
-        if (this.playerPathS(lift) >= lift.path.totalLength - TOP_TRIGGER_M) {
+        if (this.playerPathS(lift) >= lift.loop.lineLength - TOP_TRIGGER_M) {
           this.disembark(lift, player, tick);
         }
         break;
@@ -299,13 +307,17 @@ export class LiftSystem {
     lift.boardingRate = (travel + 1e-4) / holdSec;
   }
 
-  private beginBoarding(lift: LiftRuntime, tick: number): void {
+  private beginBoarding(lift: LiftRuntime, tick: number, player: Readonly<PlayerState>): void {
     this.transport.status = 'LIFT_BOARDING';
     this.transport.liftId = lift.spec.id;
     this.transport.rideProgress = 0;
     lift.boardingTicksLeft = BOARDING_TICKS;
     lift.rideStartTick = tick;
     lift.playerChair = -1;
+    lift.boardFrom.x = player.position.x;
+    lift.boardFrom.y = player.position.y;
+    lift.boardFrom.z = player.position.z;
+    lift.boardFromYaw = player.yaw;
     this.syncBoardingChair(lift);
     // LiftSystem nunca toca em RunState (P12.1 B): quem interrompe a run é o
     // RunSystem ao ver o primeiro tick com o corpo nas mãos do transporte.
@@ -345,8 +357,23 @@ export class LiftSystem {
     player.velocity.z = vz;
   }
 
-  /** Boarding hold: player stands still at the station. */
-  private holdPlayer(player: PlayerState): void {
+  /**
+   * Boarding hold: the rider steps from the gate to the loading point (eased
+   * over the hold) and waits there for the chair, which reaches the same
+   * point exactly when the hold ends.
+   */
+  private walkToLoadingPoint(lift: LiftRuntime, player: PlayerState): void {
+    const target = lift.loop.poseAt(0, lift.sampleScratch);
+    const t = 1 - Math.max(0, lift.boardingTicksLeft) / BOARDING_TICKS;
+    const e = t * t * (3 - 2 * t);
+    const from = lift.boardFrom;
+    player.position.x = from.x + (target.x - from.x) * e;
+    player.position.y = from.y + (target.y - lift.spec.seatDropM - from.y) * e;
+    player.position.z = from.z + (target.z - from.z) * e;
+    let dyaw = target.yaw - lift.boardFromYaw;
+    dyaw -= Math.round(dyaw / (2 * Math.PI)) * 2 * Math.PI;
+    player.yaw = lift.boardFromYaw + dyaw * e;
+    this.physics.setTranslation(this.playerHandle, player.position);
     this.physics.setLinvel(this.playerHandle, { x: 0, y: 0, z: 0 });
     player.velocity.x = 0;
     player.velocity.y = 0;
@@ -357,10 +384,10 @@ export class LiftSystem {
     // Para 1 m antes do gatilho de desembarque: o tick seguinte cruza o topo
     // e desembarca pelo caminho normal (mesma transição do embarque real).
     // The jump cannot overshoot into a broken disembark: remaining ≥ 0 keeps
-    // the player's chair arc at exactly totalLength − 1 (< totalLength, still
-    // ≥ totalLength − TOP_TRIGGER_M), and LiftPath clamps any query past the
-    // end regardless — cableDistance beyond the path is harmless by design.
-    const target = arcToPhase(lift.path.totalLength - 1, lift.profile);
+    // the player's chair arc at exactly lineLength − 1 (< lineLength, still
+    // ≥ lineLength − TOP_TRIGGER_M); the loop wraps any arc past its end, so
+    // a cableDistance beyond it is harmless by design.
+    const target = arcToPhase(lift.loop.lineLength - 1, lift.profile);
     const remaining = target - this.chairPhase(lift, Math.max(0, lift.playerChair));
     lift.cableDistance += Math.max(0, remaining);
   }
@@ -427,7 +454,7 @@ export class LiftSystem {
     return (lift.cableDistance + (k * len) / lift.chairCount) % len;
   }
 
-  /** Arc position of chair k (slowed through the detachable terminals). */
+  /** Loop arc of chair k (slowed through the terminals and their turns). */
   private chairS(lift: LiftRuntime, k: number): number {
     return phaseToArc(this.chairPhase(lift, k), lift.profile);
   }
@@ -439,22 +466,16 @@ export class LiftSystem {
   /** Writes the pose of chair k into `out` (no per-call allocation). */
   private chairPose(lift: LiftRuntime, k: number, out: ChairPose): ChairPose {
     const s = this.chairS(lift, k);
-    lift.path.positionAt(s, out.position);
-    out.position.y -= lift.spec.seatDropM;
-    lift.path.tangentAt(s, lift.tangentScratch);
-    out.yaw = Math.atan2(lift.tangentScratch.x, -lift.tangentScratch.z);
+    const sample = lift.loop.poseAt(s, lift.sampleScratch);
+    out.position.x = sample.x;
+    out.position.y = sample.y - lift.spec.seatDropM;
+    out.position.z = sample.z;
+    out.yaw = sample.yaw;
+    out.arc = s;
     return out;
   }
 
   private refreshPoses(lift: LiftRuntime): void {
-    const tangent: Vec3 = { x: 0, y: 0, z: 0 };
-    for (let k = 0; k < lift.poses.length; k++) {
-      const s = this.chairS(lift, k);
-      const pose = lift.poses[k]!;
-      lift.path.positionAt(s, pose.position);
-      pose.position.y -= lift.spec.seatDropM;
-      lift.path.tangentAt(s, tangent);
-      pose.yaw = Math.atan2(tangent.x, -tangent.z);
-    }
+    for (let k = 0; k < lift.poses.length; k++) this.chairPose(lift, k, lift.poses[k]!);
   }
 }

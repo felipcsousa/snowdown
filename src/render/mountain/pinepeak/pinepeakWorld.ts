@@ -39,6 +39,14 @@ import {
   type BoardRackVisuals,
 } from './pinepeakBoardRacks';
 import {
+  SNOWCATS,
+  SNOWCAT_BOX,
+  buildSnowcats,
+  snowcatBaseY,
+  type SnowcatVisuals,
+} from './pinepeakSnowcats';
+import { addStationColliders } from './pinepeakStations';
+import {
   addLiftTowerColliders,
   addRockColliders,
   addTreeColliders,
@@ -84,6 +92,14 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
     z: b.z,
     radius: Math.hypot(b.width, b.depth) / 2 + 5,
   }));
+  // Parked snowcats keep the forest and boulders off their footprint too.
+  for (const cat of SNOWCATS) {
+    keepOut.push({
+      x: cat.x,
+      z: cat.z,
+      radius: Math.hypot(SNOWCAT_BOX.width, SNOWCAT_BOX.depth) / 2 + 3,
+    });
+  }
   const trees = placeTrees(mountain.terrain, mountain.definition.lifts, keepOut);
   const liftSegments = mountain.definition.lifts.map((l) => {
     const a = l.path[0]!;
@@ -98,6 +114,8 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
   addTreeColliders(builder, trees.core);
   addRockColliders(builder, rocks);
   addLiftTowerColliders(builder, mountain.definition.lifts, mountain.terrain.heightAt, CABLE_GAP_M);
+  // Station piers, raised volume and cabin (placement shared with the visuals).
+  addStationColliders(builder, mountain.definition.lifts, CABLE_GAP_M);
   const kickers = kickerColliders(mountain.kickers, mountain.terrain.heightAt);
   builder.addTrimesh(kickers);
   builder.addTrimesh(jibColliders(mountain.jibs, mountain.terrain.heightAt));
@@ -113,6 +131,18 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
       BOARD_RACK_BOX.height,
       BOARD_RACK_BOX.depth,
       rack.yaw,
+    );
+  }
+  // Parked snowcats: solid too (seated on the lowest ground under the box).
+  for (const cat of SNOWCATS) {
+    builder.addBox(
+      cat.x,
+      snowcatBaseY(cat, mountain.terrain.heightAt),
+      cat.z,
+      SNOWCAT_BOX.width,
+      SNOWCAT_BOX.height,
+      SNOWCAT_BOX.depth,
+      cat.yaw,
     );
   }
   return { trees, rocks, buildings, village, obstacles: builder.build() };
@@ -223,6 +253,9 @@ export function buildPinePeakWorld(
   // Snowboard racks only exist in the Blender library: mounted on the hot swap.
   let racks: BoardRackVisuals | null = null;
   disposers.push(() => racks?.dispose());
+  // Parked snowcats, likewise library-only.
+  let cats: SnowcatVisuals | null = null;
+  disposers.push(() => cats?.dispose());
   let applied: PinePeakLibrary | null = null;
   let disposed = false;
   // Mountain language (P21): mounts with the Blender park library.
@@ -270,6 +303,11 @@ export function buildPinePeakWorld(
         racks?.dispose();
         racks = buildBoardRacks(library.boardRack, heightAt);
         root.add(racks.group);
+      }
+      if (library.snowcat) {
+        cats?.dispose();
+        cats = buildSnowcats(library.snowcat, heightAt);
+        root.add(cats.group);
       }
       mountLifts(library);
       if (library.park) {

@@ -74,10 +74,14 @@ export class LiftPath {
 
   private segmentFor(s: number): number {
     const clamped = Math.min(this.totalLength, Math.max(0, s));
-    const n = this.cumulative.length;
-    for (let i = 0; i < n - 1; i++) {
-      if (clamped <= this.cumulative[i + 1]!) return i;
+    // Binary search: first segment whose end reaches `clamped`.
+    let lo = 0;
+    let hi = this.cumulative.length - 2;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (clamped <= this.cumulative[mid + 1]!) hi = mid;
+      else lo = mid + 1;
     }
-    return n - 2;
+    return lo;
   }
 }

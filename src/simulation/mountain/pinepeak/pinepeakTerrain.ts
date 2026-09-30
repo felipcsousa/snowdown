@@ -1,14 +1,22 @@
 import { createTerrainGrid, terrainHeightAt, type TerrainGrid } from '../TerrainGrid';
-import { fbm, mix, ridged, smoothstep } from './noise';
+import { fbm, mix, noise2, ridged, smoothstep } from './noise';
 import {
   ANCHORS,
   CONNECTORS,
   CORE_BOUNDS,
   LAKE,
+  LIFTS,
   LAKE_Y,
   PISTES,
+  STATION_PAD_BOUNDS,
   SUMMIT_PLAZA,
   VILLAGE,
+  liftLoadingPlan,
+  liftStationFrame,
+  liftUnloadPlan,
+  padSignedDistance,
+  stationToWorld,
+  worldToStation,
   type AnchorId,
   type XZ,
 } from './pinepeakLayout';
@@ -24,6 +32,21 @@ import type { PisteDifficulty } from '../MountainDefinition';
  */
 
 export const CELL_SIZE_M = 5;
+
+/** Blend from a station pad back to the terrain (m): wide, so it never reads
+ *  as a step (the falloff is a smoothstep — flat at both ends). */
+const STATION_PAD_FALLOFF_M = 22;
+/** How far past the pad edge the groom fades out (m): a soft, wobbling edge. */
+const STATION_GROOM_FADE_M = 11;
+/** Queue lane at a bottom station: flat approach to the loading gate (m). */
+const QUEUE_LANE = { length: 34, halfWidth: 4.5 } as const;
+/** Unload ramp: gentle downhill run-out from the top station (m, tan). */
+const UNLOAD_RAMP = {
+  length: 46,
+  halfWidth: 6,
+  slope: Math.tan((9 * Math.PI) / 180),
+  ease: 2,
+} as const;
 
 /** Groomed profile along one piste (world samples every ~4 m). */
 export interface PisteProfile {
@@ -505,6 +528,144 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
       const clearV = 1 - smoothstep(VILLAGE.radius + 30, VILLAGE.radius + 60, dv);
       if (clearV > clearing[k]!) clearing[k] = clearV;
     }
+  }
+
+  // --- lift terminals: a flat, groomed, tree-free pad under each footprint.
+  // Last, so neither a corridor ending on a plaza nor the natural slope tilts
+  // the station (its apron is a slab, not a retaining wall). The pad takes the
+  // mean height it replaces, which keeps the cut and fill balanced. The groom
+  // follows the station's own frame (a rounded rectangle with a wobbling
+  // edge), never a disc, and its corduroy runs along the line.
+  const cellX = (c: number): number => grid.originX + c * cellSize;
+  const cellZ = (r: number): number => grid.originZ + r * cellSize;
+  /** Visits the cells of an oriented strip: `t` along, `w` across (m). */
+  const forStrip = (
+    sx: number,
+    sz: number,
+    dx: number,
+    dz: number,
+    length: number,
+    reach: number,
+    visit: (k: number, t: number, w: number) => void,
+  ): void => {
+    const ex = sx + dx * length;
+    const ez = sz + dz * length;
+    const c0 = Math.max(0, Math.floor((Math.min(sx, ex) - reach - grid.originX) / cellSize));
+    const c1 = Math.min(cols - 1, Math.ceil((Math.max(sx, ex) + reach - grid.originX) / cellSize));
+    const r0 = Math.max(0, Math.floor((Math.min(sz, ez) - reach - grid.originZ) / cellSize));
+    const r1 = Math.min(rows - 1, Math.ceil((Math.max(sz, ez) + reach - grid.originZ) / cellSize));
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const px = cellX(c) - sx;
+        const pz = cellZ(r) - sz;
+        visit(r * cols + c, px * dx + pz * dz, -px * dz + pz * dx);
+      }
+    }
+  };
+  const groomTo = (k: number, g: number, dx: number, dz: number): void => {
+    if (g > groom[k]!) {
+      groom[k] = g;
+      groomDirX[k] = dx;
+      groomDirZ[k] = dz;
+    }
+  };
+  for (const lift of LIFTS) {
+    for (const isTop of [false, true]) {
+      const frame = liftStationFrame(lift, isTop);
+      const pad = STATION_PAD_BOUNDS[isTop ? 'top' : 'base'];
+      // The pad takes the mean height under its inner area.
+      let sum = 0;
+      let n = 0;
+      for (const fx of [-0.7, 0, 0.7]) {
+        for (const fy of [-0.7, 0, 0.7]) {
+          const p = stationToWorld(
+            frame,
+            (pad.x0 + pad.x1) / 2 + (fx * (pad.x1 - pad.x0)) / 2,
+            (pad.y0 + pad.y1) / 2 + (fy * (pad.y1 - pad.y0)) / 2,
+          );
+          sum += sample(p.x, p.z);
+          n++;
+        }
+      }
+      const padY = sum / n;
+      const reach = Math.hypot(pad.x1 - pad.x0, pad.y1 - pad.y0) / 2 + STATION_PAD_FALLOFF_M;
+      // Cells around the pad, by their signed distance to its rounded
+      // rectangle: flat inside, smoothstep falloff outside.
+      forStrip(
+        frame.origin.x - frame.ay.x * reach,
+        frame.origin.z - frame.ay.z * reach,
+        frame.ay.x,
+        frame.ay.z,
+        reach * 2,
+        reach,
+        (k) => {
+          const x = cellX(k % cols);
+          const z = cellZ(Math.floor(k / cols));
+          const local = worldToStation(frame, x, z);
+          const sd = padSignedDistance(pad, local.x, local.y);
+          h[k] = mix(h[k]!, padY, 1 - smoothstep(0, STATION_PAD_FALLOFF_M, sd));
+          // Groom: the pad and a soft, wobbling margin, corduroy along the line.
+          const wobble = noise2(x * 0.06, z * 0.06, 41) * 7;
+          groomTo(k, 1 - smoothstep(-2, STATION_GROOM_FADE_M + wobble, sd), frame.ay.x, frame.ay.z);
+          const clear = 1 - smoothstep(4, 14, sd);
+          if (clear > clearing[k]!) clearing[k] = clear;
+        },
+      );
+    }
+
+    // Queue lane: level and groomed from the bottom loading gate out across
+    // the apron, easing into the natural slope.
+    const load = liftLoadingPlan(lift);
+    const queueY = sample(load.load.x, load.load.z);
+    forStrip(
+      load.load.x,
+      load.load.z,
+      load.out.x,
+      load.out.z,
+      QUEUE_LANE.length,
+      QUEUE_LANE.halfWidth + 4,
+      (k, t, w) => {
+        if (t < -6 || t > QUEUE_LANE.length) return;
+        const lateral =
+          1 - smoothstep(QUEUE_LANE.halfWidth - 2, QUEUE_LANE.halfWidth + 3, Math.abs(w));
+        const end = 1 - smoothstep(QUEUE_LANE.length * 0.4, QUEUE_LANE.length, t);
+        const wgt = lateral * end;
+        if (wgt <= 0) return;
+        h[k] = mix(h[k]!, queueY, wgt);
+        groomTo(
+          k,
+          lateral * (1 - smoothstep(QUEUE_LANE.length * 0.6, QUEUE_LANE.length, t)),
+          load.out.x,
+          load.out.z,
+        );
+        clearing[k] = Math.max(clearing[k]!, lateral);
+      },
+    );
+
+    // Unload ramp: from the arriving lane, down and away toward the cat-track.
+    const un = liftUnloadPlan(lift);
+    const rampY = sample(un.unload.x, un.unload.z);
+    const { length, halfWidth, slope, ease } = UNLOAD_RAMP;
+    forStrip(
+      un.rampStart.x,
+      un.rampStart.z,
+      un.heading.x,
+      un.heading.z,
+      length,
+      halfWidth + 4,
+      (k, t, w) => {
+        if (t < 0 || t > length) return;
+        const lateral = 1 - smoothstep(halfWidth - 2, halfWidth + 4, Math.abs(w));
+        const end = 1 - smoothstep(length * 0.55, length, t);
+        const wgt = lateral * end;
+        if (wgt <= 0) return;
+        // Eased start (flat on the apron), then a steady grade.
+        const drop = t < ease ? (slope * t * t) / (2 * ease) : slope * (t - ease / 2);
+        h[k] = mix(h[k]!, rampY - drop, wgt);
+        groomTo(k, lateral * (1 - smoothstep(length * 0.7, length, t)), un.heading.x, un.heading.z);
+        clearing[k] = Math.max(clearing[k]!, lateral);
+      },
+    );
   }
 
   return {

@@ -1,4 +1,11 @@
 import type { PisteDifficulty } from '../MountainDefinition';
+import {
+  LIFT_CABLE_GAP_M,
+  LIFT_HUB_AHEAD_M,
+  LIFT_STATION_HUB_BACK_M,
+  liftFrame,
+  type ReturnSide,
+} from '../LiftLoop';
 
 /**
  * PinePeak Mountain Resort — authored layout, traced from the trail-map
@@ -193,8 +200,15 @@ export interface LiftLayout {
   topStation: XZ;
   /** Boarding pad XZ (the cable's lower end). */
   bottomStation: XZ;
-  /** Where the rider is released after the ride; faces `toward`. */
-  exit: XZ & { toward: XZ };
+  /**
+   * Side of the line the return rope runs (+1 left of travel, −1 right). The
+   * rider loads and unloads on the OTHER side, so it is authored where the
+   * cat-track / queue lie (see liftUnloadPlan).
+   */
+  returnSide: ReturnSide;
+  /** Where the unload ramp leads (the cat-track); the exit itself is derived
+   *  from the top station (liftUnloadPlan). */
+  exit: { toward: XZ };
   speedMs: number;
 }
 
@@ -212,8 +226,9 @@ export const LIFTS: LiftLayout[] = [
     top: 'summit-station',
     bottomStation: { x: EXPRESS_BASE.x, z: EXPRESS_BASE.z },
     topStation: { x: 8, z: 848 },
-    // Released at the plaza lip: every summit piste is downhill from here.
-    exit: { x: -15, z: 828, toward: { x: -22, z: 812 } },
+    returnSide: -1,
+    // Released beside the plaza lip: every summit piste is downhill from here.
+    exit: { toward: { x: -22, z: 812 } },
     // P17: real detachable-quad line speed (was 12 — chairs read as rockets);
     // G (4×) and H (skip) stay for players who want to be up faster.
     speedMs: 6,
@@ -225,8 +240,9 @@ export const LIFTS: LiftLayout[] = [
     top: 'pine-top',
     bottomStation: { x: PINE_BASE.x - 10, z: PINE_BASE.z - 6 },
     topStation: { x: PINE_TOP.x, z: PINE_TOP.z },
-    // On the cat-track, past the flat pad: gravity takes the rider.
-    exit: { ...px(537, 206), toward: px(556, 222) },
+    returnSide: 1,
+    // Down the unload ramp onto the cat-track: gravity takes the rider.
+    exit: { toward: px(556, 222) },
     speedMs: 5,
   },
   {
@@ -236,10 +252,220 @@ export const LIFTS: LiftLayout[] = [
     top: 'ridge-top',
     bottomStation: { x: RIDGE_BASE.x + 12, z: RIDGE_BASE.z - 4 },
     topStation: { x: RIDGE_TOP.x, z: RIDGE_TOP.z },
-    exit: { ...px(879, 199), toward: px(866, 216) },
+    returnSide: -1,
+    exit: { toward: px(866, 216) },
     speedMs: 5,
   },
 ];
+
+/**
+ * Where a lift terminal stands (tools/blender/lift_station.py): its footprint
+ * centre sits this far from the loading point, behind it, on the centre line
+ * between the two cables — DERIVED from the placement contract in LiftLoop
+ * (hub ahead of the loading point, hub beyond the footprint centre), never a
+ * literal. The terrain bake flattens a pad under it and the render side
+ * (pinepeakStations.ts) places the template on the same spot.
+ */
+export const STATION_CENTRE_BEHIND_LOAD_M = LIFT_HUB_AHEAD_M - LIFT_STATION_HUB_BACK_M;
+
+/**
+ * The compacted pad under a terminal, template frame (Blender: x across, y
+ * toward the line): x0..x1 × y0..y1 with rounded corners of radius `r`
+ * (lift_station.pad_bounds). The terrain is flat inside it and blends back
+ * outside; the model's pad lip and snowbanks fade to nothing at its edge.
+ */
+export interface StationPadBounds {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  r: number;
+}
+export const STATION_PAD_BOUNDS: Record<'base' | 'top', StationPadBounds> = {
+  base: { x0: -10.5, x1: 7.0, y0: -12.4, y1: 11.3, r: 5.5 },
+  top: { x0: -8.0, x1: 10.5, y0: -12.4, y1: 10.7, r: 3.0 },
+};
+
+/** Template frame of a station in the world: origin (footprint centre), and
+ *  the world XZ directions of template +X (across) and +Y (toward the line).
+ *  A return rope on the right (returnSide −1) mirrors +X. */
+export interface StationFrame {
+  origin: XZ;
+  ax: XZ;
+  ay: XZ;
+  /** Nose direction is the line direction reversed at the top. */
+  isTop: boolean;
+}
+
+export function liftStationFrame(lift: LiftLayout, isTop: boolean): StationFrame {
+  const { ux, uz } = liftFrame(lift.bottomStation, lift.topStation, lift.returnSide);
+  // faceYaw = yaw (top) / yaw + π (bottom): sin, cos of it.
+  const s = isTop ? ux : -ux;
+  const c = isTop ? uz : -uz;
+  const m = lift.returnSide;
+  const centres = liftStationCentres(lift);
+  return {
+    origin: isTop ? centres.top : centres.bottom,
+    ax: { x: m * c, z: -m * s },
+    ay: { x: -s, z: -c },
+    isTop,
+  };
+}
+
+/** Template-frame point → world XZ. */
+export function stationToWorld(f: StationFrame, bx: number, by: number): XZ {
+  return { x: f.origin.x + f.ax.x * bx + f.ay.x * by, z: f.origin.z + f.ax.z * bx + f.ay.z * by };
+}
+
+/** World XZ → template frame (x across, y toward the line). */
+export function worldToStation(f: StationFrame, x: number, z: number): { x: number; y: number } {
+  const dx = x - f.origin.x;
+  const dz = z - f.origin.z;
+  return { x: dx * f.ax.x + dz * f.ax.z, y: dx * f.ay.x + dz * f.ay.z };
+}
+
+/** Signed distance (m, < 0 inside) from a template-frame point to a pad. */
+export function padSignedDistance(pad: StationPadBounds, bx: number, by: number): number {
+  const hx = (pad.x1 - pad.x0) / 2;
+  const hy = (pad.y1 - pad.y0) / 2;
+  const qx = Math.abs(bx - (pad.x0 + pad.x1) / 2) - (hx - pad.r);
+  const qy = Math.abs(by - (pad.y0 + pad.y1) / 2) - (hy - pad.r);
+  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - pad.r;
+}
+
+/**
+ * Footprint centre (XZ) of ONE terminal: half a cable gap toward the return
+ * rope — the centre line between both cables — and
+ * `STATION_CENTRE_BEHIND_LOAD_M` beyond the loading point at the top /
+ * behind it at the bottom. The canonical placement primitive: the terrain
+ * bake pads (liftStationCentres below) and the render placement
+ * (pinepeakStations.liftStationPlacements) both build on it.
+ */
+export function liftStationCentre(
+  bottom: XZ,
+  top: XZ,
+  side: ReturnSide,
+  isTop: boolean,
+  cableGapM = LIFT_CABLE_GAP_M,
+): XZ {
+  const { ux, uz, lx, lz } = liftFrame(bottom, top, side);
+  const load = isTop ? top : bottom;
+  const k = isTop ? STATION_CENTRE_BEHIND_LOAD_M : -STATION_CENTRE_BEHIND_LOAD_M;
+  return {
+    x: load.x + lx * cableGapM * 0.5 + ux * k,
+    z: load.z + lz * cableGapM * 0.5 + uz * k,
+  };
+}
+
+export function liftStationCentres(
+  lift: LiftLayout,
+  cableGapM = LIFT_CABLE_GAP_M,
+): { bottom: XZ; top: XZ } {
+  return {
+    bottom: liftStationCentre(
+      lift.bottomStation,
+      lift.topStation,
+      lift.returnSide,
+      false,
+      cableGapM,
+    ),
+    top: liftStationCentre(lift.bottomStation, lift.topStation, lift.returnSide, true, cableGapM),
+  };
+}
+
+/** A lift of the authored layout by id — throws on a typo instead of
+ *  returning undefined (a mistyped id is a layout bug, not a missing lift). */
+export function liftById(id: string): LiftLayout {
+  const lift = LIFTS.find((l) => l.id === id);
+  if (!lift) throw new Error(`pinepeakLayout: lift desconhecida "${id}"`);
+  return lift;
+}
+
+/** Boarding gate: a small zone on the up lane just before the loading point
+ *  (the loading carpet of the base station is 5 m long, lane-wide). */
+export const LOADING_GATE = { length: 4, width: 3 } as const;
+/**
+ * Unload chute (lift_station TOP): rubber ramp beside the arriving lane, then
+ * guide rails leaving toward the unload side, mouth centred 4.7 m past the
+ * unloading point toward the station and 7.4 m out from the up lane.
+ * `RAMP_START` is the chute mouth (the terrain grade starts there); the
+ * exit lies a little way down the ramp.
+ */
+export const UNLOAD_RAMP_START_OUT_M = 7.4;
+export const UNLOAD_EXIT_OUT_M = 8.9;
+export const UNLOAD_CHUTE_ALONG_M = 4.7;
+
+export interface LiftLoadingPlan {
+  /** Loading point of the up rope (the cable's lower end). */
+  load: XZ;
+  /** Gate centre and axes (`along` = toward the line, `out` = queue side). */
+  gate: XZ;
+  along: XZ;
+  out: XZ;
+}
+
+/**
+ * Where riders board: the up lane's loading point, entered from the queue
+ * side (away from the return rope). The gate stretches `LOADING_GATE.length`
+ * metres back from the loading point, under the terminal's lane.
+ */
+export function liftLoadingPlan(lift: LiftLayout): LiftLoadingPlan {
+  const { ux, uz, lx, lz } = liftFrame(lift.bottomStation, lift.topStation, lift.returnSide);
+  const half = LOADING_GATE.length / 2;
+  return {
+    load: { x: lift.bottomStation.x, z: lift.bottomStation.z },
+    gate: { x: lift.bottomStation.x - ux * half, z: lift.bottomStation.z - uz * half },
+    along: { x: ux, z: uz },
+    out: { x: -lx, z: -lz },
+  };
+}
+
+export interface LiftUnloadPlan {
+  /** Unloading point of the arriving lane (the cable's upper end). */
+  unload: XZ;
+  /** Unit vector away from the return rope (the unload side). */
+  outward: XZ;
+  /** Where the ramp starts (on the apron, beside the lane). */
+  rampStart: XZ;
+  /** Where the rider is released, a little way down the ramp. */
+  exit: XZ;
+  /** Unit heading of the ramp / the push: toward the cat-track, never back
+   *  at the station or the return rope. */
+  heading: XZ;
+}
+
+/** Minimum share of the heading that points away from the return rope. */
+export const UNLOAD_MIN_OUTWARD = 0.5;
+
+export function liftUnloadPlan(lift: LiftLayout): LiftUnloadPlan {
+  const { ux, uz, lx, lz } = liftFrame(lift.bottomStation, lift.topStation, lift.returnSide);
+  const outward = { x: -lx, z: -lz };
+  const unload = { x: lift.topStation.x, z: lift.topStation.z };
+  // Out from the arriving lane, and along the line toward the station (the
+  // chute mouth is level with the middle of the unloading carpet, not the
+  // unloading line).
+  const at = (m: number): XZ => ({
+    x: unload.x + outward.x * m + ux * UNLOAD_CHUTE_ALONG_M,
+    z: unload.z + outward.z * m + uz * UNLOAD_CHUTE_ALONG_M,
+  });
+  const exit = at(UNLOAD_EXIT_OUT_M);
+  let hx = lift.exit.toward.x - exit.x;
+  let hz = lift.exit.toward.z - exit.z;
+  const hl = Math.hypot(hx, hz) || 1;
+  hx /= hl;
+  hz /= hl;
+  if (hx * outward.x + hz * outward.z < UNLOAD_MIN_OUTWARD) {
+    hx = outward.x;
+    hz = outward.z;
+  }
+  return {
+    unload,
+    outward,
+    rampStart: at(UNLOAD_RAMP_START_OUT_M),
+    exit,
+    heading: { x: hx, z: hz },
+  };
+}
 
 /** Groomed cat-tracks (not semantic pistes): lift exits → piste, plazas. */
 export interface ConnectorLayout {
