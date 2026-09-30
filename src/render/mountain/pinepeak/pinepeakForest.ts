@@ -13,7 +13,9 @@ import { farSurfaceHeight } from './pinepeakTerrainMesh';
  * massif (with trunk colliders — trees are the main off-piste hazard) and a
  * lighter carpet over the surrounding ranges. Instances are bucketed into
  * spatial tiles so the camera and the shadow camera cull whole tiles, and
- * each tile swaps a detailed / impostor-cone LOD by distance.
+ * each tile swaps a detailed / impostor-cone LOD by distance; in the core
+ * the impostor is per 600 m block (one draw for the whole block past the
+ * mid band) instead of per tile.
  */
 
 const TILE_M = 300;
@@ -191,7 +193,9 @@ interface Tile {
   /** One InstancedMesh per near variant (empty for far-only tiles). */
   near: THREE.InstancedMesh[];
   mid: THREE.InstancedMesh | null;
-  far: THREE.InstancedMesh;
+  /** Tile impostor; core tiles have none — their 600 m block impostor
+   *  covers them (only the ranges' carpet carries a per-tile far). */
+  far: THREE.InstancedMesh | null;
   cullM: number;
   /** Currently shown band (0 near, 1 mid, 2 far, 3 culled). */
   band: number;
@@ -304,11 +308,17 @@ export function buildForest(
       minZ = Math.min(minZ, t.z);
       maxZ = Math.max(maxZ, t.z);
     }
-    const far = new THREE.InstancedMesh(farGeo, material, list.length);
-    fill(far, list);
-    far.castShadow = false;
-    far.receiveShadow = false;
-    group.add(far);
+    // Only the ranges' carpet carries a per-tile impostor: core tiles share
+    // their 600 m block's far, so the mid→far swap happens for a whole block
+    // (one draw) instead of opening up to 16 tile impostors at once.
+    let far: THREE.InstancedMesh | null = null;
+    if (!collidable) {
+      far = new THREE.InstancedMesh(farGeo, material, list.length);
+      fill(far, list);
+      far.castShadow = false;
+      far.receiveShadow = false;
+      group.add(far);
+    }
     const near: THREE.InstancedMesh[] = [];
     let mid: THREE.InstancedMesh | null = null;
     if (collidable) {
@@ -355,7 +365,6 @@ export function buildForest(
   const supers = new Map<string, { trees: TreeInstance[]; children: Tile[] }>();
   for (const list of buckets.values()) {
     const tile = makeTile(list, true);
-    tile.far.visible = false;
     const key = keyOf(list[0]!, SUPER_TILE_M);
     let sup = supers.get(key);
     if (!sup) supers.set(key, (sup = { trees: [], children: [] }));
@@ -387,7 +396,7 @@ export function buildForest(
     tile.band = band;
     for (const mesh of tile.near) mesh.visible = band === 0;
     if (tile.mid) tile.mid.visible = band === 1;
-    tile.far.visible = band === 2;
+    if (tile.far) tile.far.visible = band === 2;
   };
 
   let lastX = Number.NaN;
@@ -409,7 +418,12 @@ export function buildForest(
         } else {
           for (const child of sup.children) {
             const dc = tileDistance(child, cx, cz);
-            setBand(child, dc < LOD_NEAR_M ? 0 : dc < LOD_MID_M ? 1 : 2);
+            // Core tiles have no far of their own: past the mid band a child
+            // stays on the mid mesh until the whole 600 m block swaps to its
+            // impostor (mode 2, above — guaranteed when every child is past
+            // the mid band, since a block's distance is the minimum over
+            // its children's).
+            setBand(child, dc < LOD_NEAR_M ? 0 : 1);
           }
         }
         sup.mode = mode;
@@ -428,7 +442,7 @@ export function buildForest(
       for (const tile of tiles) {
         for (const mesh of tile.near) mesh.dispose();
         tile.mid?.dispose();
-        tile.far.dispose();
+        tile.far?.dispose();
       }
       for (const sup of superTiles) sup.far.dispose();
       group.removeFromParent();
