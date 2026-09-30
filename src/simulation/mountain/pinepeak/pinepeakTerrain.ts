@@ -836,3 +836,21 @@ function stampDisc(
     }
   }
 }
+
+/**
+ * How much of the surface at (x, z) is pad blend: 1 on a fixedY pad, fading
+ * through its falloff ring to 0 on natural terrain — the same weights
+ * stampDisc stamps the heights with. Steep faces inside this mask are the
+ * platforms' artificial gullies, not rock (the render side paints rock only
+ * where this is 0).
+ */
+export function padBlend(x: number, z: number): number {
+  let blend = 0;
+  for (const anchor of ANCHORS) {
+    if (anchor.fixedY === null) continue;
+    const falloff = anchor.falloff ?? 45;
+    const d = Math.hypot(x - anchor.x, z - anchor.z);
+    blend = Math.max(blend, 1 - smoothstep(anchor.radius, anchor.radius + falloff, d));
+  }
+  return blend;
+}
