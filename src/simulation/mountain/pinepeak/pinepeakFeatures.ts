@@ -11,6 +11,7 @@ import {
   type KickerSize,
 } from '../MountainDefinition';
 import { kickerStation } from '../parkGeometry';
+import { hash01 } from './noise';
 
 export type { KickerSize } from '../MountainDefinition';
 
@@ -423,7 +424,7 @@ export function placeKickers(terrain: PinePeakTerrain): Kicker[] {
     const dims = KICKER_DIMS[layout.size];
     // Its own lane: the inner shoulder's foot stays ≥ PARK_LANE_CLEAR_M off
     // the centreline — the through-line past a jump is always open.
-    const inner = PARK_LANE_CLEAR_M + (dims.width / 2) * 1.15 + dims.height * SHOULDER_RUN;
+    const inner = PARK_LANE_CLEAR_M + (dims.width / 2) * 1.15 + shoulderRun(dims.height);
     const side = Math.sign(layout.side) || 1;
     let off = side * Math.max(Math.abs(layout.side) * profile.halfWidth, inner);
     // The piste may bend under a long jump: push it out until the whole
@@ -497,6 +498,16 @@ export function placeKickers(terrain: PinePeakTerrain): Kicker[] {
 
 /** Horizontal run of a shoulder per metre of height (≈35° side slopes). */
 export const SHOULDER_RUN = 1.4;
+//* Floor and toe of the banked side, so the landing banks too instead of
+// standing as a wall. Part of the collider, not decoration. */
+const SHOULDER_MIN_RUN_M = 1.3;
+const TOE_RUN_M = 1.1;
+/** Lateral run beyond the half-width for a surface `surface` metres up —
+ *  the bank plus the toe. Anything that has to stay clear of a jump (park
+ *  lane, rope lines, snowbanks) uses this, so it follows the mesh. */
+export function shoulderRun(surface: number): number {
+  return Math.max(SHOULDER_RUN * surface, SHOULDER_MIN_RUN_M) + TOE_RUN_M;
+}
 
 /** Cross-section columns of the deck/landing (follows the snow across). */
 const JUMP_COLS = 5;
@@ -510,7 +521,7 @@ const JUMP_COLS = 5;
 export function kickerMesh(
   kicker: Kicker,
   heightAt: (x: number, z: number) => number,
-): { positions: number[]; indices: number[]; surfaceCount: number } {
+): { positions: number[]; indices: number[]; surfaceCount: number; sideCount: number } {
   const positions: number[] = [];
   const indices: number[] = [];
   const nx = -kicker.dirZ;
@@ -558,27 +569,54 @@ export function kickerMesh(
     }
   }
   const surfaceCount = indices.length;
-  // Shoulders: each edge vertex slopes out and down into the snow (about
-  // 30°) — park jumps are shaped, not walled, so a rider clipping the side
-  // rolls over it instead of hitting a box.
-  stations.forEach((t, r) => {
-    if (r === stations.length - 1) return;
-    const t1 = stations[r + 1]!;
-    for (const [c, sideSign] of [
-      [0, -1],
-      [JUMP_COLS - 1, 1],
-    ] as const) {
+  // Shoulders: from the top edge, out and down to the snow in two bands — a
+  // bank you can actually ride (the run has a floor, so the landing banks too
+  // instead of standing as a wall) and then a roughened toe. Park jumps are
+  // shaped, not walled: a rider clipping the side rolls over the bank instead
+  // of hitting a box. These bands ARE the collider, so the painted lateral is
+  // the lateral you hit.
+  const band = (t: number, sideSign: number): number =>
+    sideSign * (half * flare(t) + Math.max(SHOULDER_RUN * surfaceAbove(t), SHOULDER_MIN_RUN_M));
+  const toeOf = (t: number, sideSign: number): number =>
+    TOE_RUN_M * (0.8 + 0.4 * hash01(Math.round(t * 3), sideSign > 0 ? 5 : 6, 23));
+  // The inner face drops well below the snow line, not just to it. The piste
+  // beside a jump is graded almost up to the jump's own shoulder, so a bank
+  // that only reaches the snow has almost no face left to see; sinking it
+  // guarantees a real slope from the lip down into the drift. It is all
+  // collider, so the rider rolls down the same face they can see.
+  const BANK_DROP_M = -1.4;
+  for (const [c, sideSign] of [
+    [0, -1],
+    [JUMP_COLS - 1, 1],
+  ] as const) {
+    for (let r = 0; r < stations.length - 1; r++) {
+      const t = stations[r]!;
+      const t1 = stations[r + 1]!;
       const a = rows[r]![c]!;
       const b = rows[r + 1]![c]!;
-      const out = (tt: number): number =>
-        sideSign * (half * flare(tt) + surfaceAbove(tt) * SHOULDER_RUN);
-      const g0 = at(t, out(t), () => -0.25);
-      const g1 = at(t1, out(t1), () => -0.25);
-      if (sideSign < 0) indices.push(a, g0, b, b, g0, g1);
-      else indices.push(a, b, g0, b, g1, g0);
+      const g0 = at(t, band(t, sideSign), () => BANK_DROP_M);
+      const g1 = at(t1, band(t1, sideSign), () => BANK_DROP_M);
+      // The band faces UP-and-out, so the winding is mirrored per side: the
+      // old order wound both sides the same way, which left the whole bank
+      // back-facing and invisible — the jump read as a slab with no side at all.
+      indices.push(a, b, g0, b, g1, g0);
     }
-  });
-  return { positions, indices, surfaceCount };
+  }
+  const sideCount = indices.length - surfaceCount;
+  for (const sideSign of [-1, 1] as const) {
+    for (let r = 0; r < stations.length - 1; r++) {
+      const t = stations[r]!;
+      const t1 = stations[r + 1]!;
+      const mid0 = band(t, sideSign);
+      const mid1 = band(t1, sideSign);
+      const g0 = at(t, mid0, () => BANK_DROP_M);
+      const g1 = at(t1, mid1, () => BANK_DROP_M);
+      const h0 = at(t, mid0 + sideSign * toeOf(t, sideSign), () => -0.05);
+      const h1 = at(t1, mid1 + sideSign * toeOf(t1, sideSign), () => -0.05);
+      indices.push(g0, g1, h0, g1, h1, h0);
+    }
+  }
+  return { positions, indices, surfaceCount, sideCount };
 }
 
 export function kickerColliders(
@@ -710,7 +748,7 @@ export function netColliders(
 /** Is (x, z) over a jump's footprint (ramp foot → landing end), ± `pad` m? */
 export function onJumpFootprint(k: Kicker, x: number, z: number, pad = 0): boolean {
   const st = kickerStation(k, x, z);
-  const shoulder = Math.max(k.height, k.deckHeight) * SHOULDER_RUN;
+  const shoulder = shoulderRun(Math.max(k.height, k.deckHeight));
   return (
     st.along > -pad &&
     st.along < k.length + jumpTailM(k) + pad &&
