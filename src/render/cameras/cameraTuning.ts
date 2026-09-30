@@ -170,10 +170,10 @@ export const SOCIAL_FRAMING = {
   fullBelowKmh: 10,
   offAboveKmh: 18,
   /** Multipliers on the chase distance / height at full blend. */
-  distScale: 0.72,
-  heightScale: 0.6,
+  distScale: 0.85,
+  heightScale: 0.78,
   /** FOV reduction (deg) at full blend. */
-  fovDeltaDeg: -8,
+  fovDeltaDeg: -5,
   /** Critically damped blend: stiffness (omega^2, omega = 6 rad/s). */
   stiffness: 36,
 } as const;

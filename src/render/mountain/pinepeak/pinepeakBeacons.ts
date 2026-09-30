@@ -106,10 +106,10 @@ export function placeBeacons(
     plaza,
     [VILLAGE_FIRE, VILLAGE_CAFE_EAST, VILLAGE_CAFE_WEST],
     13,
-    { height: 54, flag: [14, 8], colors: PLAZA_COLORS },
+    { height: 30, flag: [5.5, 3.3], colors: PLAZA_COLORS },
   );
 
-  // Lift bases: two 20 m masts near the queue's far side, off the terrace.
+  // Lift bases: two 12 m masts near the queue's far side, off the terrace.
   for (const lift of LIFTS) {
     const plan = liftLoadingPlan(lift);
     const at = (along: number, out: number): XZ => ({
@@ -123,8 +123,8 @@ export function placeBeacons(
     const colors = BASE_COLORS[lift.id] ?? PLAZA_COLORS;
     for (const want of [at(-14, 13), at(6, 13)]) {
       take(lift.id, want, cands, [baseCafeCentre(lift.id)], 11, {
-        height: 20,
-        flag: [6, 3.6],
+        height: 12,
+        flag: [2.6, 1.6],
         colors,
       });
     }

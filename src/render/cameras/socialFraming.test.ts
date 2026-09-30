@@ -26,7 +26,7 @@ describe('social framing blend', () => {
     const s = socialScales(1);
     expect(s.dist).toBeLessThan(1);
     expect(s.height).toBeLessThan(s.dist);
-    expect(s.fovDeg).toBeLessThan(-5);
+    expect(s.fovDeg).toBeLessThan(0);
     expect(socialScales(5)).toEqual(s);
   });
   it('critically damped transition never overshoots', () => {
