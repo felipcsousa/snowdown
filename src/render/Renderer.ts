@@ -287,6 +287,8 @@ export class Renderer {
         edgeAngleDeg: player.board.edgeAngleDeg,
         onLift: current.transport.status === 'ON_LIFT',
         onFoot: player.onFoot,
+        boarding:
+          current.transport.status === 'LIFT_BOARDING' || current.transport.status === 'DISEMBARKING',
       },
       this.collisionProbe ?? undefined,
     );

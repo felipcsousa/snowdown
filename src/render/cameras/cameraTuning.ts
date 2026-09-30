@@ -162,3 +162,45 @@ export const CAMERA_TUNING = {
 } as const;
 
 export type CameraTuning = typeof CAMERA_TUNING;
+
+/** Context-aware "social" framing: slow / on-foot / boarding contexts sit
+ *  lower and closer with a narrower lens so buildings and props read big. */
+export const SOCIAL_FRAMING = {
+  /** Speed (km/h) below which the social framing is fully on / fully off. */
+  fullBelowKmh: 10,
+  offAboveKmh: 18,
+  /** Multipliers on the chase distance / height at full blend. */
+  distScale: 0.72,
+  heightScale: 0.6,
+  /** FOV reduction (deg) at full blend. */
+  fovDeltaDeg: -8,
+  /** Critically damped blend: stiffness (omega^2, omega = 6 rad/s). */
+  stiffness: 36,
+} as const;
+
+/** Target 0..1 social weight from player context (pure). Lift ride and
+ *  airtime always resolve to 0 (existing framings own those). */
+export function socialTarget(ctx: {
+  speedKmh: number;
+  onFoot: boolean;
+  boarding: boolean;
+  onLift: boolean;
+  grounded: boolean;
+}): number {
+  if (ctx.onLift || !ctx.grounded) return 0;
+  if (ctx.onFoot || ctx.boarding) return 1;
+  const s = SOCIAL_FRAMING;
+  const t = Math.min(1, Math.max(0, (ctx.speedKmh - s.fullBelowKmh) / (s.offAboveKmh - s.fullBelowKmh)));
+  return 1 - t * t * (3 - 2 * t);
+}
+
+/** Framing multipliers for a blend weight 0..1 (pure, linear in blend). */
+export function socialScales(blend: number): { dist: number; height: number; fovDeg: number } {
+  const b = Math.min(1, Math.max(0, blend));
+  const s = SOCIAL_FRAMING;
+  return {
+    dist: 1 + (s.distScale - 1) * b,
+    height: 1 + (s.heightScale - 1) * b,
+    fovDeg: s.fovDeltaDeg * b,
+  };
+}
