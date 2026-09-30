@@ -4,7 +4,13 @@ import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
 import { VILLAGE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import { SUN_UNIFORM } from '../../timeOfDay';
 import { BUILDING_TYPES, type BuildingType } from './pinepeakVillageTypes';
-import { chaletFloorH, plazaLampPositions, type VillageBuilding } from './pinepeakVillage';
+import {
+  chaletFloorH,
+  plazaLampPositions,
+  WINDOW_DAY_COLOR,
+  WINDOW_DUSK_COLOR,
+  type VillageBuilding,
+} from './pinepeakVillage';
 import type { PinePeakLibrary } from './pinepeakLibrary';
 import { buildAmbientProps, type AmbientPropVisuals } from './pinepeakAmbientProps';
 
@@ -290,9 +296,16 @@ function buildStringLights(groundY: (x: number, z: number) => number): StringLig
 // window glow
 // ---------------------------------------------------------------------------
 
-/** Emissive strength of the lit windows in full daylight / at golden hour. */
-const GLOW_DAY = 0.9;
+/**
+ * Emissive strength of the lit windows in full daylight / at golden hour. At
+ * noon a window is unlit glass — a dark pane catching the sky — so the day
+ * value is a whisper, not a lamp. The glass colour and roughness follow the
+ * same factor: dark and glassy in the sun, warm and soft at dusk.
+ */
+const GLOW_DAY = 0.04;
 const GLOW_DUSK = 1.5;
+const ROUGH_DAY = 0.16; // smooth enough to hold a little sky reflection
+const ROUGH_DUSK = 0.45;
 
 /** 0 in the high midday sun, 1 with the sun low (golden hour, early morning). */
 function duskFactor(): number {
@@ -358,6 +371,8 @@ export function buildAmbience(
         if (Math.abs(dusk - lastGlow) > 0.005) {
           lastGlow = dusk;
           windows.emissiveIntensity = THREE.MathUtils.lerp(GLOW_DAY, GLOW_DUSK, dusk);
+          windows.color.lerpColors(WINDOW_DAY_COLOR, WINDOW_DUSK_COLOR, dusk);
+          windows.roughness = THREE.MathUtils.lerp(ROUGH_DAY, ROUGH_DUSK, dusk);
           // The smoke catches the low sun's warmth too.
           (smoke.material.uniforms.uTint!.value as THREE.Color).setRGB(
             1,

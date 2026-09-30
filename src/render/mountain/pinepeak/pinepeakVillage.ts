@@ -49,6 +49,23 @@ const STONE = new THREE.Color(0x8d8f96);
 const SNOW = new THREE.Color(0xf3f7fc);
 const FASCIA = new THREE.Color(0x3c2a1f);
 const TRIM = new THREE.Color(0xe9dcc6);
+const SHUTTER = new THREE.Color(0x2f6b3f);
+
+/** Glass, then the dark reveal around it. At forty metres the frame is what
+ *  makes a window read as a window; bare glass is just a bright rectangle. */
+const WIN_W = 1.1;
+const WIN_H = 1.3;
+const FRAME_T = 0.07; // rail section
+const FRAME_D = 0.14; // how far the frame stands proud of the render
+const GLASS_IN = 0.05; // how far the glass sits back behind the frame face
+
+/**
+ * Unlit glass: dark blue-grey, so at midday a window is a dark pane that
+ * catches the sky rather than a lamp someone left on. pinepeakAmbience lerps
+ * this toward the lit colour with duskFactor().
+ */
+export const WINDOW_DAY_COLOR = new THREE.Color(0x3d5166);
+export const WINDOW_DUSK_COLOR = new THREE.Color(0xffd79a);
 
 function colored(geo: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeometry {
   const g = geo.index ? geo.toNonIndexed() : geo;
@@ -123,6 +140,87 @@ function roof(
   return parts;
 }
 
+/**
+ * A window on a wall facing ±Z: glass set back inside the wall, a dark frame
+ * standing proud of it, a cross mullion and (on the types that want them)
+ * timber shutters either side. Mirrors of village_buildings.window() in the
+ * Blender types, so a procedural building and an authored one read alike.
+ */
+function paneZ(
+  parts: THREE.BufferGeometry[],
+  win: THREE.BufferGeometry[],
+  x: number,
+  zFace: number,
+  y: number,
+  side: 1 | -1,
+  shutters: boolean,
+): void {
+  const g = new THREE.BoxGeometry(WIN_W, WIN_H, 0.1);
+  g.translate(x, y, zFace - side * (FRAME_D / 2 - GLASS_IN));
+  win.push(g);
+  const zf = zFace + side * (FRAME_D / 2 - 0.02);
+  parts.push(box(WIN_W + FRAME_T * 2, FRAME_T, FRAME_D, x, y + WIN_H / 2 + FRAME_T / 2, zf, FASCIA));
+  parts.push(box(WIN_W + FRAME_T * 2, FRAME_T, FRAME_D, x, y - WIN_H / 2 - FRAME_T / 2, zf, FASCIA));
+  for (const s of [-1, 1]) {
+    parts.push(box(FRAME_T, WIN_H, FRAME_D, x + s * (WIN_W / 2 + FRAME_T / 2), y, zf, FASCIA));
+  }
+  parts.push(box(0.06, WIN_H, FRAME_D * 0.8, x, y, zf + side * 0.02, TRIM));
+  parts.push(box(WIN_W, 0.06, FRAME_D * 0.8, x, y, zf + side * 0.02, TRIM));
+  if (shutters) {
+    for (const s of [-1, 1]) {
+      parts.push(box(0.58, WIN_H + 0.14, 0.09, x + s * (WIN_W / 2 + 0.36), y, zFace + side * 0.05, SHUTTER));
+      parts.push(box(0.5, 0.06, 0.05, x + s * (WIN_W / 2 + 0.36), y, zFace + side * 0.08, TRIM));
+    }
+  }
+}
+
+/** The same reveal on a wall facing ±X. */
+function paneX(
+  parts: THREE.BufferGeometry[],
+  win: THREE.BufferGeometry[],
+  xFace: number,
+  z: number,
+  y: number,
+  side: 1 | -1,
+): void {
+  const g = new THREE.BoxGeometry(0.1, WIN_H, WIN_W);
+  g.translate(xFace - side * (FRAME_D / 2 - GLASS_IN), y, z);
+  win.push(g);
+  const xf = xFace + side * (FRAME_D / 2 - 0.02);
+  parts.push(box(FRAME_D, FRAME_T, WIN_W + FRAME_T * 2, xf, y + WIN_H / 2 + FRAME_T / 2, z, FASCIA));
+  parts.push(box(FRAME_D, FRAME_T, WIN_W + FRAME_T * 2, xf, y - WIN_H / 2 - FRAME_T / 2, z, FASCIA));
+  for (const s of [-1, 1]) {
+    parts.push(box(FRAME_D, WIN_H, FRAME_T, xf, y, z + s * (WIN_W / 2 + FRAME_T / 2), FASCIA));
+  }
+  parts.push(box(FRAME_D * 0.8, WIN_H, 0.06, xf + side * 0.02, y, z, TRIM));
+  parts.push(box(FRAME_D * 0.8, 0.06, WIN_W, xf + side * 0.02, y, z, TRIM));
+}
+
+/**
+ * A front door: dark leaf, a low stone stoop and a small timber canopy. The
+ * stoop stays inside the building's own footprint (a collider edge) so it
+ * reads as a step out of the snow, not a wall you walk through; the canopy is
+ * above head height and may overhang.
+ */
+function doorZ(
+  parts: THREE.BufferGeometry[],
+  x: number,
+  zFace: number,
+  y0: number,
+  w = 1.3,
+  h = 2.1,
+): void {
+  const zf = zFace + 0.03;
+  parts.push(box(w, h, 0.1, x, y0 + h / 2, zf, FASCIA));
+  parts.push(box(w * 0.86, 0.09, 0.06, x, y0 + h * 0.6, zf + 0.04, TRIM));
+  parts.push(box(w + 0.5, 0.16, 0.3, x, y0 + 0.08, zFace + 0.15, STONE));
+  parts.push(box(w + 0.9, 0.13, 0.9, x, y0 + h + 0.2, zFace + 0.45, FASCIA));
+  parts.push(box(w + 0.9, 0.09, 0.9, x, y0 + h + 0.31, zFace + 0.45, SNOW));
+  for (const s of [-1, 1]) {
+    parts.push(box(0.09, 0.44, 0.09, x + s * (w / 2 + 0.32), y0 + h + 0.02, zFace + 0.82, FASCIA));
+  }
+}
+
 /** One home for the storey height (buildChalet geometry + collider height). */
 export function chaletFloorH(spec: Pick<ChaletSpec, 'kind'>): number {
   return spec.kind === 'lodge' ? 3.4 : 3.1;
@@ -143,39 +241,63 @@ function buildChalet(
   parts.push(box(w, wallH, d, 0, 1 + wallH / 2, 0, wood));
   parts.push(gable(w, rise, d - 0.1, 1 + wallH, wood));
   parts.push(...roof(w, rise, d, 1 + wallH, 1.3));
-  // Balcony across the front at the top floor.
-  if (spec.floors >= 2) {
+  // Balcony across the front at the top floor. The lodge gets balcony bays
+  // instead (below), so a full-width deck there would fight them.
+  if (spec.floors >= 2 && spec.kind !== 'lodge') {
     const by = 1 + floorH * (spec.floors - 1);
     parts.push(box(w * 0.9, 0.25, 1.4, 0, by, d / 2 + 0.7, FASCIA));
     parts.push(box(w * 0.9, 0.9, 0.12, 0, by + 0.55, d / 2 + 1.35, FASCIA));
   }
   // Chimney.
   parts.push(box(0.9, 2.4, 0.9, w * 0.22, 1 + wallH + rise * 0.7, -d * 0.2, STONE));
-  // Lit windows: front + back rows per floor, side pairs.
+  // Lit windows: front + back rows per floor, side pairs. The lodge is wide
+  // enough that a plain grid reads as a spreadsheet, so its upper floors take
+  // balcony bays on a rhythm and drop a few lights — the rhythm is what makes
+  // it read as a building rather than a block.
+  const lodge = spec.kind === 'lodge';
   const cols = Math.max(2, Math.round(w / 3));
+  const salt = Math.round(spec.x) * 3 + Math.round(spec.z);
   for (let f = 0; f < spec.floors; f++) {
     const wy = 1 + floorH * f + floorH * 0.55;
     for (let c = 0; c < cols; c++) {
       const wx = -w / 2 + (w / cols) * (c + 0.5);
-      for (const side of [-1, 1]) {
-        const g = new THREE.BoxGeometry(1.1, 1.3, 0.12);
-        g.translate(wx, wy, side * (d / 2 + 0.03));
-        win.push(g);
-        parts.push(box(1.35, 0.14, 0.2, wx, wy - 0.72, side * (d / 2 + 0.06), TRIM));
+      const bay = lodge && f > 0 && c % 3 === 1;
+      const skip = lodge && f > 0 && !bay && hash01(salt, f * 31 + c, 7) < 0.18;
+      for (const side of [-1, 1] as const) {
+        if (skip) continue;
+        paneZ(parts, win, wx, (side * d) / 2, wy, side, lodge && f > 0);
+      }
+      if (bay) {
+        const bw = (w / cols) * 0.84;
+        const by = 1 + floorH * f;
+        parts.push(box(bw, 0.22, 1.3, wx, by, d / 2 + 0.65, FASCIA));
+        parts.push(box(bw, 0.12, 0.1, wx, by + 0.55, d / 2 + 1.25, FASCIA));
+        for (let k = 0; k < 3; k++) {
+          parts.push(box(0.1, 0.9, 0.12, wx - bw / 2 + (bw * (k + 0.5)) / 3, by + 0.5, d / 2 + 1.25, FASCIA));
+        }
+        parts.push(box(0.18, 0.34, 0.9, wx - bw / 2 + 0.2, by - 0.28, d / 2 + 0.45, FASCIA));
+        parts.push(box(0.18, 0.34, 0.9, wx + bw / 2 - 0.2, by - 0.28, d / 2 + 0.45, FASCIA));
       }
     }
-    for (const side of [-1, 1]) {
+    for (const side of [-1, 1] as const) {
       for (const oz of [-d * 0.22, d * 0.22]) {
-        const g = new THREE.BoxGeometry(0.12, 1.3, 1.1);
-        g.translate(side * (w / 2 + 0.03), wy, oz);
-        win.push(g);
+        paneX(parts, win, (side * w) / 2, oz, wy, side);
       }
     }
   }
   // Gable window.
-  const gw = new THREE.BoxGeometry(1.2, 1.2, 0.12);
-  gw.translate(0, 1 + wallH + rise * 0.35, d / 2 + 0.03);
-  win.push(gw);
+  paneZ(parts, win, 0, d / 2, 1 + wallH + rise * 0.35, 1, false);
+
+  // A projecting entrance bay on the ground floor: the base of a wide lodge
+  // is what tells you where the door is, and it breaks the wall's flat run.
+  if (lodge) {
+    parts.push(box(7.2, 4.2, 1.1, 0, 1 + 2.1, d / 2 + 0.55, wood));
+    parts.push(box(7.8, 0.3, 1.5, 0, 1 + 4.3, d / 2 + 0.6, SNOW));
+    for (const s of [-1, 1]) {
+      paneZ(parts, win, s * 2.6, d / 2 + 1.1, 1 + 2.2, 1, false);
+    }
+  }
+  doorZ(parts, 0, d / 2 + (lodge ? 1.1 : 0), 1, lodge ? 1.6 : 1.3, 2.2);
 
   if (spec.kind === 'chapel') {
     const towerH = wallH + rise + 11;
@@ -462,10 +584,12 @@ export function buildVillage(
     roughness: 0.85,
   });
   const windowMat = new THREE.MeshStandardMaterial({
-    color: 0xffd79a,
+    // Unlit glass is dark blue-grey and fairly smooth, so it catches the sky;
+    // pinepeakAmbience warms it and brings the emission up as the sun drops.
+    color: WINDOW_DAY_COLOR,
     emissive: 0xffa640,
-    emissiveIntensity: 0.9,
-    roughness: 0.4,
+    emissiveIntensity: 0,
+    roughness: 0.18,
   });
   const body = new THREE.Mesh(bodyGeo, bodyMat);
   body.castShadow = true;
