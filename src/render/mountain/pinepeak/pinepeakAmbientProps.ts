@@ -5,7 +5,7 @@ import type { AmbientPropTemplates } from './pinepeakLibrary';
 import type { ObstacleColliderBuilder } from './pinepeakColliders';
 import { PROP_SCALE, WILDLIFE_SCALE } from './pinepeakScale';
 import {
-  LIFTS,
+  liftById,
   liftLoadingPlan,
   type XZ,
 } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
@@ -159,8 +159,7 @@ function firePit(zone: string, c: XZ): AmbientSpot[] {
 
 /** A lift base's terrace: `along` / `out` are its frame (queue side = out). */
 function baseTerrace(liftId: string, zone: string, cafes: 4 | 5): AmbientSpot[] {
-  const lift = LIFTS.find((l) => l.id === liftId)!;
-  const plan = liftLoadingPlan(lift);
+  const plan = liftLoadingPlan(liftById(liftId));
   return terrace(zone, baseCafeCentre(liftId), { right: plan.along, up: plan.out }, cafes);
 }
 

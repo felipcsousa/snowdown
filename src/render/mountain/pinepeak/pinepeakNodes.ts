@@ -1,7 +1,7 @@
 import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
 import {
-  LIFTS,
   VILLAGE,
+  liftById,
   liftLoadingPlan,
   type XZ,
 } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
@@ -28,8 +28,7 @@ export type NodeZone = 'village' | 'summit-express' | 'pine-lift' | 'ridge-lift'
 /** A point on a lift's base apron: `along` toward the line, `out` to the
  *  queue side (away from the return rope), both from the loading point. */
 export function basePoint(liftId: string, along: number, out: number): XZ {
-  const lift = LIFTS.find((l) => l.id === liftId)!;
-  const plan = liftLoadingPlan(lift);
+  const plan = liftLoadingPlan(liftById(liftId));
   return {
     x: plan.load.x + plan.along.x * along + plan.out.x * out,
     z: plan.load.z + plan.along.z * along + plan.out.z * out,
@@ -38,7 +37,7 @@ export function basePoint(liftId: string, along: number, out: number): XZ {
 
 /** Unit vector toward a lift base's queue side (away from the return rope). */
 export function baseOut(liftId: string): XZ {
-  return liftLoadingPlan(LIFTS.find((l) => l.id === liftId)!).out;
+  return liftLoadingPlan(liftById(liftId)).out;
 }
 
 /** Yaw that turns a prop's front (glTF +Z) toward a point. */
@@ -108,8 +107,7 @@ function around(
 
 /** A serpentine queue at a lift's loading gate (strapped in, waiting). */
 function queue(out: NodePerson[], zone: NodeZone, liftId: string, n: number): void {
-  const lift = LIFTS.find((l) => l.id === liftId)!;
-  const plan = liftLoadingPlan(lift);
+  const plan = liftLoadingPlan(liftById(liftId));
   for (let i = 0; i < n; i++) {
     // Two staggered lanes that drift out from the gate as the line grows.
     const along = -2.4 - i * 0.95;
