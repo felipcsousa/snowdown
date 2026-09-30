@@ -85,7 +85,7 @@ const FRAG_COLOR = /* glsl */ `
     float phase = dot(vWPos.xz, perp) / 1.1;
     float fw = fwidth(phase);
     float stripe = 0.5 + 0.5 * cos(phase * 6.28318);
-    float aa = 1.0 - smoothstep(0.3, 0.8, fw);
+    float aa = 1.0 - smoothstep(0.2, 0.45, fw);
     float cord = mix(0.5, stripe, aa) - 0.5;
     float fade = 1.0 - smoothstep(90.0, 420.0, dist);
     diffuseColor.rgb *= 1.0 + cord * 0.10 * vGroom * fade;
@@ -137,7 +137,7 @@ const FRAG_POWDER = /* glsl */ `
         vec2 gd = normalize(vGdir + vec2(1e-4));
         vec2 gp = vec2(-gd.y, gd.x);
         float ph = dot(vWPos.xz, gp) / 1.1;
-        float ridge = -sin(ph * 6.28318) * (1.0 - smoothstep(0.3, 0.8, fwidth(ph)));
+        float ridge = -sin(ph * 6.28318) * (1.0 - smoothstep(0.2, 0.45, fwidth(ph)));
         wn = normalize(wn + vec3(gp.x, 0.0, gp.y) * ridge * 0.14 * cordAmp);
       }
       normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
