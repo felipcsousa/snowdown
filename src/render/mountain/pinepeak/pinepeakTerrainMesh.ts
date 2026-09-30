@@ -161,7 +161,11 @@ const FRAG_SPARKLE = /* glsl */ `
         float mirror = max(dot(reflect(-v, facetN), normalize(sunDir)), 0.0);
         float lit = step(0.05, dot(wn, normalize(sunDir)));
         float glint = pow(mirror, 90.0) * lit * near * mix(1.0, 0.6, vGroom);
-        totalEmissiveRadiance += vec3(1.0, 0.98, 0.94) * glint * 6.0;
+        // Fade the glint to zero at the cell edge so the point reads round
+        // instead of a hard-edged square plateau (same frequency and gain).
+        vec2 local = fract(vWPos.xz * 7.0);
+        float win = (1.0 - smoothstep(0.25, 0.5, abs(local.x - 0.5))) * (1.0 - smoothstep(0.25, 0.5, abs(local.y - 0.5)));
+        totalEmissiveRadiance += vec3(1.0, 0.98, 0.94) * glint * win * 6.0;
       }
     }
   }
