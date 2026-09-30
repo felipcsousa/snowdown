@@ -33,20 +33,24 @@ const FAR_FOREST = new THREE.Color(0x9fb3be);
 const VERT_HEAD = /* glsl */ `
   attribute float groom;
   attribute vec2 gdir;
+  attribute float gphase;
   varying float vGroom;
   varying vec2 vGdir;
+  varying float vGPhase;
   varying vec3 vWPos;
   varying vec3 vWNormal;
 `;
 const VERT_BODY = /* glsl */ `
   vGroom = groom;
   vGdir = gdir;
+  vGPhase = gphase;
   vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
   vWNormal = normalize(mat3(modelMatrix) * objectNormal);
 `;
 const FRAG_HEAD = /* glsl */ `
   varying float vGroom;
   varying vec2 vGdir;
+  varying float vGPhase;
   varying vec3 vWPos;
   varying vec3 vWNormal;
   uniform float facetAmount;
@@ -81,9 +85,9 @@ const FRAG_HEAD = /* glsl */ `
 const FRAG_COLOR = /* glsl */ `
   {
     float dist = length(vWPos - cameraPosition);
-    vec2 dir = normalize(vGdir + vec2(1e-4));
-    vec2 perp = vec2(-dir.y, dir.x);
-    float phase = dot(vWPos.xz, perp) / 1.1;
+    // The stripe phase is baked per vertex (lateral offset to the corridor's
+    // centre line), so interpolation can never slide it by whole stripes.
+    float phase = vGPhase / 1.1;
     float fw = fwidth(phase);
     float stripe = 0.5 + 0.5 * cos(phase * 6.28318);
     float aa = 1.0 - smoothstep(0.2, 0.45, fw);
@@ -137,7 +141,7 @@ const FRAG_POWDER = /* glsl */ `
       if (cordAmp > 0.001) {
         vec2 gd = normalize(vGdir + vec2(1e-4));
         vec2 gp = vec2(-gd.y, gd.x);
-        float ph = dot(vWPos.xz, gp) / 1.1;
+        float ph = vGPhase / 1.1;
         float ridge = -sin(ph * 6.28318) * (1.0 - smoothstep(0.2, 0.45, fwidth(ph)));
         wn = normalize(wn + vec3(gp.x, 0.0, gp.y) * ridge * 0.14 * cordAmp);
       }
@@ -293,6 +297,7 @@ export function buildPinePeakTerrain(terrain: PinePeakTerrain): PinePeakTerrainV
       const colors = new Float32Array(vCount * 3);
       const groomAttr = new Float32Array(vCount);
       const gdir = new Float32Array(vCount * 2);
+      const gphaseAttr = new Float32Array(vCount);
       for (let r = r0; r <= r1; r++) {
         for (let c = c0; c <= c1; c++) {
           const v = (r - r0) * w + (c - c0);
@@ -318,6 +323,7 @@ export function buildPinePeakTerrain(terrain: PinePeakTerrain): PinePeakTerrainV
           groomAttr[v] = g;
           gdir[v * 2] = terrain.groomDirX[k]!;
           gdir[v * 2 + 1] = terrain.groomDirZ[k]!;
+          gphaseAttr[v] = terrain.groomPhase[k]!;
         }
       }
       const indices: number[] = [];
@@ -338,6 +344,7 @@ export function buildPinePeakTerrain(terrain: PinePeakTerrain): PinePeakTerrainV
       geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       geometry.setAttribute('groom', new THREE.BufferAttribute(groomAttr, 1));
       geometry.setAttribute('gdir', new THREE.BufferAttribute(gdir, 2));
+      geometry.setAttribute('gphase', new THREE.BufferAttribute(gphaseAttr, 1));
       geometry.setIndex(indices);
       geometry.computeBoundingSphere();
       geometry.computeBoundingBox();

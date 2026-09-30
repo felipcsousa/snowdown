@@ -63,6 +63,9 @@ export interface PinePeakTerrain {
   /** Unit fall-line direction of the nearest groomed corridor (corduroy). */
   groomDirX: Float32Array;
   groomDirZ: Float32Array;
+  /** Signed lateral offset (m) to that corridor's centre line — the
+   *  corduroy stripe phase (see groomPhase comment at the bake). */
+  groomPhase: Float32Array;
   /** 0..1 — 1 = keep clear of trees/rocks (corridors + shoulders). */
   clearing: Float32Array;
   anchorY: Record<AnchorId, number>;
@@ -440,6 +443,11 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
   const groom = new Float32Array(count);
   const groomDirX = new Float32Array(count);
   const groomDirZ = new Float32Array(count).fill(-1);
+  /** Signed lateral distance (m) to the winning corridor's centre line: the
+   *  corduroy stripe phase, baked per vertex so the shader never anchors it
+   *  to the world origin (there the interpolated direction's rotation slides
+   *  the phase by whole stripes and chevrons the pattern). */
+  const groomPhase = new Float32Array(count);
   const clearing = new Float32Array(count);
   const bestD = new Float32Array(count);
   const bestIdx = new Int32Array(count);
@@ -497,9 +505,14 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
         groom[k] = g;
         const a = corridor.samples[Math.max(0, i - 2)]!;
         const b = corridor.samples[Math.min(n - 1, i + 2)]!;
+        const s = corridor.samples[i]!;
         const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
         groomDirX[k] = (b.x - a.x) / len;
         groomDirZ[k] = (b.z - a.z) / len;
+        // Signed lateral offset from the corridor's centre line at the
+        // winning sample — the stripe phase itself (see groomPhase).
+        groomPhase[k] =
+          ((cx - s.x) * (b.z - a.z) - (cz - s.z) * (b.x - a.x)) / len;
         if (corridor.pisteIndex >= 0 && g > 0.5) grid.groomed[k] = corridor.pisteIndex + 1;
       }
       const clear = 1 - smoothstep(corridor.halfWidth + 5, corridor.halfWidth + 12, d);
@@ -567,11 +580,12 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
       }
     }
   };
-  const groomTo = (k: number, g: number, dx: number, dz: number): void => {
+  const groomTo = (k: number, g: number, dx: number, dz: number, phase: number): void => {
     if (g > groom[k]!) {
       groom[k] = g;
       groomDirX[k] = dx;
       groomDirZ[k] = dz;
+      groomPhase[k] = phase;
     }
   };
   for (const lift of LIFTS) {
@@ -611,7 +625,13 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
           h[k] = mix(h[k]!, padY, 1 - smoothstep(0, STATION_PAD_FALLOFF_M, sd));
           // Groom: the pad and a soft, wobbling margin, corduroy along the line.
           const wobble = noise2(x * 0.06, z * 0.06, 41) * 7;
-          groomTo(k, 1 - smoothstep(-2, STATION_GROOM_FADE_M + wobble, sd), frame.ay.x, frame.ay.z);
+          groomTo(
+            k,
+            1 - smoothstep(-2, STATION_GROOM_FADE_M + wobble, sd),
+            frame.ay.x,
+            frame.ay.z,
+            local.y,
+          );
           const clear = 1 - smoothstep(4, 14, sd);
           if (clear > clearing[k]!) clearing[k] = clear;
         },
@@ -642,6 +662,7 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
           lateral * (1 - smoothstep(QUEUE_LANE.length * 0.6, QUEUE_LANE.length, t)),
           load.out.x,
           load.out.z,
+          w,
         );
         clearing[k] = Math.max(clearing[k]!, lateral);
       },
@@ -667,7 +688,7 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
         // Eased start (flat on the apron), then a steady grade.
         const drop = t < ease ? (slope * t * t) / (2 * ease) : slope * (t - ease / 2);
         h[k] = mix(h[k]!, rampY - drop, wgt);
-        groomTo(k, lateral * (1 - smoothstep(length * 0.7, length, t)), un.heading.x, un.heading.z);
+        groomTo(k, lateral * (1 - smoothstep(length * 0.7, length, t)), un.heading.x, un.heading.z, w);
         clearing[k] = Math.max(clearing[k]!, lateral);
       },
     );
@@ -678,6 +699,7 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
     groom,
     groomDirX,
     groomDirZ,
+    groomPhase,
     clearing,
     anchorY,
     pisteProfiles,
