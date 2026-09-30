@@ -101,37 +101,21 @@ describe('pinepeakRocks placement', () => {
     }
     const gapSorted = [...gaps].sort((a, b) => a - b);
     const visSorted = [...visible].sort((a, b) => a - b);
-    const over = (list: number[], limit: number): number =>
-      (list.filter((g) => g > limit).length / list.length) * 100;
-    console.log(
-      `folga da base (fração da altura): ` +
-        `p50=${percentile(gapSorted, 0.5).toFixed(3)} p90=${percentile(gapSorted, 0.9).toFixed(3)} ` +
-        `max=${gapSorted[gapSorted.length - 1]!.toFixed(3)} ` +
-        `>-5%: ${over(gaps, -0.05).toFixed(1)}% >+10%: ${over(gaps, 0.1).toFixed(1)}%`,
+    expect(percentile(gapSorted, 0.9), 'folga da base p90 (fração da altura)').toBeLessThanOrEqual(
+      0.1,
     );
-    console.log(
-      `fração visível: p10=${percentile(visSorted, 0.1).toFixed(3)} ` +
-        `p50=${percentile(visSorted, 0.5).toFixed(3)} p90=${percentile(visSorted, 0.9).toFixed(3)}`,
-    );
-    console.log(
-      `triângulos: ${triangles.toFixed(0)} (original ${ORIGINAL_TRIANGLES}, teto ${TRIANGLE_CEILING})`,
-    );
-    let smallHigh = 0;
-    let hero = 0;
-    let low = 0;
-    for (const rock of scenery.rocks) {
-      const y = raycastGroundY(grid, rock.x, rock.z);
-      if (y > 470 && rock.scale < 6.5) smallHigh++;
-      else if (rock.scale >= 6.5) hero++;
-      else low++;
-    }
-    console.log(
-      `bandas: pequenas>470m=${smallHigh} hero=${hero} baixo<=470m=${low} total=${scenery.rocks.length}`,
-    );
-    expect(percentile(gapSorted, 0.9)).toBeLessThanOrEqual(0.1);
-    expect(gapSorted[gapSorted.length - 1]!).toBeLessThanOrEqual(0.2);
-    expect(percentile(visSorted, 0.5)).toBeGreaterThanOrEqual(0.6);
-    expect(triangles).toBeLessThanOrEqual(TRIANGLE_CEILING);
+    expect(
+      gapSorted[gapSorted.length - 1]!,
+      `folga da base max=${gapSorted[gapSorted.length - 1]!.toFixed(3)} (fração da altura)`,
+    ).toBeLessThanOrEqual(0.2);
+    expect(
+      percentile(visSorted, 0.5),
+      `fração visível p50=${percentile(visSorted, 0.5).toFixed(3)}`,
+    ).toBeGreaterThanOrEqual(0.6);
+    expect(
+      triangles,
+      `triângulos=${triangles.toFixed(0)} (original ${ORIGINAL_TRIANGLES}, teto ${TRIANGLE_CEILING})`,
+    ).toBeLessThanOrEqual(TRIANGLE_CEILING);
   });
 
   it('collider usa exatamente a mesma matriz do visual', () => {
@@ -177,8 +161,7 @@ describe('pinepeakRocks placement', () => {
         if (Math.abs(cr - snow.r) < 0.02) snowFaces++;
       }
       const share = (snowFaces / faces) * 100;
-      console.log(`variante ${i}: ${share.toFixed(0)}% das faces com neve`);
-      expect(share).toBeLessThan(40);
+      expect(share, `variante ${i}: ${share.toFixed(0)}% das faces com neve`).toBeLessThan(40);
     });
   });
 });
