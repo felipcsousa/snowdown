@@ -10,7 +10,7 @@ import {
 } from '../../../simulation/mountain/LiftLoop';
 import { arcToPhase, type DetachProfile } from '../../../simulation/mountain/detachProfile';
 import { CHAIR_SEAT_OFFSET_Y } from '../../../simulation/mountain/pinepeak/pinepeakMountain';
-import { bakeTemplate, type PinePeakLibrary } from './pinepeakLibrary';
+import { bakeTemplate, type PinePeakLibrary, type TemplateExtra } from './pinepeakLibrary';
 import { liftStationPlacements, STATION_SIGN_PIVOT } from './pinepeakStations';
 
 /**
@@ -353,25 +353,24 @@ export class PinePeakLiftVisuals {
         const rq = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, placement.faceYaw, 0));
         const scale = new THREE.Vector3(placement.mirror, 1, 1);
         const stationMatrix = new THREE.Matrix4().compose(placement.root, rq, scale);
-        for (const mesh of bakeTemplate(variant.body, [stationMatrix])) {
-          this.group.add(mesh);
-          this.disposables.push(mesh.geometry);
-        }
         // The LOAD/UNLOAD board is the one piece of modelled text in the
         // template, and mirroring the station would read it backwards. It
         // ships as its own node pivoted on the centre of the plate, so undo
         // the mirror about that pivot: the plate is symmetric about it and
         // does not move on the facade, and the letters read the right way
         // round. Both matrices carry the same ±X, so the product keeps a
-        // positive determinant and no triangle winding is flipped.
-        if (variant.sign) {
-          const signMatrix = stationMatrix.clone().multiply(
-            new THREE.Matrix4().compose(SIGN_PIVOT_VEC, IDENTITY_Q, scale),
-          );
-          for (const mesh of bakeTemplate(variant.sign, [signMatrix])) {
-            this.group.add(mesh);
-            this.disposables.push(mesh.geometry);
-          }
+        // positive determinant and no triangle winding is flipped. The board
+        // rides in the body's own material groups, so it costs no draw call.
+        const extras: TemplateExtra[] = (variant.sign?.geometries ?? []).map((geometry, i) => ({
+          materialIndex: variant.sign!.slots[i]!,
+          geometry,
+          matrix: stationMatrix
+            .clone()
+            .multiply(new THREE.Matrix4().compose(SIGN_PIVOT_VEC, IDENTITY_Q, scale)),
+        }));
+        for (const mesh of bakeTemplate(variant.body, [stationMatrix], extras)) {
+          this.group.add(mesh);
+          this.disposables.push(mesh.geometry);
         }
         const wheel = new THREE.Mesh(variant.wheel.geometry, variant.wheel.materials);
         wheel.position.copy(placement.hub);
