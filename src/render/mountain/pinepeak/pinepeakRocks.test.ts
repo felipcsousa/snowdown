@@ -116,6 +116,18 @@ describe('pinepeakRocks placement', () => {
     console.log(
       `triângulos: ${triangles.toFixed(0)} (original ${ORIGINAL_TRIANGLES}, teto ${TRIANGLE_CEILING})`,
     );
+    let smallHigh = 0;
+    let hero = 0;
+    let low = 0;
+    for (const rock of scenery.rocks) {
+      const y = raycastGroundY(grid, rock.x, rock.z);
+      if (y > 470 && rock.scale < 6.5) smallHigh++;
+      else if (rock.scale >= 6.5) hero++;
+      else low++;
+    }
+    console.log(
+      `bandas: pequenas>470m=${smallHigh} hero=${hero} baixo<=470m=${low} total=${scenery.rocks.length}`,
+    );
     expect(percentile(gapSorted, 0.9)).toBeLessThanOrEqual(0.1);
     expect(gapSorted[gapSorted.length - 1]!).toBeLessThanOrEqual(0.2);
     expect(percentile(visSorted, 0.5)).toBeGreaterThanOrEqual(0.6);

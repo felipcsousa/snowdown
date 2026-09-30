@@ -166,7 +166,9 @@ export function placeRocks(
   keepOutSegments: ReadonlyArray<readonly [number, number, number, number]> = [],
 ): RockInstance[] {
   const { grid } = terrain;
-  const rocks: RockInstance[] = [];
+  const candidates: RockInstance[] = [];
+  const altitude: number[] = [];
+  const slope: number[] = [];
   const bases = variantBases();
   const nearSegment = (x: number, z: number): boolean =>
     keepOutSegments.some(([ax, az, bx, bz]) => {
@@ -231,7 +233,7 @@ export function placeRocks(
         }
         y -= gmax - target;
       }
-      rocks.push({
+      candidates.push({
         x: px,
         y,
         z: pz,
@@ -242,7 +244,35 @@ export function placeRocks(
         qw: q.w,
         variant,
       });
+      altitude.push(terrain.heightAt(px, pz));
+      slope.push(slopeDeg);
     }
+  }
+  // Densidade (04c): acima de 470 m as pequenas viravam "pipoca" — pedrinhas
+  // isoladas espalhadas com igualdade sobre a neve. Pedras de verdade
+  // agrupam-se em cristas e afloramentos: uma máscara de baixa frequência
+  // abre manchas de neve limpa e, dentro dela, ficam as de declive íngreme
+  // ou com vizinhas por perto. Hero (detail 1) e rochas abaixo de 470 m
+  // nunca passam por aqui.
+  const rocks: RockInstance[] = [];
+  for (let i = 0; i < candidates.length; i++) {
+    const r = candidates[i]!;
+    if (altitude[i]! > 470 && r.scale < DETAIL1_MIN_SCALE) {
+      let near = 0;
+      for (let j = 0; j < candidates.length; j++) {
+        if (j === i) continue;
+        const dx = candidates[j]!.x - r.x;
+        const dz = candidates[j]!.z - r.z;
+        if (dx * dx + dz * dz < 784) near++;
+      }
+      const steep = smoothstep(24, 34, slope[i]!);
+      const clustered = smoothstep(0.5, 2.5, near);
+      const patch = 0.12 + 0.88 * smoothstep(-0.2, 0.35, fbm(r.x / 170, r.z / 170, 2, 91));
+      if (hash01(Math.round(r.x), Math.round(r.z), 93) > Math.max(steep, clustered) * patch) {
+        continue;
+      }
+    }
+    rocks.push(r);
   }
   return rocks;
 }
