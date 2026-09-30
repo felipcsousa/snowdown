@@ -16,10 +16,10 @@ import {
   AMBIENT_BOX,
   AMBIENT_KINDS,
   AMBIENT_RADIUS,
-  ambientScale,
   AMBIENT_SPOTS,
   AMBIENT_WILDLIFE,
   ambientBaseY,
+  ambientScale,
   ambientMatrix,
   ambientKeepOuts,
   type AmbientSpot,
@@ -84,7 +84,7 @@ function pisteGap(x: number, z: number): { gap: number; id: string } {
 describe('PinePeak ambient props', { timeout: SLOW_MS }, () => {
   it('a modest, varied set: every kind appears and the total stays small', () => {
     expect(AMBIENT_SPOTS.length).toBeGreaterThan(20);
-    expect(AMBIENT_SPOTS.length).toBeLessThan(60);
+    expect(AMBIENT_SPOTS.length).toBeLessThan(90);
     for (const kind of AMBIENT_KINDS) {
       expect(
         AMBIENT_SPOTS.some((s) => s.kind === kind),
@@ -179,7 +179,7 @@ describe('PinePeak ambient props', { timeout: SLOW_MS }, () => {
 
   it('solid props stand on even ground; the rest lie on the slope', () => {
     for (const spot of solid) {
-      const r = AMBIENT_RADIUS[spot.kind] * ambientScale(spot);
+      const r = radiusOf(spot);
       const ring = [
         baked().heightAt(spot.x, spot.z),
         baked().heightAt(spot.x + r, spot.z),

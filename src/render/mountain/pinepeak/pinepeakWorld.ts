@@ -197,10 +197,7 @@ export function buildPinePeakWorld(
   let village = buildVillage(scenery.village);
   root.add(village.group);
   disposers.push(() => village.dispose());
-  // Summit Express exists in every layout (LIFTS is static data); its bottom
-  // station IS the lift-queue point.
-  const express = mountain.definition.lifts.find((l) => l.id === 'summit-express')!;
-  const life = buildPlazaLife(heightAt, express.path[0]!, ambientBlocksStanding);
+  const life = buildPlazaLife(heightAt, ambientBlocksStanding);
   root.add(life.group);
   disposers.push(() => life.dispose());
   // Chimney smoke, window glow, string lights and the ambient props.

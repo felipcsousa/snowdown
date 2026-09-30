@@ -4,6 +4,17 @@ import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
 import type { AmbientPropTemplates } from './pinepeakLibrary';
 import type { ObstacleColliderBuilder } from './pinepeakColliders';
 import { PROP_SCALE, WILDLIFE_SCALE } from './pinepeakScale';
+import {
+  LIFTS,
+  liftLoadingPlan,
+  type XZ,
+} from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import {
+  VILLAGE_CAFE_EAST,
+  VILLAGE_CAFE_WEST,
+  VILLAGE_FIRE,
+  baseCafeCentre,
+} from './pinepeakNodes';
 
 /**
  * Ambient set dressing (tools/blender/import_ai_props.py → ambient-props.glb):
@@ -40,7 +51,10 @@ export interface AmbientSpot {
   x: number;
   z: number;
   yaw: number;
-  /** Uniform size multiplier (a small snowman is a child's). Default 1. */
+  /**
+   * Relative size (a small snowman is a child's). Default 1. The uniform
+   * PROP_SCALE (WILDLIFE_SCALE for animals) is applied on top: see `ambientScale`.
+   */
   scale?: number;
   /** Props of one zone bake into one mesh, culled together. */
   zone: string;
@@ -80,10 +94,6 @@ export function facing(x: number, z: number, toX: number, toZ: number): number {
   return Math.atan2(toX - x, toZ - z);
 }
 
-// Plaza centre (pinepeakLayout.VILLAGE): props on the square face it.
-const PLAZA = { x: 30, z: -950 } as const;
-const toPlaza = (x: number, z: number): number => facing(x, z, PLAZA.x, PLAZA.z);
-
 function s(
   zone: string,
   kind: AmbientKind,
@@ -95,40 +105,76 @@ function s(
   return scale === undefined ? { kind, x, z, yaw, zone } : { kind, x, z, yaw, scale, zone };
 }
 
-/** Wildlife: the one shared cap (a true-size fox is a two-pixel speck). */
-const FOX_SCALE = WILDLIFE_SCALE;
-const IBEX_SCALE = WILDLIFE_SCALE;
+/** Frame of a node's local offsets: `right` / `up` unit vectors in world XZ. */
+interface NodeFrame {
+  right: XZ;
+  up: XZ;
+}
+const WORLD_FRAME: NodeFrame = { right: { x: 1, z: 0 }, up: { x: 0, z: 1 } };
+
+/** Where an offset (right, up metres) from a node centre lands in the world. */
+const offsetIn = (c: XZ, f: NodeFrame, r: number, u: number): XZ => ({
+  x: c.x + f.right.x * r + f.up.x * u,
+  z: c.z + f.right.z * r + f.up.z * u,
+});
+
+/**
+ * A café terrace node: café sets in a loose group (a small yard, not a row),
+ * ski benches at the edges, a snowman (and its child) at the corner. Every
+ * piece faces the middle of the node; all within ~11 m of it.
+ */
+function terrace(zone: string, c: XZ, f: NodeFrame, cafes: 4 | 5): AmbientSpot[] {
+  const out: AmbientSpot[] = [];
+  const put = (kind: AmbientKind, r: number, u: number, turn = 0, scale?: number): void => {
+    const p = offsetIn(c, f, r, u);
+    out.push(s(zone, kind, p.x, p.z, facing(p.x, p.z, c.x, c.z) + turn, scale));
+  };
+  put('cafe', -4.9, 1.4, 0.3);
+  put('cafe', 0.2, 4.2, -0.2);
+  put('cafe', 5.0, 1.2, 0.4);
+  put('cafe', -2.4, -3.6, -0.3);
+  if (cafes === 5) put('cafe', 2.9, -3.8, 0.2);
+  put('skibench', -9.4, -1.6, Math.PI / 2);
+  put('skibench', 9.6, -0.6, Math.PI / 2);
+  put('snowman', 8.8, 5.4, 0.3);
+  put('snowman', 10.9, 4.2, -0.2, 0.7);
+  return out;
+}
+
+/** The village fire pit: benches in a ring around it, a snowman family. */
+function firePit(zone: string, c: XZ): AmbientSpot[] {
+  const out: AmbientSpot[] = [s(zone, 'firepit', c.x, c.z, 0.6)];
+  for (const deg of [35, 125, 215, 305]) {
+    const a = (deg * Math.PI) / 180;
+    const x = c.x + Math.cos(a) * 5.4;
+    const z = c.z + Math.sin(a) * 5.4;
+    out.push(s(zone, 'skibench', x, z, facing(x, z, c.x, c.z) + Math.PI / 2));
+  }
+  out.push(s(zone, 'snowman', c.x + 9.2, c.z + 5.4, facing(c.x + 9.2, c.z + 5.4, c.x, c.z)));
+  out.push(
+    s(zone, 'snowman', c.x + 11.2, c.z + 4.2, facing(c.x + 11.2, c.z + 4.2, c.x, c.z) + 0.3, 0.7),
+  );
+  return out;
+}
+
+/** A lift base's terrace: `along` / `out` are its frame (queue side = out). */
+function baseTerrace(liftId: string, zone: string, cafes: 4 | 5): AmbientSpot[] {
+  const lift = LIFTS.find((l) => l.id === liftId)!;
+  const plan = liftLoadingPlan(lift);
+  return terrace(zone, baseCafeCentre(liftId), { right: plan.along, up: plan.out }, cafes);
+}
 
 export const AMBIENT_SPOTS: readonly AmbientSpot[] = [
-  // --- Base Village: café terraces on the plaza side of three shops (the
-  // ring-0 frontage), a fire pit and a snowman family on the open square,
-  // ski benches by the lamp ring.
-  s('village', 'cafe', 18.6, -1014.9, 0.4),
-  s('village', 'cafe', 13.2, -1014.1, 1.9),
-  s('village', 'cafe', 7.9, -1013.3, 3.3),
-  s('village', 'cafe', 49.9, -1017.3, 0.9),
-  s('village', 'cafe', 44.6, -1018.6, 2.6),
-  s('village', 'cafe', -30.9, -980.0, 1.2),
-  s('village', 'cafe', -33.3, -975.2, 2.8),
-  s('village', 'firepit', -8, -978, 0.6),
-  s('village', 'skibench', 66, -1000, toPlaza(66, -1000)),
-  s('village', 'skibench', -46, -984, toPlaza(-46, -984)),
-  s('village', 'snowman', 58, -983, toPlaza(58, -983)),
-  s('village', 'snowman', 61.5, -980.5, toPlaza(61.5, -980.5) + 0.3, 0.7),
-  // --- Summit Express base: a terrace beside the plaza, benches and
-  // snowmen along the queue side.
-  s('express-base', 'cafe', 172, -794, 0.7),
-  s('express-base', 'cafe', 172, -799.5, 2.1),
-  s('express-base', 'cafe', 177, -796.7, 4.0),
-  s('express-base', 'skibench', 138, -812, Math.PI * 0.5),
-  s('express-base', 'skibench', 178, -808, Math.PI * 0.5),
-  s('express-base', 'snowman', 128, -786, facing(128, -786, 150, -800)),
-  s('express-base', 'snowman', 131, -782, facing(131, -782, 150, -800), 0.7),
-  // --- Pine Lift and Ridge Lift bases: a snowman and a bench each.
-  s('pine-base', 'snowman', -933, -279, Math.PI),
-  s('pine-base', 'skibench', -940, -281, Math.PI + 0.3),
-  s('ridge-base', 'snowman', 982, -232, Math.PI),
-  s('ridge-base', 'skibench', 989, -238, Math.PI - 0.3),
+  // --- Base Village: three nodes on a small square (~35 m across): the fire
+  // pit in the middle, a café terrace on either side of it.
+  ...firePit('village', VILLAGE_FIRE),
+  ...terrace('village', VILLAGE_CAFE_EAST, WORLD_FRAME, 5),
+  ...terrace('village', VILLAGE_CAFE_WEST, WORLD_FRAME, 4),
+  // --- Summit Express base: queue at the gate, terrace on the village side.
+  ...baseTerrace('summit-express', 'express-base', 5),
+  // --- Pine Lift and Ridge Lift bases: a terrace each beside the queue.
+  ...baseTerrace('pine-lift', 'pine-base', 4),
+  ...baseTerrace('ridge-lift', 'ridge-base', 4),
   // --- Ski patrol toboggans parked beside the top stations.
   s('summit-top', 'toboggan', 8, 874, 0.9),
   s('pine-top', 'toboggan', -505.5, 633, 2.4),
@@ -137,19 +183,19 @@ export const AMBIENT_SPOTS: readonly AmbientSpot[] = [
   s('igloo', 'igloo', -726, -448, 0.8),
   // --- Foxes on open snow at the tree line, 14 m off a piste edge with a clear
   // line of sight from it (tests/pinepeakAmbientProps asserts the distances).
-  s('fox', 'fox', 593.2, -4.1, 2.0, FOX_SCALE),
-  s('fox', 'fox', -786.5, -321.5, 4.1, FOX_SCALE),
-  s('fox', 'fox', -274.9, -715.3, 1.0, FOX_SCALE),
-  s('fox', 'fox', 939, -371.8, 3.2, FOX_SCALE),
-  s('fox', 'fox', 728, -556.2, 5.0, FOX_SCALE),
-  s('fox', 'fox', 277.5, -826.7, 2.4, FOX_SCALE),
+  s('fox', 'fox', 593.2, -4.1, 2.0),
+  s('fox', 'fox', -786.5, -321.5, 4.1),
+  s('fox', 'fox', -274.9, -715.3, 1.0),
+  s('fox', 'fox', 939, -371.8, 3.2),
+  s('fox', 'fox', 728, -556.2, 5.0),
+  s('fox', 'fox', 277.5, -826.7, 2.4),
   // --- Ibex on the crags high above the pines.
-  s('ibex', 'ibex', -283.6, 646.5, 0.6, IBEX_SCALE),
-  s('ibex', 'ibex', -238.7, 658.1, 5.2, IBEX_SCALE * 0.85),
-  s('ibex', 'ibex', 309.2, 728, 2.2, IBEX_SCALE),
-  s('ibex', 'ibex', -261.6, 868.4, 4.4, IBEX_SCALE),
-  s('ibex', 'ibex', -136.1, 600.1, 1.4, IBEX_SCALE),
-  s('ibex', 'ibex', -586.3, 92.8, 3.4, IBEX_SCALE),
+  s('ibex', 'ibex', -283.6, 646.5, 0.6),
+  s('ibex', 'ibex', -238.7, 658.1, 5.2, 0.85),
+  s('ibex', 'ibex', 309.2, 728, 2.2),
+  s('ibex', 'ibex', -261.6, 868.4, 4.4),
+  s('ibex', 'ibex', -136.1, 600.1, 1.4),
+  s('ibex', 'ibex', -586.3, 92.8, 3.4),
 ];
 
 /** Kinds that move: their spots are instanced, not baked into a zone mesh. */
@@ -164,20 +210,9 @@ const SINK_M = 0.05;
 
 type GroundY = (x: number, z: number) => number;
 
-/** Kinds a person touches share the one stylised PROP_SCALE (P22). */
-const HUMAN_SCALE_KINDS: readonly AmbientKind[] = [
-  'snowman',
-  'cafe',
-  'toboggan',
-  'firepit',
-  'skibench',
-];
-
-/** Final size multiplier: spot variation × the shared human-scale factor. */
-export function ambientScale(spot: AmbientSpot): number {
-  const base = HUMAN_SCALE_KINDS.includes(spot.kind) ? PROP_SCALE : 1;
-  return base * (spot.scale ?? 1);
-}
+/** Final size of a spot: its own relative size × the uniform stylised scale. */
+export const ambientScale = (spot: AmbientSpot): number =>
+  (spot.scale ?? 1) * (isWildlife(spot.kind) ? WILDLIFE_SCALE : PROP_SCALE);
 const scaleOf = ambientScale;
 
 /** Ground height the prop stands on: the lowest under its footprint. */
