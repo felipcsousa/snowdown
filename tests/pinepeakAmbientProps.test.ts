@@ -16,6 +16,7 @@ import {
   AMBIENT_BOX,
   AMBIENT_KINDS,
   AMBIENT_RADIUS,
+  ambientScale,
   AMBIENT_SPOTS,
   AMBIENT_WILDLIFE,
   ambientBaseY,
@@ -48,7 +49,7 @@ const sceneryOf = (): ReturnType<typeof placePinePeakScenery> =>
   (placed ??= placePinePeakScenery(mountainOf()));
 /** Generous: the placement bake competes with the rest of the suite. */
 const SLOW_MS = 60_000;
-const radiusOf = (spot: AmbientSpot): number => AMBIENT_RADIUS[spot.kind] * (spot.scale ?? 1);
+const radiusOf = (spot: AmbientSpot): number => AMBIENT_RADIUS[spot.kind] * ambientScale(spot);
 const label = (spot: AmbientSpot): string => `${spot.kind} at ${spot.x},${spot.z}`;
 const solid = AMBIENT_SPOTS.filter((s) => AMBIENT_BOX[s.kind]);
 const wildlife = AMBIENT_SPOTS.filter((s) => AMBIENT_WILDLIFE.includes(s.kind));
@@ -178,7 +179,7 @@ describe('PinePeak ambient props', { timeout: SLOW_MS }, () => {
 
   it('solid props stand on even ground; the rest lie on the slope', () => {
     for (const spot of solid) {
-      const r = AMBIENT_RADIUS[spot.kind] * (spot.scale ?? 1);
+      const r = AMBIENT_RADIUS[spot.kind] * ambientScale(spot);
       const ring = [
         baked().heightAt(spot.x, spot.z),
         baked().heightAt(spot.x + r, spot.z),

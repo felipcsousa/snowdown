@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { PROP_SCALE } from './pinepeakScale';
 import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
 
 /**
@@ -228,6 +229,7 @@ export function buildCrowd(
     const person = new THREE.Group();
     person.position.set(p.x, y + (p.riding ? 0.05 : 0), p.z);
     person.rotation.y = p.yaw;
+    person.scale.setScalar(PROP_SCALE);
     const body = cloneSkinned(template);
     body.scale.setScalar(scale);
     body.position.set(
@@ -273,15 +275,21 @@ export function buildCrowd(
     if (under) {
       const local = new THREE.Vector3(under.center.x, -0.025, under.center.z);
       m.compose(
-        local.applyEuler(person.rotation).add(person.position),
+        local.multiplyScalar(PROP_SCALE).applyEuler(person.rotation).add(person.position),
         q.setFromEuler(new THREE.Euler(0, p.yaw + under.yaw, 0)),
-        new THREE.Vector3(1, 1, 1),
+        new THREE.Vector3(PROP_SCALE, PROP_SCALE, PROP_SCALE),
       );
     } else {
       const side = h > 0.5 ? 1 : -1;
-      const off = new THREE.Vector3(side * 0.55, 0.72, -0.15).applyEuler(person.rotation);
+      const off = new THREE.Vector3(side * 0.55, 0.72, -0.15)
+        .multiplyScalar(PROP_SCALE)
+        .applyEuler(person.rotation);
       q.setFromEuler(new THREE.Euler(0, p.yaw + 0.3 * side, Math.PI / 2 - 0.12 * side, 'YXZ'));
-      m.compose(new THREE.Vector3(p.x, y, p.z).add(off), q, new THREE.Vector3(1, 1, 1));
+      m.compose(
+        new THREE.Vector3(p.x, y, p.z).add(off),
+        q,
+        new THREE.Vector3(PROP_SCALE, PROP_SCALE, PROP_SCALE),
+      );
     }
     boards.setMatrixAt(i, m);
     boards.setColorAt(i, tint.setHex(BOARDS[Math.floor(hash01(i, 7, 101) * BOARDS.length)]!));

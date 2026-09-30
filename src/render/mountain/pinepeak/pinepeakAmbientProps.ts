@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
 import type { AmbientPropTemplates } from './pinepeakLibrary';
 import type { ObstacleColliderBuilder } from './pinepeakColliders';
+import { PROP_SCALE, WILDLIFE_SCALE } from './pinepeakScale';
 
 /**
  * Ambient set dressing (tools/blender/import_ai_props.py → ambient-props.glb):
@@ -94,36 +95,31 @@ function s(
   return scale === undefined ? { kind, x, z, yaw, zone } : { kind, x, z, yaw, scale, zone };
 }
 
-/**
- * Wildlife is drawn oversized on purpose: a true-to-size fox (45 cm) or ibex
- * is a two-pixel speck from the piste it is supposed to be spotted from.
- */
-const FOX_SCALE = 1.8;
-/** Café sets read small next to a 10 m shop front: a touch generous. */
-const CAFE_SCALE = 1.2;
-const IBEX_SCALE = 1.35;
+/** Wildlife: the one shared cap (a true-size fox is a two-pixel speck). */
+const FOX_SCALE = WILDLIFE_SCALE;
+const IBEX_SCALE = WILDLIFE_SCALE;
 
 export const AMBIENT_SPOTS: readonly AmbientSpot[] = [
   // --- Base Village: café terraces on the plaza side of three shops (the
   // ring-0 frontage), a fire pit and a snowman family on the open square,
   // ski benches by the lamp ring.
-  s('village', 'cafe', 18.6, -1014.9, 0.4, CAFE_SCALE),
-  s('village', 'cafe', 13.2, -1014.1, 1.9, CAFE_SCALE),
-  s('village', 'cafe', 7.9, -1013.3, 3.3, CAFE_SCALE),
-  s('village', 'cafe', 49.9, -1017.3, 0.9, CAFE_SCALE),
-  s('village', 'cafe', 44.6, -1018.6, 2.6, CAFE_SCALE),
-  s('village', 'cafe', -30.9, -980.0, 1.2, CAFE_SCALE),
-  s('village', 'cafe', -33.3, -975.2, 2.8, CAFE_SCALE),
-  s('village', 'firepit', -8, -978, 0.6, 1.35),
+  s('village', 'cafe', 18.6, -1014.9, 0.4),
+  s('village', 'cafe', 13.2, -1014.1, 1.9),
+  s('village', 'cafe', 7.9, -1013.3, 3.3),
+  s('village', 'cafe', 49.9, -1017.3, 0.9),
+  s('village', 'cafe', 44.6, -1018.6, 2.6),
+  s('village', 'cafe', -30.9, -980.0, 1.2),
+  s('village', 'cafe', -33.3, -975.2, 2.8),
+  s('village', 'firepit', -8, -978, 0.6),
   s('village', 'skibench', 66, -1000, toPlaza(66, -1000)),
   s('village', 'skibench', -46, -984, toPlaza(-46, -984)),
   s('village', 'snowman', 58, -983, toPlaza(58, -983)),
   s('village', 'snowman', 61.5, -980.5, toPlaza(61.5, -980.5) + 0.3, 0.7),
   // --- Summit Express base: a terrace beside the plaza, benches and
   // snowmen along the queue side.
-  s('express-base', 'cafe', 172, -794, 0.7, CAFE_SCALE),
-  s('express-base', 'cafe', 172, -799.5, 2.1, CAFE_SCALE),
-  s('express-base', 'cafe', 177, -796.7, 4.0, CAFE_SCALE),
+  s('express-base', 'cafe', 172, -794, 0.7),
+  s('express-base', 'cafe', 172, -799.5, 2.1),
+  s('express-base', 'cafe', 177, -796.7, 4.0),
   s('express-base', 'skibench', 138, -812, Math.PI * 0.5),
   s('express-base', 'skibench', 178, -808, Math.PI * 0.5),
   s('express-base', 'snowman', 128, -786, facing(128, -786, 150, -800)),
@@ -168,7 +164,21 @@ const SINK_M = 0.05;
 
 type GroundY = (x: number, z: number) => number;
 
-const scaleOf = (spot: AmbientSpot): number => spot.scale ?? 1;
+/** Kinds a person touches share the one stylised PROP_SCALE (P22). */
+const HUMAN_SCALE_KINDS: readonly AmbientKind[] = [
+  'snowman',
+  'cafe',
+  'toboggan',
+  'firepit',
+  'skibench',
+];
+
+/** Final size multiplier: spot variation × the shared human-scale factor. */
+export function ambientScale(spot: AmbientSpot): number {
+  const base = HUMAN_SCALE_KINDS.includes(spot.kind) ? PROP_SCALE : 1;
+  return base * (spot.scale ?? 1);
+}
+const scaleOf = ambientScale;
 
 /** Ground height the prop stands on: the lowest under its footprint. */
 export function ambientBaseY(spot: AmbientSpot, groundY: GroundY): number {
