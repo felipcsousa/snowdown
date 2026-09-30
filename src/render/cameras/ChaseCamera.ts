@@ -3,6 +3,9 @@ import type { Vec3 } from '../../simulation/state/Vec3';
 import { lerpAngle } from '../../simulation/state/interpolation';
 import {
   CAMERA_TUNING,
+  SOCIAL_FRAMING,
+  socialScales,
+  socialTarget,
   FOV_FRAMING_SCALE,
   fovCurveKmh,
   rollTargetDeg,
@@ -26,6 +29,8 @@ export interface CameraFrameInput {
   onLift?: boolean;
   /** Walking with the board in hand: the lens keeps its own heading. */
   onFoot?: boolean;
+  /** Queueing / boarding / disembarking a lift (social framing). */
+  boarding?: boolean;
 }
 
 /**
@@ -90,6 +95,9 @@ export class ChaseCamera {
   /** Eased 0..1 blend into the chairlift framing. */
   private liftBlend = 0;
   private snapped = false;
+  /** Critically damped 0..1 social-framing blend (+ velocity). */
+  private social = 0;
+  private socialVel = 0;
   /** On-foot heading (NaN when not walking) and its blend weight. */
   private footHeading = Number.NaN;
   private footBlend = 0;
@@ -180,14 +188,31 @@ export class ChaseCamera {
     // lag fraction (never written into the spring state — see ffVel note).
     const onLift = input.onLift === true;
     this.liftBlend += ((onLift ? 1 : 0) - this.liftBlend) * Math.min(1, dt * 1.5);
-    const followDist = this.behindDistM + this.liftBlend * 3.2;
+    const sr = springStep(
+      this.social,
+      this.socialVel,
+      socialTarget({
+        speedKmh: speed * 3.6,
+        onFoot,
+        boarding: input.boarding === true,
+        onLift,
+        grounded: input.grounded,
+      }),
+      SOCIAL_FRAMING.stiffness,
+      1,
+      dt,
+    );
+    this.social = Math.min(1, Math.max(0, sr.value));
+    this.socialVel = sr.velocity;
+    const sc = socialScales(this.social);
+    const followDist = this.behindDistM * sc.dist + this.liftBlend * 3.2;
     const lagSec = (2 / Math.sqrt(t.stiffnessH)) * t.speedFollowCompensation;
     const behindX = -Math.sin(heading) * followDist;
     const behindZ = Math.cos(heading) * followDist;
 
     const desired = this.tmpA.set(
       input.position.x + behindX,
-      input.position.y + this.upDistM + this.liftBlend * 1.6,
+      input.position.y + this.upDistM * sc.height + this.liftBlend * 1.6,
       input.position.z + behindZ,
     );
 
@@ -354,7 +379,7 @@ export class ChaseCamera {
     this.camera.lookAt(this.look);
 
     // --- dynamic FOV and camera roll ---
-    const fovTarget = fovCurveKmh(speed * 3.6) * this.fovFramingScale;
+    const fovTarget = fovCurveKmh(speed * 3.6) * this.fovFramingScale + sc.fovDeg;
     this.fov += (fovTarget - this.fov) * Math.min(1, t.fovRate * dt);
     if (Math.abs(this.camera.fov - this.fov) > 0.01) {
       this.camera.fov = this.fov;

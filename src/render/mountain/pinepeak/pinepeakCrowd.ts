@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
+import { PROP_SCALE } from './pinepeakScale';
 
 /**
  * Village crowd built from the player's own rider (skinned clones of the
@@ -17,12 +18,17 @@ export interface CrowdPerson {
   yaw: number;
   /** Strapped in, waiting for the lift (board under the feet). */
   riding: boolean;
+  /** Arrival area the person belongs to (distance gating is per zone). */
+  zone?: string;
+  /** Paces between (x, z) and this point, back and forth (carried-board walk). */
+  walk?: { toX: number; toZ: number; speed: number; phase: number };
 }
 
 /** Jacket palette (sRGB): resort crowd, the player keeps orange. */
 const JACKETS = [0x2f6fd6, 0x1f9e7a, 0xe8c12c, 0x8b3fc7, 0xe3453a, 0x2a2f38, 0xf07aa8, 0x3fb3e0];
 const BOARDS = [0x1d2026, 0xd94f2b, 0x2f6fd6, 0xf2f2f2, 0x1f9e7a, 0xe8c12c];
-const RIDER_HEIGHT_M = 1.8;
+/** The player is 1.8 m; the crowd is drawn at the uniform stylised scale. */
+const RIDER_HEIGHT_M = 1.8 * PROP_SCALE;
 /** Mid-boot along ankle→toe-base (same calibration as SnowboarderAvatar). */
 const BOOT_CENTER_T = 0.73;
 
@@ -58,8 +64,10 @@ function boardUnderFeet(
 }
 /** Animate only inside this radius (m) of the crowd centre. */
 const ANIMATE_RADIUS_M = 450;
-/** Hide entirely beyond this (m): 10 k-tri skinned clones are not scenery. */
-const VISIBLE_RADIUS_M = 1100;
+/** Hide a person beyond this (m): 10 k-tri skinned clones are not scenery. */
+const VISIBLE_RADIUS_M = 700;
+/** How long a pacing person stands at either end of the path (s). */
+const WALK_DWELL_S = 3;
 /** People within this radius cast shadows (m). */
 const SHADOW_RADIUS_M = 120;
 /** People within this radius animate every frame; beyond, every other (m). */
@@ -200,6 +208,7 @@ export function buildCrowd(
   const clips = template.animations ?? [];
   const standClip = clips.find((c) => c.name === 'stand') ?? null;
   const rideClip = clips.find((c) => c.name === 'ride') ?? null;
+  const walkClip = clips.find((c) => c.name === 'walk_carry') ?? standClip;
 
   const mixers: THREE.AnimationMixer[] = [];
   /** Per person: root, its meshes (shadow toggle) and mixer (if any). */
@@ -208,20 +217,30 @@ export function buildCrowd(
     meshes: THREE.Mesh[];
     mixer: THREE.AnimationMixer | null;
     odd: boolean;
+    /** A pacing person: the path and its speed (m/s). */
+    walk: {
+      ax: number;
+      az: number;
+      bx: number;
+      bz: number;
+      len: number;
+      speed: number;
+      phase: number;
+    } | null;
   }> = [];
   const boardGeo = boardGeometry();
   const boardMat = new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.2 });
   const boards = new THREE.InstancedMesh(boardGeo, boardMat, people.length);
   disposables.push(boardGeo, boardMat);
-  const center = new THREE.Vector3();
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const tint = new THREE.Color();
+  const boardScale = new THREE.Vector3(PROP_SCALE, PROP_SCALE, PROP_SCALE);
+  const noBoard = new THREE.Vector3(0, 0, 0);
 
   people.forEach((p, i) => {
     const h = hash01(Math.round(p.x * 10), Math.round(p.z * 10), 97);
     const y = groundY(p.x, p.z);
-    center.add(new THREE.Vector3(p.x, y, p.z));
 
     // Person frame: the rider model faces +Z; a strapped rider stands across
     // the board (board along local X), like the player's avatar.
@@ -254,14 +273,29 @@ export function buildCrowd(
       meshes,
       mixer: null as THREE.AnimationMixer | null,
       odd: i % 2 === 1,
+      walk: p.walk
+        ? {
+            ax: p.x,
+            az: p.z,
+            bx: p.walk.toX,
+            bz: p.walk.toZ,
+            len: Math.hypot(p.walk.toX - p.x, p.walk.toZ - p.z),
+            speed: p.walk.speed,
+            phase: p.walk.phase,
+          }
+        : null,
     };
     members.push(member);
 
-    const clip = p.riding ? rideClip : standClip;
+    const clip = p.walk ? walkClip : p.riding ? rideClip : standClip;
     if (clip) {
       const mixer = new THREE.AnimationMixer(body);
       const action = mixer.clipAction(clip);
-      action.timeScale = p.riding ? 0.35 + h * 0.2 : 0.8 + h * 0.4;
+      action.timeScale = p.walk
+        ? 0.9 + p.walk.speed * 0.25
+        : p.riding
+          ? 0.35 + h * 0.2
+          : 0.8 + h * 0.4;
       action.play();
       mixer.setTime(h * clip.duration);
       mixers.push(mixer);
@@ -275,13 +309,16 @@ export function buildCrowd(
       m.compose(
         local.applyEuler(person.rotation).add(person.position),
         q.setFromEuler(new THREE.Euler(0, p.yaw + under.yaw, 0)),
-        new THREE.Vector3(1, 1, 1),
+        boardScale,
       );
     } else {
       const side = h > 0.5 ? 1 : -1;
-      const off = new THREE.Vector3(side * 0.55, 0.72, -0.15).applyEuler(person.rotation);
+      const off = new THREE.Vector3(side * 0.55, 0.72, -0.15)
+        .multiplyScalar(PROP_SCALE)
+        .applyEuler(person.rotation);
       q.setFromEuler(new THREE.Euler(0, p.yaw + 0.3 * side, Math.PI / 2 - 0.12 * side, 'YXZ'));
-      m.compose(new THREE.Vector3(p.x, y, p.z).add(off), q, new THREE.Vector3(1, 1, 1));
+      // A pacer carries the board in hand (the walk clip): no planted one.
+      m.compose(new THREE.Vector3(p.x, y, p.z).add(off), q, p.walk ? noBoard : boardScale);
     }
     boards.setMatrixAt(i, m);
     boards.setColorAt(i, tint.setHex(BOARDS[Math.floor(hash01(i, 7, 101) * BOARDS.length)]!));
@@ -292,7 +329,6 @@ export function buildCrowd(
   boards.computeBoundingSphere();
   group.add(boards);
   let modelBoards: THREE.InstancedMesh[] = [];
-  if (people.length > 0) center.divideScalar(people.length);
 
   let last = performance.now();
   let frame = 0;
@@ -302,17 +338,33 @@ export function buildCrowd(
       const now = performance.now();
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      const d = Math.hypot(camera.position.x - center.x, camera.position.z - center.z);
-      group.visible = d < VISIBLE_RADIUS_M;
-      if (d > ANIMATE_RADIUS_M) return;
       // Near people cast shadows and animate every frame; farther ones skip
-      // the shadow pass and tick at half rate (alternating halves).
+      // the shadow pass and tick at half rate (alternating halves). Each
+      // arrival area's people appear and vanish on their own distance.
       frame++;
+      const now01 = now / 1000;
       for (const m of members) {
         const dm = Math.hypot(
           camera.position.x - m.root.position.x,
           camera.position.z - m.root.position.z,
         );
+        m.root.visible = dm < VISIBLE_RADIUS_M;
+        if (dm > ANIMATE_RADIUS_M) continue;
+        if (m.walk) {
+          const w = m.walk;
+          const leg = w.len / w.speed + WALK_DWELL_S;
+          const t = (now01 + w.phase * leg * 2) % (leg * 2);
+          const forward = t < leg;
+          const u = Math.min(1, ((forward ? t : t - leg) * w.speed) / w.len);
+          const f = forward ? u : 1 - u;
+          const x = w.ax + (w.bx - w.ax) * f;
+          const z = w.az + (w.bz - w.az) * f;
+          m.root.position.set(x, groundY(x, z), z);
+          m.root.rotation.y = Math.atan2(w.bx - w.ax, w.bz - w.az) + (forward ? 0 : Math.PI);
+          // Standing at either end: hold the pose instead of walking in place.
+          m.mixer?.update(u >= 1 ? 0 : dt);
+          continue;
+        }
         const near = dm < SHADOW_RADIUS_M;
         if (near !== m.meshes[0]?.castShadow) for (const mesh of m.meshes) mesh.castShadow = near;
         if (!m.mixer) continue;

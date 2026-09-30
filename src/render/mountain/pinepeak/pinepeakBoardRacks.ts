@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { seatOnGround } from '../placement';
+import { PROP_SCALE } from './pinepeakScale';
 import { bakeTemplate, type BoardRackTemplate } from './pinepeakLibrary';
 
 /**
@@ -26,7 +27,11 @@ export interface BoardRackSpot {
 const SINK_M = 0.06;
 
 /** Collider box (the frame bbox from Blender, a touch generous). */
-export const BOARD_RACK_BOX = { width: 2.0, depth: 1.3, height: 1.85 } as const;
+export const BOARD_RACK_BOX = {
+  width: 2.0 * PROP_SCALE,
+  depth: 1.3 * PROP_SCALE,
+  height: 1.85 * PROP_SCALE,
+} as const;
 
 export const BOARD_RACKS: readonly BoardRackSpot[] = [
   // Summit Express base: east of the station, clear of the summit-line arrival.
@@ -58,7 +63,7 @@ export function buildBoardRacks(
     return new THREE.Matrix4().compose(
       new THREE.Vector3(spot.x, y, spot.z),
       new THREE.Quaternion().setFromEuler(new THREE.Euler(0, spot.yaw, 0)),
-      new THREE.Vector3(1, 1, 1),
+      new THREE.Vector3(PROP_SCALE, PROP_SCALE, PROP_SCALE),
     );
   });
 

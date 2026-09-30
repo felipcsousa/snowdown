@@ -1,8 +1,10 @@
 import * as THREE from 'three';
-import { SUN_UNIFORM } from '../../timeOfDay';
+import { SUN_TINT_UNIFORM, SUN_UNIFORM } from '../../timeOfDay';
+import { renderQuality } from '../../quality';
 import type { PinePeakTerrain } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import {
   baseHeight,
+  CELL_SIZE_M,
   coreSignedDistance,
 } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { fbm, smoothstep } from '../../../simulation/mountain/pinepeak/noise';
@@ -47,7 +49,9 @@ const FRAG_HEAD = /* glsl */ `
   varying vec3 vWPos;
   varying vec3 vWNormal;
   uniform float facetAmount;
+  uniform float triCell;
   uniform vec3 sunDir;
+  uniform vec3 sunTint;
   float ppHash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
@@ -67,7 +71,12 @@ const FRAG_HEAD = /* glsl */ `
     return steep * patchy * groom;
   }
 `;
-// Corduroy: stripes ACROSS the fall line (grooves run along travel).
+// Corduroy: stripes ACROSS the fall line (grooves run along travel). Colour
+// side: ridges keep the albedo, grooves lean cool. The relief side (normal
+// perturbation, FRAG_POWDER) makes them catch the sun like real corduroy.
+// Facet jitter: a per-triangle tone shift (same diagonal split as the mesh)
+// so flat groomed plateaus still read as low-poly; hollows lean cool on a
+// broad noise so the white never lands as one flat sheet.
 const FRAG_COLOR = /* glsl */ `
   {
     float dist = length(vWPos - cameraPosition);
@@ -76,12 +85,23 @@ const FRAG_COLOR = /* glsl */ `
     float phase = dot(vWPos.xz, perp) / 1.1;
     float fw = fwidth(phase);
     float stripe = 0.5 + 0.5 * cos(phase * 6.28318);
-    float aa = 1.0 - smoothstep(0.25, 0.7, fw);
+    float aa = 1.0 - smoothstep(0.3, 0.8, fw);
     float cord = mix(0.5, stripe, aa) - 0.5;
-    float fade = 1.0 - smoothstep(50.0, 220.0, dist);
-    diffuseColor.rgb *= 1.0 + cord * 0.16 * vGroom * fade;
+    float fade = 1.0 - smoothstep(90.0, 420.0, dist);
+    diffuseColor.rgb *= 1.0 + cord * 0.10 * vGroom * fade;
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.86, 0.93, 1.06),
+                           (0.5 - cord) * 0.45 * vGroom * fade);
     // Slightly brighter, cleaner snow on the groom; faint speckle off-piste.
     diffuseColor.rgb *= mix(0.985 + 0.03 * ppHash(floor(vWPos.xz * 0.5)), 1.02, vGroom);
+    if (triCell > 0.0) {
+      vec2 tc = vWPos.xz / triCell;
+      vec2 tf = fract(tc);
+      float tri = ppHash(floor(tc) + (tf.x + tf.y < 1.0 ? vec2(0.0) : vec2(17.0, 31.0)));
+      float tfade = 1.0 - smoothstep(250.0, 900.0, dist);
+      diffuseColor.rgb *= 1.0 + (tri - 0.5) * 0.13 * tfade;
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.82, 0.9, 1.1),
+                             smoothstep(0.3, 0.8, 1.0 - ppNoise(vWPos.xz / 45.0)) * 0.8 * tfade);
+    }
     // Ice patches read faintly blue-grey and glossy.
     float ice = ppIce(vWPos, normalize(vWNormal), vGroom);
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.86, 0.92, 1.0), ice * 0.8);
@@ -95,19 +115,31 @@ const FRAG_ROUGH = /* glsl */ `
   }
 `;
 // Powder: wind ripples (sastrugi) perturb the normal off-piste, near field.
+// Groom: the corduroy ridges tilt the normal across the fall line, so one
+// flank of every ridge catches the sun and the other falls into blue shade.
 const FRAG_POWDER = /* glsl */ `
   {
     float dist = length(vWPos - cameraPosition);
     float near = 1.0 - smoothstep(35.0, 140.0, dist);
     float amp = 0.11 * (1.0 - vGroom) * near;
-    if (amp > 0.001) {
-      vec2 q = vWPos.xz * vec2(0.9, 0.35);
-      float e = 0.35;
-      float h0 = ppNoise(q);
-      float hx = ppNoise(q + vec2(e, 0.0));
-      float hz = ppNoise(q + vec2(0.0, e));
+    float cordAmp = vGroom * (1.0 - smoothstep(40.0, 160.0, dist));
+    if (amp > 0.001 || cordAmp > 0.001) {
       vec3 wn = normalize((inverse(viewMatrix) * vec4(normal, 0.0)).xyz);
-      wn = normalize(wn + vec3(-(hx - h0), 0.0, -(hz - h0)) * amp / e);
+      if (amp > 0.001) {
+        vec2 q = vWPos.xz * vec2(0.9, 0.35);
+        float e = 0.35;
+        float h0 = ppNoise(q);
+        float hx = ppNoise(q + vec2(e, 0.0));
+        float hz = ppNoise(q + vec2(0.0, e));
+        wn = normalize(wn + vec3(-(hx - h0), 0.0, -(hz - h0)) * amp / e);
+      }
+      if (cordAmp > 0.001) {
+        vec2 gd = normalize(vGdir + vec2(1e-4));
+        vec2 gp = vec2(-gd.y, gd.x);
+        float ph = dot(vWPos.xz, gp) / 1.1;
+        float ridge = -sin(ph * 6.28318) * (1.0 - smoothstep(0.3, 0.8, fwidth(ph)));
+        wn = normalize(wn + vec3(gp.x, 0.0, gp.y) * ridge * 0.14 * cordAmp);
+      }
       normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
     }
   }
@@ -128,15 +160,25 @@ const FRAG_SPARKLE = /* glsl */ `
         vec3 v = normalize(cameraPosition - vWPos);
         float mirror = max(dot(reflect(-v, facetN), normalize(sunDir)), 0.0);
         float lit = step(0.05, dot(wn, normalize(sunDir)));
-        float glint = pow(mirror, 180.0) * lit * near * mix(1.0, 0.45, vGroom);
+        float glint = pow(mirror, 90.0) * lit * near * mix(1.0, 0.6, vGroom);
         totalEmissiveRadiance += vec3(1.0, 0.98, 0.94) * glint * 6.0;
       }
     }
   }
 `;
-// Shade side leans cool blue (sky fill), sunlit snow stays near-white.
+// Shade side leans cool blue-lavender (sky fill), sun-facing facets take a
+// warm tint from the time-of-day sun colour and a touch less exposure so
+// the snow keeps its facets instead of clipping to flat white.
 const FRAG_SHADE = /* glsl */ `
-  reflectedLight.indirectDiffuse *= vec3(0.9, 0.97, 1.14);
+  reflectedLight.indirectDiffuse *= vec3(0.78, 0.89, 1.18);
+  reflectedLight.directDiffuse *= sunTint * 0.56;
+  {
+    // Grazing angles (the far slope) drift toward lavender like aerial haze.
+    float graze = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0);
+    vec3 cool = mix(vec3(1.0), vec3(0.78, 0.86, 1.08), graze * 0.7);
+    reflectedLight.directDiffuse *= cool;
+    reflectedLight.indirectDiffuse *= cool;
+  }
 `;
 const FRAG_NORMAL = /* glsl */ `
   {
@@ -148,15 +190,22 @@ const FRAG_NORMAL = /* glsl */ `
   }
 `;
 
-export function createTerrainMaterial(facetAmount: number): THREE.MeshStandardMaterial {
+export function createTerrainMaterial(
+  facetAmount: number,
+  triCell = 0,
+): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.82,
     metalness: 0,
   });
+  // `#low` drops the crystal glints (per-fragment hash + reflect).
+  const sparkle = renderQuality() !== 'low';
   material.onBeforeCompile = (shader) => {
     shader.uniforms.facetAmount = { value: facetAmount };
+    shader.uniforms.triCell = { value: triCell };
     shader.uniforms.sunDir = SUN_UNIFORM;
+    shader.uniforms.sunTint = SUN_TINT_UNIFORM;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${VERT_HEAD}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`);
@@ -173,7 +222,7 @@ export function createTerrainMaterial(facetAmount: number): THREE.MeshStandardMa
       )
       .replace(
         '#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>\n${FRAG_SPARKLE}`,
+        `#include <emissivemap_fragment>\n${sparkle ? FRAG_SPARKLE : ''}`,
       )
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${FRAG_SHADE}`);
   };
@@ -207,7 +256,7 @@ export function buildPinePeakTerrain(terrain: PinePeakTerrain): PinePeakTerrainV
   group.name = 'pinepeak-terrain';
   const disposables: Array<{ dispose(): void }> = [];
 
-  const coreMaterial = createTerrainMaterial(0.55);
+  const coreMaterial = createTerrainMaterial(0.7, CELL_SIZE_M);
   const farMaterial = createTerrainMaterial(1.0);
   disposables.push(coreMaterial, farMaterial);
 

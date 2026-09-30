@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { CrowdPerson } from './pinepeakCrowd';
+import { nodePeople } from './pinepeakNodes';
+import { PROP_SCALE } from './pinepeakScale';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
 import { LAKE, VILLAGE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
@@ -214,10 +216,10 @@ function villageSpecs(blocked: BuildingFilter): ChaletSpec[] {
   const specs: ChaletSpec[] = [];
   const cx = VILLAGE.x;
   const cz = VILLAGE.z;
-  // Central lodge facing the plaza (north).
+  // Central lodge facing the plaza (north), tight on the square's south edge.
   specs.push({
     x: cx,
-    z: cz - 95,
+    z: cz - 60,
     width: 30,
     depth: 16,
     floors: 3,
@@ -225,32 +227,35 @@ function villageSpecs(blocked: BuildingFilter): ChaletSpec[] {
     wood: 0x7b4a2b,
     kind: 'lodge',
   });
+  // Clock-tower chapel on the plaza's west side: the tower is the village's
+  // silhouette from the piste.
   specs.push({
-    x: cx - 150,
-    z: cz - 70,
+    x: cx - 58,
+    z: cz - 26,
     width: 11,
     depth: 10,
     floors: 2,
-    yaw: 0.5,
+    yaw: Math.atan2(58, 26) - 0.15,
     wood: 0xe0d6c4,
     kind: 'chapel',
   });
-  // Rings of chalets packed around the plaza. The north half stays open:
+  // Rings of chalets packed tight around a small square (~55-60 % of the old
+  // spacing: radius 40-112 m instead of 78-198 m). The north half stays open:
   // every piste finishes there and the Summit Express loads north-east.
   // Sectors are in degrees (0 = +x/east, 90 = +z/north).
   const rings: Array<{ radius: number; sectors: Array<[number, number]>; gap: number }> = [
-    { radius: 78, sectors: [[200, 340]], gap: 16 },
-    { radius: 108, sectors: [[192, 348]], gap: 17 },
+    { radius: 44, sectors: [[205, 335]], gap: 15 },
+    { radius: 61, sectors: [[196, 344]], gap: 16 },
     {
-      radius: 138,
+      radius: 79,
       sectors: [
-        [180, 360],
-        [-12, 4],
+        [182, 358],
+        [-10, 6],
       ],
-      gap: 18,
+      gap: 17,
     },
-    { radius: 168, sectors: [[176, 362]], gap: 19 },
-    { radius: 198, sectors: [[180, 366]], gap: 20 },
+    { radius: 97, sectors: [[178, 362]], gap: 18 },
+    { radius: 113, sectors: [[176, 364]], gap: 19 },
   ];
   const taken: Array<{ x: number; z: number; r: number }> = specs.map((sp) => ({
     x: sp.x,
@@ -275,7 +280,7 @@ function villageSpecs(blocked: BuildingFilter): ChaletSpec[] {
         const width = nominal.width * (0.92 + hash01(seed, 9, 11) * 0.18);
         const depth = nominal.depth * (0.92 + hash01(seed, 13, 11) * 0.18);
         const radius = Math.hypot(width, depth) / 2;
-        if (taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + radius + 2.5)) continue;
+        if (taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + radius + 1.5)) continue;
         if (blocked(x, z, radius)) continue;
         taken.push({ x, z, r: radius });
         specs.push({
@@ -312,6 +317,8 @@ function villageSpecs(blocked: BuildingFilter): ChaletSpec[] {
 
 export interface VillageVisuals {
   group: THREE.Group;
+  /** The lit-window material (pinepeakAmbience raises its glow toward dusk). */
+  windowMaterial: THREE.MeshStandardMaterial;
   dispose(): void;
 }
 
@@ -467,6 +474,7 @@ export function buildVillage(
   group.add(body, win);
   return {
     group,
+    windowMaterial: windowMat,
     dispose() {
       bodyGeo.dispose();
       windowGeo.dispose();
@@ -477,16 +485,32 @@ export function buildVillage(
   };
 }
 
+/**
+ * Plaza street-lamp posts (world XZ): a tight ring of eight around the
+ * southern half of the square (the northern half is where the pistes run
+ * out). Shared with the string lights hung between them (pinepeakAmbience).
+ */
+export function plazaLampPositions(): Array<{ x: number; z: number; ring: 'inner' | 'outer' }> {
+  const out: Array<{ x: number; z: number; ring: 'inner' | 'outer' }> = [];
+  for (let deg = 200; deg <= 340; deg += 20) {
+    const a = (deg * Math.PI) / 180;
+    out.push({ x: VILLAGE.x + Math.cos(a) * 33, z: VILLAGE.z + Math.sin(a) * 33, ring: 'inner' });
+  }
+  return out;
+}
+
 const JACKETS = [0xe8412c, 0x2f6fe0, 0xf2b705, 0x2fae4e, 0x8e44ad, 0xff7a1a, 0x1abc9c, 0xf5f5f5];
 
 /**
- * Plaza life: warm street lamps around the square and small groups of
- * low-poly skiers (lift queue, lodge terrace, finish area). Static, two
- * instanced meshes for people (fixed-color body + tinted jacket).
+ * Plaza life: warm street lamps around the square and the people of the
+ * arrival-area nodes (pinepeakNodes: fire pit, café terraces, lift queues) as
+ * low-poly placeholder skiers until the rider crowd mounts. Two instanced
+ * meshes for people (fixed-color body + tinted jacket).
  */
 export function buildPlazaLife(
   groundY: (x: number, z: number) => number,
-  liftQueue: { x: number; z: number },
+  /** Spots a standing figure must not take (café tables, the fire pit…). */
+  blocked: (x: number, z: number) => boolean = () => false,
 ): {
   group: THREE.Group;
   /** Where people stand (the rider-clone crowd reuses these spots). */
@@ -498,8 +522,6 @@ export function buildPlazaLife(
   const group = new THREE.Group();
   group.name = 'pinepeak-plaza-life';
   const disposables: Array<{ dispose(): void }> = [];
-  const cx = VILLAGE.x;
-  const cz = VILLAGE.z;
 
   // --- lamps ---
   const lampParts: THREE.BufferGeometry[] = [];
@@ -516,14 +538,7 @@ export function buildPlazaLife(
     bulb.translate(x, y + 4.15, z);
     bulbParts.push(colored(bulb, new THREE.Color(0xffffff)));
   };
-  for (let deg = 195; deg <= 345; deg += 15) {
-    const a = (deg * Math.PI) / 180;
-    lampAt(cx + Math.cos(a) * 58, cz + Math.sin(a) * 58);
-  }
-  for (let deg = 35; deg <= 150; deg += 23) {
-    const a = (deg * Math.PI) / 180;
-    lampAt(cx + Math.cos(a) * 128, cz + Math.sin(a) * 128);
-  }
+  for (const lamp of plazaLampPositions()) lampAt(lamp.x, lamp.z);
   const lampGeo = mergeGeometries(lampParts)!;
   const bulbGeo = mergeGeometries(bulbParts)!;
   for (const g of [...lampParts, ...bulbParts]) g.dispose();
@@ -562,36 +577,8 @@ export function buildPlazaLife(
   const jacketGeo = new THREE.BoxGeometry(0.44, 0.62, 0.28);
   jacketGeo.translate(0, 1.1, 0);
   jacketGeo.deleteAttribute('uv');
-  const people: Array<{ x: number; z: number; yaw: number; color: number; riding: boolean }> = [];
-  const cluster = (x0: number, z0: number, n: number, spread: number, seed: number): void => {
-    for (let i = 0; i < n; i++) {
-      const a = hash01(seed, i, 71) * Math.PI * 2;
-      const r = Math.sqrt(hash01(seed, i, 73)) * spread;
-      people.push({
-        x: x0 + Math.cos(a) * r,
-        z: z0 + Math.sin(a) * r,
-        yaw: hash01(seed, i, 79) * Math.PI * 2,
-        color: JACKETS[Math.floor(hash01(seed, i, 83) * JACKETS.length)]!,
-        riding: false,
-      });
-    }
-  };
-  // Lift queue (a loose line toward the loading point), lodge terrace,
-  // finish area and a few strollers around the square.
-  for (let i = 0; i < 9; i++) {
-    people.push({
-      x: liftQueue.x - 6 - i * 1.4 + (hash01(i, 1, 89) - 0.5),
-      z: liftQueue.z - 8 - i * 1.1,
-      yaw: Math.PI * 0.2,
-      color: JACKETS[i % JACKETS.length]!,
-      riding: true,
-    });
-  }
-  cluster(cx, cz - 70, 12, 12, 3);
-  cluster(cx - 40, cz + 30, 6, 10, 5);
-  cluster(cx + 50, cz + 20, 6, 10, 7);
-  cluster(cx - 90, cz - 60, 5, 8, 9);
-  cluster(cx + 95, cz - 55, 5, 8, 11);
+  const nodes = nodePeople(blocked);
+  const people = nodes.map((p, i) => ({ ...p, color: JACKETS[i % JACKETS.length]! }));
   const bodyMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.7,
@@ -603,9 +590,10 @@ export function buildPlazaLife(
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const c = new THREE.Color();
+  const personScale = new THREE.Vector3(PROP_SCALE, PROP_SCALE, PROP_SCALE);
   people.forEach((p, i) => {
     q.setFromEuler(new THREE.Euler(0, p.yaw, 0));
-    m.compose(new THREE.Vector3(p.x, groundY(p.x, p.z) - 0.05, p.z), q, new THREE.Vector3(1, 1, 1));
+    m.compose(new THREE.Vector3(p.x, groundY(p.x, p.z) - 0.05, p.z), q, personScale);
     bodies.setMatrixAt(i, m);
     jackets.setMatrixAt(i, m);
     jackets.setColorAt(i, c.setHex(p.color));
@@ -619,7 +607,7 @@ export function buildPlazaLife(
 
   return {
     group,
-    people: people.map(({ x, z, yaw, riding }) => ({ x, z, yaw, riding })),
+    people: nodes,
     hidePeople() {
       bodies.visible = false;
       jackets.visible = false;

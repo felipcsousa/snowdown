@@ -45,7 +45,15 @@ import {
   snowcatBaseY,
   type SnowcatVisuals,
 } from './pinepeakSnowcats';
+import {
+  addAmbientColliders,
+  ambientBlocksStanding,
+  ambientKeepOuts,
+} from './pinepeakAmbientProps';
+import { buildAmbience } from './pinepeakAmbience';
 import { addStationColliders } from './pinepeakStations';
+import { buildBeacons, placeBeacons, MAST_BOX, type BeaconMast } from './pinepeakBeacons';
+import { buildBerms, placeEnclosure, type Berm } from './pinepeakEnclosure';
 import {
   addLiftTowerColliders,
   addRockColliders,
@@ -58,6 +66,10 @@ import {
  * the physics obstacles (before the Simulation exists) and the visuals.
  */
 export interface PinePeakScenery {
+  /** Flag masts: the landmark of each arrival area. */
+  beacons: BeaconMast[];
+  /** Snow berms that close in the village and the lift bases. */
+  berms: Berm[];
   trees: { core: TreeInstance[]; far: TreeInstance[] };
   rocks: RockInstance[];
   buildings: BuildingFootprint[];
@@ -100,7 +112,16 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
       radius: Math.hypot(SNOWCAT_BOX.width, SNOWCAT_BOX.depth) / 2 + 3,
     });
   }
+  // Ambient props (café terraces, snowmen, wildlife…) likewise.
+  keepOut.push(...ambientKeepOuts());
+  // Beacons (village flag mast, base flag clusters) are placed before the
+  // forest so the trees keep off them, then baked into the colliders below.
+  const beacons = placeBeacons(mountain.terrain, mountain.definition.lifts, keepOut);
+  for (const m of beacons) keepOut.push({ x: m.x, z: m.z, radius: 4 });
   const trees = placeTrees(mountain.terrain, mountain.definition.lifts, keepOut);
+  // Pine clusters and berms close in the arrival areas (never on gameplay).
+  const enclosure = placeEnclosure(mountain.terrain, mountain.definition.lifts, keepOut, buildings);
+  trees.core.push(...enclosure.trees);
   const liftSegments = mountain.definition.lifts.map((l) => {
     const a = l.path[0]!;
     const b = l.path[l.path.length - 1]!;
@@ -133,6 +154,18 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
       rack.yaw,
     );
   }
+  // Flag masts: solid poles (thin, but a rider can hit one).
+  for (const m of beacons) {
+    builder.addBox(
+      m.x,
+      mountain.terrain.heightAt(m.x, m.z) - 0.3,
+      m.z,
+      MAST_BOX.width,
+      m.height,
+      MAST_BOX.depth,
+      0,
+    );
+  }
   // Parked snowcats: solid too (seated on the lowest ground under the box).
   for (const cat of SNOWCATS) {
     builder.addBox(
@@ -145,7 +178,17 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
       cat.yaw,
     );
   }
-  return { trees, rocks, buildings, village, obstacles: builder.build() };
+  // Ambient props: the solid ones (café sets, snowmen, fire pit, igloo, benches).
+  addAmbientColliders(builder, mountain.terrain.heightAt);
+  return {
+    trees,
+    rocks,
+    buildings,
+    village,
+    beacons,
+    berms: enclosure.berms,
+    obstacles: builder.build(),
+  };
 }
 
 export interface PinePeakWorldVisuals extends WorldVisuals {
@@ -179,6 +222,15 @@ export function buildPinePeakWorld(
   disposers.push(() => forest.dispose());
   updaters.push((camera) => forest.update(camera));
 
+  const berms = buildBerms(scenery.berms, mountain.terrain.heightAt);
+  root.add(berms.group);
+  disposers.push(() => berms.dispose());
+
+  const beaconVisuals = buildBeacons(scenery.beacons, mountain.terrain.heightAt);
+  root.add(beaconVisuals.group);
+  disposers.push(() => beaconVisuals.dispose());
+  updaters.push(() => beaconVisuals.update());
+
   const rocks = buildRocks(scenery.rocks);
   root.add(rocks.group);
   disposers.push(() => rocks.dispose());
@@ -187,12 +239,15 @@ export function buildPinePeakWorld(
   let village = buildVillage(scenery.village);
   root.add(village.group);
   disposers.push(() => village.dispose());
-  // Summit Express exists in every layout (LIFTS is static data); its bottom
-  // station IS the lift-queue point.
-  const express = mountain.definition.lifts.find((l) => l.id === 'summit-express')!;
-  const life = buildPlazaLife(heightAt, express.path[0]!);
+  const life = buildPlazaLife(heightAt, ambientBlocksStanding);
   root.add(life.group);
   disposers.push(() => life.dispose());
+  // Chimney smoke, window glow, string lights and the ambient props.
+  const ambience = buildAmbience(scenery.village, heightAt);
+  ambience.bindWindows(village.windowMaterial);
+  root.add(ambience.group);
+  disposers.push(() => ambience.dispose());
+  updaters.push((camera) => ambience.update(camera));
   let crowd: CrowdVisuals | null = null;
   let crowdBoard: THREE.Object3D | null = null;
   updaters.push((camera) => crowd?.update(camera));
@@ -298,6 +353,7 @@ export function buildPinePeakWorld(
         village.dispose();
         village = buildVillage(scenery.village, library.buildings);
         root.add(village.group);
+        ambience.bindWindows(village.windowMaterial);
       }
       if (library.boardRack) {
         racks?.dispose();
@@ -309,6 +365,7 @@ export function buildPinePeakWorld(
         cats = buildSnowcats(library.snowcat, heightAt);
         root.add(cats.group);
       }
+      ambience.applyLibrary(library);
       mountLifts(library);
       if (library.park) {
         language?.dispose();
