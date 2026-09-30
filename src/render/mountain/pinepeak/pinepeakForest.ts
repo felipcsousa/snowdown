@@ -11,11 +11,10 @@ import { farSurfaceHeight } from './pinepeakTerrainMesh';
 /**
  * PinePeak forests: dense stands of low-poly, snow-tipped conifers on the
  * massif (with trunk colliders — trees are the main off-piste hazard) and a
- * lighter carpet over the surrounding ranges. Instances are bucketed into
- * spatial tiles so the camera and the shadow camera cull whole tiles, and
- * each tile swaps a detailed / impostor-cone LOD by distance; in the core
- * the impostor is per 600 m block (one draw for the whole block past the
- * mid band) instead of per tile.
+ * lighter carpet over the surrounding ranges. Core instances are bucketed
+ * into spatial tiles so the camera and the shadow camera cull whole tiles,
+ * each tile swapping a detailed / impostor-cone LOD by distance; the ranges'
+ * carpet is drawn as four always-on quadrant impostor meshes.
  */
 
 const TILE_M = 300;
@@ -193,9 +192,7 @@ interface Tile {
   /** One InstancedMesh per near variant (empty for far-only tiles). */
   near: THREE.InstancedMesh[];
   mid: THREE.InstancedMesh | null;
-  /** Tile impostor; core tiles have none — their 600 m block impostor
-   *  covers them (only the ranges' carpet carries a per-tile far). */
-  far: THREE.InstancedMesh | null;
+  far: THREE.InstancedMesh;
   cullM: number;
   /** Currently shown band (0 near, 1 mid, 2 far, 3 culled). */
   band: number;
@@ -256,7 +253,6 @@ export function buildForest(
   });
 
   const buckets = new Map<string, TreeInstance[]>();
-  const bucketsFarOnly = new Map<string, TreeInstance[]>();
   const keyOf = (t: TreeInstance, size = TILE_M): string =>
     `${Math.floor(t.x / size)}:${Math.floor(t.z / size)}`;
   for (const t of trees.core) {
@@ -265,12 +261,12 @@ export function buildForest(
     if (!list) buckets.set(key, (list = []));
     list.push(t);
   }
-  for (const t of trees.far) {
-    const key = keyOf(t, SUPER_TILE_M);
-    let list = bucketsFarOnly.get(key);
-    if (!list) bucketsFarOnly.set(key, (list = []));
-    list.push(t);
-  }
+  // The ranges' carpet keeps no tile structure: every tree goes straight to
+  // its compass quadrant (sign of x, z) — four impostor draws replace the
+  // ~120 per-600 m-tile ones, and a quadrant's coarse frustum culling is
+  // enough for a carpet that is always distant and cheap (10 tris/tree).
+  const carpetTrees: TreeInstance[][] = [[], [], [], []];
+  for (const t of trees.far) carpetTrees[(t.x >= 0 ? 1 : 0) + (t.z >= 0 ? 2 : 0)]!.push(t);
 
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -308,17 +304,11 @@ export function buildForest(
       minZ = Math.min(minZ, t.z);
       maxZ = Math.max(maxZ, t.z);
     }
-    // Only the ranges' carpet carries a per-tile impostor: core tiles share
-    // their 600 m block's far, so the mid→far swap happens for a whole block
-    // (one draw) instead of opening up to 16 tile impostors at once.
-    let far: THREE.InstancedMesh | null = null;
-    if (!collidable) {
-      far = new THREE.InstancedMesh(farGeo, material, list.length);
-      fill(far, list);
-      far.castShadow = false;
-      far.receiveShadow = false;
-      group.add(far);
-    }
+    const far = new THREE.InstancedMesh(farGeo, material, list.length);
+    fill(far, list);
+    far.castShadow = false;
+    far.receiveShadow = false;
+    group.add(far);
     const near: THREE.InstancedMesh[] = [];
     let mid: THREE.InstancedMesh | null = null;
     if (collidable) {
@@ -365,6 +355,7 @@ export function buildForest(
   const supers = new Map<string, { trees: TreeInstance[]; children: Tile[] }>();
   for (const list of buckets.values()) {
     const tile = makeTile(list, true);
+    tile.far.visible = false;
     const key = keyOf(list[0]!, SUPER_TILE_M);
     let sup = supers.get(key);
     if (!sup) supers.set(key, (sup = { trees: [], children: [] }));
@@ -388,15 +379,25 @@ export function buildForest(
       mode: -1,
     });
   }
-  // The ranges' carpet is far-only: big tiles straight away.
-  const rangeTiles = [...bucketsFarOnly.values()].map((list) => makeTile(list, false));
+  // The ranges' carpet: one impostor mesh per quadrant, always on — three
+  // frustum-culls the whole quadrant, and the fog swallows the far edge.
+  const carpet: THREE.InstancedMesh[] = [];
+  for (const list of carpetTrees) {
+    if (list.length === 0) continue;
+    const mesh = new THREE.InstancedMesh(farGeo, material, list.length);
+    fill(mesh, list);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    group.add(mesh);
+    carpet.push(mesh);
+  }
 
   const setBand = (tile: Tile, band: number): void => {
     if (band === tile.band) return;
     tile.band = band;
     for (const mesh of tile.near) mesh.visible = band === 0;
     if (tile.mid) tile.mid.visible = band === 1;
-    if (tile.far) tile.far.visible = band === 2;
+    tile.far.visible = band === 2;
   };
 
   let lastX = Number.NaN;
@@ -418,18 +419,10 @@ export function buildForest(
         } else {
           for (const child of sup.children) {
             const dc = tileDistance(child, cx, cz);
-            // Core tiles have no far of their own: past the mid band a child
-            // stays on the mid mesh until the whole 600 m block swaps to its
-            // impostor (mode 2, above — guaranteed when every child is past
-            // the mid band, since a block's distance is the minimum over
-            // its children's).
-            setBand(child, dc < LOD_NEAR_M ? 0 : 1);
+            setBand(child, dc < LOD_NEAR_M ? 0 : dc < LOD_MID_M ? 1 : 2);
           }
         }
         sup.mode = mode;
-      }
-      for (const tile of rangeTiles) {
-        setBand(tile, tileDistance(tile, cx, cz) > tile.cullM ? 3 : 2);
       }
     },
     dispose() {
@@ -442,9 +435,10 @@ export function buildForest(
       for (const tile of tiles) {
         for (const mesh of tile.near) mesh.dispose();
         tile.mid?.dispose();
-        tile.far?.dispose();
+        tile.far.dispose();
       }
       for (const sup of superTiles) sup.far.dispose();
+      for (const mesh of carpet) mesh.dispose();
       group.removeFromParent();
     },
   };
