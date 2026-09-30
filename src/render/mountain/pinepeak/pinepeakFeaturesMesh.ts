@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { JibDefinition } from '../../../simulation/mountain/MountainDefinition';
+import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
 import {
   jibMesh,
   jumpProfile,
@@ -169,12 +170,118 @@ function dye(
   out.push(flat);
 }
 
+/** Distance along the jump's own axis, from its foot. */
+function travel(k: Kicker, x: number, z: number): number {
+  return (x - k.origin.x) * k.dirX + (z - k.origin.z) * k.dirZ;
+}
+
+/**
+ * Piled-snow shoulders.
+ *
+ * `kickerMesh` ends in a skirt that drops to a flat 0.25 m under the top edge,
+ * which is what makes the jump read as a white box from the side. This carries
+ * that same skirt edge outward and down in two bands, the second one landing on
+ * the terrain, and roughens the run with a deterministic per-station wobble so
+ * it reads as snow someone piled rather than a wall. It lives entirely OUTSIDE
+ * the collider, so `kickerMesh` — and the collision profile — is untouched.
+ *
+ * The shoulder vertices of `kickerMesh` are appended after the surface rows, in
+ * quads of four: [g0, g1] on the −X side then [g0, g1] on the +X side, one quad
+ * per row gap. Pairing them by twos is enough to find the free edge.
+ */
+function snowDrift(
+  k: Kicker,
+  mesh: { positions: number[]; indices: number[]; surfaceCount: number },
+  heightAt: (x: number, z: number) => number,
+  out: THREE.BufferGeometry[],
+): void {
+  const pos = mesh.positions;
+  // Shoulder vertices are everything the surface indices never touch. Counting
+  // distinct surface indices is exact; surfaceCount/3 is a TRIANGLE count and
+  // is not the vertex count (the grid shares vertices between triangles).
+  const used = new Set<number>();
+  for (let i = 0; i < mesh.surfaceCount; i++) used.add(mesh.indices[i]!);
+  const first = used.size;
+  const count = pos.length / 3 - first;
+  if (count < 4) return;
+  const nx = -k.dirZ;
+  const nz = k.dirX;
+  // two bands: a chamfer at roughly 50°, then a toe that meets the snow
+  const bands = [
+    { run: 0.45, drop: 0.55 },
+    { run: 1.9, drop: 0 },
+  ];
+  const driftTop = new THREE.Color(0xb6c9e6);
+  const driftToe = new THREE.Color(0x8ba6cb);
+  const posOut: number[] = [];
+  const idx: number[] = [];
+  const col: number[] = [];
+  const v = (i: number): [number, number, number] => [pos[i * 3]!, pos[i * 3 + 1]!, pos[i * 3 + 2]!];
+  for (let q = 0; q * 4 + 3 < count; q++) {
+    const a = first + q * 4;
+    const b = a + 1;
+    const [ax, ay, az] = v(a);
+    const [bx, by, bz] = v(b);
+    // which side of the lane this edge sits on, from its own offset
+    const side = Math.sign((ax - k.origin.x) * nx + (az - k.origin.z) * nz) || 1;
+    const t = travel(k, ax, az);
+    // deterministic wobble: the drift is not a prism, and never Math.random()
+    const wob = 0.75 + 0.5 * hash01(Math.round(t * 4), side > 0 ? 1 : 2, 41);
+    let prevA = a;
+    let prevB = b;
+    for (const band of bands) {
+      const run = band.run * wob;
+      const put = (px: number, py: number, pz: number, u: number): number => {
+        const c = new THREE.Color().lerpColors(driftTop, driftToe, u);
+        posOut.push(px, py, pz);
+        col.push(c.r, c.g, c.b);
+        return posOut.length / 3 - 1;
+      };
+      const ax2 = ax + nx * side * run;
+      const az2 = az + nz * side * run;
+      const bx2 = bx + nx * side * run;
+      const bz2 = bz + nz * side * run;
+      // the toe sits on the snow, the chamfer hangs off the skirt edge
+      const ay2 = band.drop ? ay - band.drop : heightAt(ax2, az2) - 0.05;
+      const by2 = band.drop ? by - band.drop : heightAt(bx2, bz2) - 0.05;
+      const a2 = put(ax2, ay2, az2, 0.4);
+      const b2 = put(bx2, by2, bz2, 0.4);
+      if (side < 0) idx.push(prevA, a2, prevB, prevB, a2, b2);
+      else idx.push(prevB, b2, prevA, a2, b2, prevA);
+      prevA = a2;
+      prevB = b2;
+      if (band.drop) {
+        // darken the last metre of the chamfer so the side reads as a face
+        const a3 = put(ax2 + nx * side * 0.3, ay2 - 0.45, az2 + nz * side * 0.3, 0.72);
+        const b3 = put(bx2 + nx * side * 0.3, by2 - 0.45, bz2 + nz * side * 0.3, 0.72);
+        if (side < 0) idx.push(a2, a3, b2, b2, a3, b3);
+        else idx.push(b2, b3, a2, a3, b3, a2);
+        prevA = a3;
+        prevB = b3;
+      }
+    }
+  }
+  if (idx.length === 0) return;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(posOut, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  const flat = g.toNonIndexed();
+  g.dispose();
+  flat.computeVertexNormals();
+  out.push(flat);
+}
+
 /**
  * Park jumps, readable from the approach at speed: the shaped snow solid
- * (top bright, shoulders in blue shade so the silhouette survives white on
- * white), blue dye on the lip and the ramp/deck edges, an orange knuckle
- * line, the sweet spot framed by dashed blue bars and edge dots, and blue
- * chevrons down the approach. Same mesh as the collider (kickerMesh).
+ * (same mesh as the collider, `kickerMesh`), piled-snow shoulders carried out
+ * and down so the jump reads as shaped snow and not a box, a top that fades
+ * along the travel so the ramp's pitch is legible, a high-contrast band on the
+ * lip only, a thin orange knuckle line, dashed bars at the sweet spot and
+ * chevrons down the approach.
+ *
+ * The collision profile is `kickerMesh` and is not touched: everything here is
+ * either its own vertex colours or geometry OUTSIDE the collider's skirt edge.
  */
 export function buildKickers(
   kickers: readonly Kicker[],
@@ -185,8 +292,14 @@ export function buildKickers(
   const snowParts: THREE.BufferGeometry[] = [];
   const blue: THREE.BufferGeometry[] = [];
   const orange: THREE.BufferGeometry[] = [];
-  const top = new THREE.Color(0xf8fbff);
-  const shade = new THREE.Color(0xd3e0f1);
+  // Top: bright at the lip, cooling down the landing so the pitch reads. The
+  // shoulders are a full step cooler still, which is what separates the
+  // silhouette from the piste behind it.
+  const topLip = new THREE.Color(0xffffff);
+  const top = new THREE.Color(0xeef4fc);
+  const topTail = new THREE.Color(0xdde8f7);
+  const shade = new THREE.Color(0xb4c8e5);
+  const shadeDeep = new THREE.Color(0x97aed2);
   for (const k of kickers) {
     const mesh = kickerMesh(k, heightAt);
     const g = new THREE.BufferGeometry();
@@ -196,25 +309,36 @@ export function buildKickers(
     g.dispose();
     flat.computeVertexNormals();
     // Top surface first (surfaceCount indices), then the shoulders.
-    const colors = new Float32Array(flat.getAttribute('position').count * 3);
-    for (let i = 0; i < colors.length / 3; i++) {
-      const c = i < mesh.surfaceCount ? top : shade;
+    const position = flat.getAttribute('position');
+    const colors = new Float32Array(position.count * 3);
+    const run = k.length + k.deckLength + k.landingLength;
+    for (let i = 0; i < position.count; i++) {
+      const t = travel(k, position.getX(i), position.getZ(i));
+      const u = THREE.MathUtils.clamp(t / Math.max(1, run), 0, 1);
+      // a soft lift right at the lip, then a steady fade down the landing
+      const lip = Math.exp(-((t - k.length) ** 2) / 2.2);
+      const c =
+        i < mesh.surfaceCount
+          ? new THREE.Color().lerpColors(top, topTail, u).lerp(topLip, 0.65 * lip)
+          : new THREE.Color().lerpColors(shade, shadeDeep, u);
       colors.set([c.r, c.g, c.b], i * 3);
     }
     flat.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     snowParts.push(flat);
+    snowDrift(k, mesh, heightAt, snowParts);
 
     const half = k.width / 2;
     const knuckle = k.length + k.deckLength;
-    // Lip line + ramp and deck edges (blue).
-    dye(k, heightAt, k.length - 0.45, k.length - 0.05, -half + 0.2, half - 0.2, blue);
+    // Lip: one high-contrast band on the edge itself, 25 cm. Nothing else is
+    // painted on the table — the old deck-side lines read as a seam splitting
+    // the jump in two.
+    dye(k, heightAt, k.length - 0.3, k.length - 0.05, -half + 0.15, half - 0.15, blue);
     for (const side of [-1, 1]) {
       const c = side * (half - 0.45);
-      dye(k, heightAt, 0.3, k.length - 0.5, c - 0.14, c + 0.14, blue);
-      dye(k, heightAt, k.length + 0.9, knuckle - 0.6, c - 0.14, c + 0.14, blue);
+      dye(k, heightAt, 0.3, k.length - 0.5, c - 0.1, c + 0.1, blue);
     }
-    // Knuckle (orange): the edge you must clear.
-    dye(k, heightAt, knuckle - 0.25, knuckle + 0.25, -half, half, orange);
+    // Knuckle (orange): the edge you must clear, a thin line.
+    dye(k, heightAt, knuckle - 0.12, knuckle + 0.12, -half, half, orange);
     // Sweet spot: dashed bars at both ends + dots down its sides.
     for (const along of [k.sweetFromM, k.sweetToM]) {
       for (let c = -half; c < half - 0.5; c += 1.7) {
