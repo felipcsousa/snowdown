@@ -1,5 +1,11 @@
 import type { PisteDifficulty } from '../MountainDefinition';
-import { LIFT_CABLE_GAP_M, liftFrame, type ReturnSide } from '../LiftLoop';
+import {
+  LIFT_CABLE_GAP_M,
+  LIFT_HUB_AHEAD_M,
+  LIFT_STATION_HUB_BACK_M,
+  liftFrame,
+  type ReturnSide,
+} from '../LiftLoop';
 
 /**
  * PinePeak Mountain Resort — authored layout, traced from the trail-map
@@ -254,12 +260,13 @@ export const LIFTS: LiftLayout[] = [
 
 /**
  * Where a lift terminal stands (tools/blender/lift_station.py): its footprint
- * centre sits 7.7 m from the loading point, behind it (12 m to the bullwheel
- * hub, minus the hub's 4.3 m offset from the centre), on the centre line
- * between the two cables. The terrain bake flattens a pad under it and the
- * render side (pinepeakStations.ts) places the template on the same spot.
+ * centre sits this far from the loading point, behind it, on the centre line
+ * between the two cables — DERIVED from the placement contract in LiftLoop
+ * (hub ahead of the loading point, hub beyond the footprint centre), never a
+ * literal. The terrain bake flattens a pad under it and the render side
+ * (pinepeakStations.ts) places the template on the same spot.
  */
-export const STATION_CENTRE_BEHIND_LOAD_M = 7.7;
+export const STATION_CENTRE_BEHIND_LOAD_M = LIFT_HUB_AHEAD_M - LIFT_STATION_HUB_BACK_M;
 
 /**
  * The compacted pad under a terminal, template frame (Blender: x across, y
@@ -326,19 +333,52 @@ export function padSignedDistance(pad: StationPadBounds, bx: number, by: number)
   return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - pad.r;
 }
 
+/**
+ * Footprint centre (XZ) of ONE terminal: half a cable gap toward the return
+ * rope — the centre line between both cables — and
+ * `STATION_CENTRE_BEHIND_LOAD_M` beyond the loading point at the top /
+ * behind it at the bottom. The canonical placement primitive: the terrain
+ * bake pads (liftStationCentres below) and the render placement
+ * (pinepeakStations.liftStationPlacements) both build on it.
+ */
+export function liftStationCentre(
+  bottom: XZ,
+  top: XZ,
+  side: ReturnSide,
+  isTop: boolean,
+  cableGapM = LIFT_CABLE_GAP_M,
+): XZ {
+  const { ux, uz, lx, lz } = liftFrame(bottom, top, side);
+  const load = isTop ? top : bottom;
+  const k = isTop ? STATION_CENTRE_BEHIND_LOAD_M : -STATION_CENTRE_BEHIND_LOAD_M;
+  return {
+    x: load.x + lx * cableGapM * 0.5 + ux * k,
+    z: load.z + lz * cableGapM * 0.5 + uz * k,
+  };
+}
+
 export function liftStationCentres(
   lift: LiftLayout,
   cableGapM = LIFT_CABLE_GAP_M,
 ): { bottom: XZ; top: XZ } {
-  const { ux, uz, lx, lz } = liftFrame(lift.bottomStation, lift.topStation, lift.returnSide);
-  // Half a gap toward the return rope: the centre line between both cables.
-  const cx = lx * cableGapM * 0.5;
-  const cz = lz * cableGapM * 0.5;
-  const k = STATION_CENTRE_BEHIND_LOAD_M;
   return {
-    bottom: { x: lift.bottomStation.x + cx - ux * k, z: lift.bottomStation.z + cz - uz * k },
-    top: { x: lift.topStation.x + cx + ux * k, z: lift.topStation.z + cz + uz * k },
+    bottom: liftStationCentre(
+      lift.bottomStation,
+      lift.topStation,
+      lift.returnSide,
+      false,
+      cableGapM,
+    ),
+    top: liftStationCentre(lift.bottomStation, lift.topStation, lift.returnSide, true, cableGapM),
   };
+}
+
+/** A lift of the authored layout by id — throws on a typo instead of
+ *  returning undefined (a mistyped id is a layout bug, not a missing lift). */
+export function liftById(id: string): LiftLayout {
+  const lift = LIFTS.find((l) => l.id === id);
+  if (!lift) throw new Error(`pinepeakLayout: lift desconhecida "${id}"`);
+  return lift;
 }
 
 /** Boarding gate: a small zone on the up lane just before the loading point

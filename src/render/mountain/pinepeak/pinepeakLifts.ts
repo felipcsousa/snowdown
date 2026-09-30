@@ -6,7 +6,6 @@ import { towerIndicesAlong } from '../../../simulation/mountain/LiftPath';
 import {
   LIFT_CABLE_GAP_M,
   LiftLoop,
-  bullwheelAngle,
   type LoopSample,
 } from '../../../simulation/mountain/LiftLoop';
 import { arcToPhase, type DetachProfile } from '../../../simulation/mountain/detachProfile';
@@ -193,52 +192,14 @@ export class PinePeakLiftVisuals {
     const cx = leftX * CABLE_GAP_M * 0.5;
     const cz = leftZ * CABLE_GAP_M * 0.5;
     const headMatrices: THREE.Matrix4[] = [];
-    for (const idx of towerIdx) {
-      const p = pts[idx]!;
-      const tx = p.x + cx;
-      const tz = p.z + cz;
-      const ground = groundY(tx, tz);
-      if (library) {
-        // Authored head sits on the cables; the column runs up into it.
-        const colTop = p.y + TOWER_HEAD_TOP;
-        const colH = colTop - ground;
-        if (colH < 1) continue;
-        const column = new THREE.CylinderGeometry(0.34, 0.5, colH, 8);
-        put('steel', column, tx, ground + colH / 2, tz);
-        column.dispose();
-        const base = new THREE.CylinderGeometry(0.62, 0.62, 2.2, 8);
-        put('orange', base, tx, ground + 1.1, tz);
-        base.dispose();
-        const foot = new THREE.BoxGeometry(1.8, 0.6, 1.8);
-        put('concrete', foot, tx, ground + 0.2, tz);
-        foot.dispose();
-        // Service ladder on the downhill face of the column.
-        const railH = colH - 2.6;
-        if (railH > 1) {
-          const rungs: THREE.BufferGeometry[] = [];
-          for (const rx of [-0.2, 0.2]) {
-            const rail = new THREE.BoxGeometry(0.05, railH, 0.05);
-            rail.translate(rx, 2.4 + railH / 2, -0.62);
-            rungs.push(rail);
-          }
-          for (let y = 2.6; y < 2.4 + railH; y += 0.4) {
-            const rung = new THREE.BoxGeometry(0.42, 0.035, 0.035);
-            rung.translate(0, y, -0.62);
-            rungs.push(rung);
-          }
-          const ladder = mergeGeometries(rungs)!;
-          for (const g of rungs) g.dispose();
-          put('steel', ladder, tx, ground, tz);
-          ladder.dispose();
-        }
-        headMatrices.push(new THREE.Matrix4().compose(new THREE.Vector3(tx, p.y, tz), q, this.one));
-        continue;
-      }
-      const top = p.y + 0.5;
-      const height = top - ground;
-      if (height < 1) continue;
-      const column = new THREE.CylinderGeometry(0.34, 0.5, height, 8);
-      put('steel', column, tx, ground + height / 2, tz);
+    /** Trunk shared by both tower styles: steel column, orange base and
+     *  concrete foot. Returns the column height, or 0 when the tower would
+     *  be a stub (< 1 m of ground clearance). */
+    const towerTrunk = (tx: number, tz: number, ground: number, topY: number): number => {
+      const colH = topY - ground;
+      if (colH < 1) return 0;
+      const column = new THREE.CylinderGeometry(0.34, 0.5, colH, 8);
+      put('steel', column, tx, ground + colH / 2, tz);
       column.dispose();
       const base = new THREE.CylinderGeometry(0.62, 0.62, 2.2, 8);
       put('orange', base, tx, ground + 1.1, tz);
@@ -246,6 +207,43 @@ export class PinePeakLiftVisuals {
       const foot = new THREE.BoxGeometry(1.8, 0.6, 1.8);
       put('concrete', foot, tx, ground + 0.2, tz);
       foot.dispose();
+      return colH;
+    };
+    /** Service ladder on the downhill face of a `colH` tall trunk. */
+    const towerLadder = (tx: number, tz: number, ground: number, colH: number): void => {
+      const railH = colH - 2.6;
+      if (railH <= 1) return;
+      const rungs: THREE.BufferGeometry[] = [];
+      for (const rx of [-0.2, 0.2]) {
+        const rail = new THREE.BoxGeometry(0.05, railH, 0.05);
+        rail.translate(rx, 2.4 + railH / 2, -0.62);
+        rungs.push(rail);
+      }
+      for (let y = 2.6; y < 2.4 + railH; y += 0.4) {
+        const rung = new THREE.BoxGeometry(0.42, 0.035, 0.035);
+        rung.translate(0, y, -0.62);
+        rungs.push(rung);
+      }
+      const ladder = mergeGeometries(rungs)!;
+      for (const g of rungs) g.dispose();
+      put('steel', ladder, tx, ground, tz);
+      ladder.dispose();
+    };
+    for (const idx of towerIdx) {
+      const p = pts[idx]!;
+      const tx = p.x + cx;
+      const tz = p.z + cz;
+      const ground = groundY(tx, tz);
+      if (library) {
+        // Authored head sits on the cables; the column runs up into it.
+        const colH = towerTrunk(tx, tz, ground, p.y + TOWER_HEAD_TOP);
+        if (colH === 0) continue;
+        towerLadder(tx, tz, ground, colH);
+        headMatrices.push(new THREE.Matrix4().compose(new THREE.Vector3(tx, p.y, tz), q, this.one));
+        continue;
+      }
+      const top = p.y + 0.5;
+      if (towerTrunk(tx, tz, ground, top) === 0) continue;
       // Crossarm spanning both cables + sheave trains.
       const arm = new THREE.BoxGeometry(CABLE_GAP_M + 1.6, 0.34, 0.34);
       put('steel', arm, tx, top + 0.2, tz);
@@ -260,37 +258,14 @@ export class PinePeakLiftVisuals {
     }
 
     // --- stations ---
-    const placements = library?.station ? liftStationPlacements(lift, CABLE_GAP_M) : null;
-    for (const [station, isTop] of [
-      [first, false],
-      [last, true],
-    ] as const) {
-      const placement = placements?.[isTop ? 1 : 0];
-      const variant = library?.station
-        ? isTop
-          ? library.station.top
-          : library.station.base
-        : null;
-      if (variant && placement) {
-        // Authored terminal: it brings its own apron, piers, cabin and
-        // wheel well, and its hub sits at the rope's height at the loading
-        // point, so the rope into the wheel runs level. A lift whose return
-        // rope runs to the right gets the template mirrored across X.
-        const rq = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, placement.faceYaw, 0));
-        const scale = new THREE.Vector3(placement.mirror, 1, 1);
-        for (const mesh of bakeTemplate(variant.body, [
-          new THREE.Matrix4().compose(placement.root, rq, scale),
-        ])) {
-          this.group.add(mesh);
-          this.disposables.push(mesh.geometry);
-        }
-        const wheel = new THREE.Mesh(variant.wheel.geometry, variant.wheel.materials);
-        wheel.position.copy(placement.hub);
-        wheel.castShadow = true;
-        this.group.add(wheel);
-        this.bullwheels.push(wheel);
-        continue;
-      }
+    /** Legacy LIFT_TERMINAL / procedural housing for one station end — the
+     *  fallback when the authored station variants are missing: concrete
+     *  deck, four bullwheel legs, the head (authored terminal or procedural
+     *  housing boxes), the spinning wheel and the operator's hut. */
+    const mountStationFallback = (
+      station: { x: number; y: number; z: number },
+      isTop: boolean,
+    ): void => {
       const sx = station.x + cx;
       const sz = station.z + cz;
       const ground = groundY(sx, sz);
@@ -334,17 +309,17 @@ export class PinePeakLiftVisuals {
         this.group.add(wheel);
         this.bullwheels.push(wheel);
       }
-      const bodyGeo = new THREE.BoxGeometry(CABLE_GAP_M + 4, 2.4, 9);
-      const band = new THREE.BoxGeometry(CABLE_GAP_M + 4.1, 0.5, 9.1);
-      const cap = new THREE.BoxGeometry(CABLE_GAP_M + 4.6, 0.5, 9.6);
       if (!library) {
+        const bodyGeo = new THREE.BoxGeometry(CABLE_GAP_M + 4, 2.4, 9);
+        const band = new THREE.BoxGeometry(CABLE_GAP_M + 4.1, 0.5, 9.1);
+        const cap = new THREE.BoxGeometry(CABLE_GAP_M + 4.6, 0.5, 9.6);
         put('housing', bodyGeo, hx, hy + 1.2, hz);
         put('orange', band, hx, hy + 0.3, hz);
         put('snow', cap, hx, hy + 2.6, hz);
+        bodyGeo.dispose();
+        band.dispose();
+        cap.dispose();
       }
-      bodyGeo.dispose();
-      band.dispose();
-      cap.dispose();
       // Operator hut.
       const hut = new THREE.BoxGeometry(3.2, 2.8, 3.2);
       const hutX = sx + Math.cos(yaw) * 7.5;
@@ -354,6 +329,39 @@ export class PinePeakLiftVisuals {
       const hutRoof = new THREE.BoxGeometry(3.8, 0.35, 3.8);
       put('orange', hutRoof, hutX, groundY(hutX, hutZ) + 2.95, hutZ);
       hutRoof.dispose();
+    };
+    const placements = library?.station ? liftStationPlacements(lift, CABLE_GAP_M) : null;
+    for (const [station, isTop] of [
+      [first, false],
+      [last, true],
+    ] as const) {
+      const placement = placements?.[isTop ? 1 : 0];
+      const variant = library?.station
+        ? isTop
+          ? library.station.top
+          : library.station.base
+        : null;
+      if (variant && placement) {
+        // Authored terminal: it brings its own apron, piers, cabin and
+        // wheel well, and its hub sits at the rope's height at the loading
+        // point, so the rope into the wheel runs level. A lift whose return
+        // rope runs to the right gets the template mirrored across X.
+        const rq = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, placement.faceYaw, 0));
+        const scale = new THREE.Vector3(placement.mirror, 1, 1);
+        for (const mesh of bakeTemplate(variant.body, [
+          new THREE.Matrix4().compose(placement.root, rq, scale),
+        ])) {
+          this.group.add(mesh);
+          this.disposables.push(mesh.geometry);
+        }
+        const wheel = new THREE.Mesh(variant.wheel.geometry, variant.wheel.materials);
+        wheel.position.copy(placement.hub);
+        wheel.castShadow = true;
+        this.group.add(wheel);
+        this.bullwheels.push(wheel);
+        continue;
+      }
+      mountStationFallback(station, isTop);
     }
 
     // Rope round each bullwheel: level run-out to the hub, half circle
@@ -451,7 +459,7 @@ export class PinePeakLiftVisuals {
       if (d < -P / 2) d += P;
       if (d > P / 2) d -= P;
       this.wheelPhase += d;
-      const angle = bullwheelAngle(this.wheelPhase, this.lift.returnSide ?? 1);
+      const angle = this.loop.bullwheelAngle(this.wheelPhase);
       for (const wheel of this.bullwheels) wheel.rotation.y = angle;
     }
     this.lastPhase = phase;

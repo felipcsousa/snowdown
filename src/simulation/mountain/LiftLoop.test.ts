@@ -4,7 +4,6 @@ import {
   LIFT_CABLE_GAP_M,
   LIFT_HUB_AHEAD_M,
   LiftLoop,
-  bullwheelAngle,
   type LoopSample,
 } from './LiftLoop';
 import { arcToPhase, phaseToArc, detachSpeedFactor } from './detachProfile';
@@ -155,7 +154,7 @@ describe('LiftLoop', () => {
         const r = BULLWHEEL_RADIUS_M;
         const rim = { x: -f.lx * r, z: -f.lz * r };
         const dphase = 0.01;
-        const w = bullwheelAngle(dphase, side) - bullwheelAngle(0, side);
+        const w = loop.bullwheelAngle(dphase) - loop.bullwheelAngle(0);
         // three.js rotation.y = θ maps (x, z) → (x cosθ + z sinθ, −x sinθ + z cosθ).
         const moved = {
           x: rim.x * Math.cos(w) + rim.z * Math.sin(w),

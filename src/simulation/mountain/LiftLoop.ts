@@ -6,6 +6,14 @@ import { detachLoopProfile, DETACH_ZONE_M, type DetachProfile } from './detachPr
 export const LIFT_CABLE_GAP_M = 5.2;
 /** Loading/unloading point → bullwheel hub, along the line (m). */
 export const LIFT_HUB_AHEAD_M = 12;
+/**
+ * Bullwheel hub → the station template's footprint centre, along the nose
+ * axis (m) — the hub sits BEYOND the centre, toward the wheel (lift_station.py
+ * WHEEL_Y). The ONE home of the station-placement contract: the terrain pads
+ * (pinepeakLayout) and the render placement (pinepeakStations) both derive
+ * from this pair, never from their own literals.
+ */
+export const LIFT_STATION_HUB_BACK_M = 4.3;
 /** Rope radius at the bullwheel: the wheel spans both ropes. */
 export const BULLWHEEL_RADIUS_M = LIFT_CABLE_GAP_M / 2;
 
@@ -263,16 +271,17 @@ export class LiftLoop {
     out.yaw = Math.atan2(tx, -tz);
     return out;
   }
-}
 
-/**
- * Bullwheel rotation (about +Y, three.js convention) for `phase` metres of
- * rope travelled at line speed. Both wheels turn the SAME way, opposite to
- * the sign of a counter-clockwise (atan2) sweep: the rope wraps the hub from
- * the up side over the far point to the return side (top) — a rim point at
- * hub − l·r must move along +u, and three's rotation.y = θ carries (x, z) by
- * v = θ̇ · (z, −x).
- */
-export function bullwheelAngle(phase: number, side: ReturnSide = 1): number {
-  return (-phase / BULLWHEEL_RADIUS_M) * side;
+  /**
+   * Bullwheel rotation (about +Y, three.js convention) for `phase` metres of
+   * rope travelled at line speed. Both wheels turn the SAME way, opposite to
+   * the sign of a counter-clockwise (atan2) sweep: the rope wraps the hub from
+   * the up side over the far point to the return side (top) — a rim point at
+   * hub − l·r must move along +u, and three's rotation.y = θ carries (x, z) by
+   * v = θ̇ · (z, −x). A method, not a free function, so it always uses THIS
+   * loop's wheel radius and return side.
+   */
+  bullwheelAngle(phase: number): number {
+    return (-phase / this.radius) * this.side;
+  }
 }

@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import type { LiftDefinition } from '../../../simulation/mountain/MountainDefinition';
-import { liftFrame } from '../../../simulation/mountain/LiftLoop';
+import {
+  LIFT_HUB_AHEAD_M,
+  LIFT_STATION_HUB_BACK_M,
+} from '../../../simulation/mountain/LiftLoop';
+import { liftStationCentre } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import type { ObstacleColliderBuilder } from './pinepeakColliders';
 
 /**
@@ -35,10 +39,12 @@ export const STATION_CABLE_Z_M = 2.8;
  * thick, its own edge is bevelled).
  */
 export const STATION_LIFT_M = 0.06;
-/** Hub → root along the nose axis (−lift_station.WHEEL_Y), metres. */
-export const STATION_HUB_BACK_M = 4.3;
-/** Hub → loading point along the line (lift_station.LOAD_Y − WHEEL_Y). */
-export const STATION_LOAD_AHEAD_M = 12;
+/** Hub → root along the nose axis — the canonical contract lives in
+ *  LiftLoop (LIFT_STATION_HUB_BACK_M); this alias keeps the template-frame
+ *  name the colliders and tests read. */
+export const STATION_HUB_BACK_M = LIFT_STATION_HUB_BACK_M;
+/** Hub → loading point along the line — canonical (LiftLoop.LIFT_HUB_AHEAD_M). */
+export const STATION_LOAD_AHEAD_M = LIFT_HUB_AHEAD_M;
 
 export interface StationPlacement {
   isTop: boolean;
@@ -67,28 +73,27 @@ export function liftStationPlacements(
   const last = lift.path[lift.path.length - 1]!;
   const mirror = lift.returnSide ?? 1;
   const yaw = Math.atan2(last.x - first.x, last.z - first.z);
-  // Half a gap toward the return rope: the centre line between both cables.
-  const { lx, lz } = liftFrame(first, last, mirror);
-  const cx = lx * cableGapM * 0.5;
-  const cz = lz * cableGapM * 0.5;
   const place = (
     station: { x: number; y: number; z: number },
     isTop: boolean,
   ): StationPlacement => {
-    // The bullwheel sits BEHIND the loading point (beyond the top exit): the
-    // rider — and the chase camera — stay in open air.
-    const along = isTop ? STATION_LOAD_AHEAD_M : -STATION_LOAD_AHEAD_M;
     const faceYaw = isTop ? yaw : yaw + Math.PI;
-    const hub = new THREE.Vector3(
-      station.x + cx + Math.sin(yaw) * along,
-      station.y,
-      station.z + cz + Math.cos(yaw) * along,
-    );
-    // root = hub − R(faceYaw)·(0, CABLE_Z, HUB_BACK)
+    // The root IS the footprint centre: the same canonical placement the
+    // terrain bake flattens a pad under (liftStationCentre), on the ground
+    // under the loading point's rope height.
+    const centre = liftStationCentre(first, last, mirror, isTop, cableGapM);
     const root = new THREE.Vector3(
-      hub.x - Math.sin(faceYaw) * STATION_HUB_BACK_M,
-      hub.y - STATION_CABLE_Z_M + STATION_LIFT_M,
-      hub.z - Math.cos(faceYaw) * STATION_HUB_BACK_M,
+      centre.x,
+      station.y - STATION_CABLE_Z_M + STATION_LIFT_M,
+      centre.z,
+    );
+    // The bullwheel hub sits a wheel's run-out beyond the centre, toward the
+    // line, at the rope's height — the rider and the chase camera stay in
+    // open air beyond the loading point.
+    const hub = new THREE.Vector3(
+      root.x + Math.sin(faceYaw) * STATION_HUB_BACK_M,
+      station.y,
+      root.z + Math.cos(faceYaw) * STATION_HUB_BACK_M,
     );
     return {
       isTop,
