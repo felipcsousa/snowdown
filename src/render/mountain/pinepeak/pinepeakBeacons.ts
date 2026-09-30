@@ -114,6 +114,19 @@ export function placeBeacons(
     );
   });
 
+  // The anchor: ONE 30 m mast with a single big flag just behind the line —
+  // the landmark that still reads at 1.9 km (QA round 2: the 16 m line reads
+  // 6.6-7.2 px from the summit, a 30 m mast ~12.9). One flag, not a stack:
+  // the old "tower of blocks" was five flags piled up, not the 30 m height.
+  take(
+    'village-anchor',
+    { x: VILLAGE.x, z: VILLAGE.z + 24 },
+    plaza,
+    [VILLAGE_FIRE, VILLAGE_CAFE_EAST, VILLAGE_CAFE_WEST],
+    13,
+    { height: 30, flag: [5.5, 3.3], colors: [PLAZA_COLORS[0]!] },
+  );
+
   // Lift bases: two 12 m masts near the queue's far side, off the terrace.
   for (const lift of LIFTS) {
     const plan = liftLoadingPlan(lift);

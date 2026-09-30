@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type * as THREE from 'three';
 import { buildPinePeakMountain } from '../../../simulation/mountain/pinepeak/pinepeakMountain';
+import { gameplayGap } from './pinepeakEnclosure';
 import {
   buildBeacons,
   MAST_BOX,
@@ -76,6 +77,22 @@ describe('pinepeak beacons — the village plaza is a line of masts, not a tower
     if (village.length < 2) return;
     const xs = village.map((m) => m.x).sort((a, b) => a - b);
     expect(xs[xs.length - 1]! - xs[0]!).toBeGreaterThanOrEqual(30);
+  });
+
+  it('one 30 m anchor mast with a single big flag rises behind the line', () => {
+    // QA round 2: the 16 m line reads 6.6-7.2 px from the summit camera; a
+    // 30 m mast reads ~12.9 px — the landmark, without the old flag stack.
+    const anchor = masts.find((m) => m.zone === 'village-anchor');
+    expect(anchor, 'village-anchor mast missing').toBeDefined();
+    expect(anchor!.height).toBe(30);
+    expect(anchor!.flag).toEqual([5.5, 3.3]);
+    expect(anchor!.colors).toHaveLength(1);
+    // Behind the line = further up-slope (toward the summit, +z) than each
+    // 16 m line mast, and clear of the fire pit and terraces.
+    for (const m of village) expect(anchor!.z).toBeGreaterThan(m.z);
+    expect(
+      gameplayGap(mountain.terrain, mountain.definition.lifts, anchor!.x, anchor!.z),
+    ).toBeGreaterThan(7);
   });
 
   it('placement is deterministic', () => {
