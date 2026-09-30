@@ -334,6 +334,11 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
       h[row * cols + col] = baseHeight(CORE_BOUNDS.minX + col * cellSize, z);
     }
   }
+  // Snapshot of the analytic terrain, before any stamp moves it: padGullyMask
+  // reads the slope excess (stamped − natural) off these two grids. `live` is
+  // the same buffer the stamps below mutate, so it always reflects the final
+  // surface.
+  gullyGrids = { live: h, natural: h.slice(), cols, rows, cellSize, originX: CORE_BOUNDS.minX, originZ: CORE_BOUNDS.minZ };
 
   const sample = (x: number, z: number): number => terrainHeightAt(grid, x, z);
 
@@ -853,4 +858,48 @@ export function padBlend(x: number, z: number): number {
     blend = Math.max(blend, 1 - smoothstep(anchor.radius, anchor.radius + falloff, d));
   }
   return blend;
+}
+
+let gullyGrids: {
+  live: Float32Array;
+  natural: Float32Array;
+  cols: number;
+  rows: number;
+  cellSize: number;
+  originX: number;
+  originZ: number;
+} | null = null;
+
+const slopeDegAt = (
+  heights: Float32Array,
+  cols: number,
+  rows: number,
+  cellSize: number,
+  c: number,
+  r: number,
+): number => {
+  const at = (cc: number, rr: number): number =>
+    heights[Math.min(rows - 1, Math.max(0, rr)) * cols + Math.min(cols - 1, Math.max(0, cc))]!;
+  const dx = (at(c + 1, r) - at(c - 1, r)) / (2 * cellSize);
+  const dz = (at(c, r + 1) - at(c, r - 1)) / (2 * cellSize);
+  return (Math.acos(1 / Math.hypot(dx, 1, dz)) * 180) / Math.PI;
+};
+
+/**
+ * 1 where the baked surface is steeper than the analytic terrain ever was —
+ * a gully some stamp carved (pad falloff, lift pedestal, piste cut) — fading
+ * to 0 where today's slope is the natural one and rock tint is legitimate.
+ * Reads the excess in degrees between the baked grid and the pre-stamp
+ * snapshot taken in bakePinePeakTerrain (same stencil as the render mesh).
+ */
+export function padGullyMask(x: number, z: number): number {
+  if (!gullyGrids) return 0;
+  const { live, natural, cols, rows, cellSize, originX, originZ } = gullyGrids;
+  const c = Math.round((x - originX) / cellSize);
+  const r = Math.round((z - originZ) / cellSize);
+  if (c < 1 || r < 1 || c >= cols - 1 || r >= rows - 1) return 0;
+  const excess =
+    slopeDegAt(live, cols, rows, cellSize, c, r) -
+    slopeDegAt(natural, cols, rows, cellSize, c, r);
+  return smoothstep(4, 10, excess);
 }

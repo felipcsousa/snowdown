@@ -6,7 +6,7 @@ import {
   baseHeight,
   CELL_SIZE_M,
   coreSignedDistance,
-  padBlend,
+  padGullyMask,
 } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { fbm, smoothstep } from '../../../simulation/mountain/pinepeak/noise';
 import { LAKE, LAKE_Y } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
@@ -245,16 +245,16 @@ export function coreAlbedo(
   out: THREE.Color,
 ): THREE.Color {
   const n = fbm(x / 40, z / 40, 2, 5);
-  // The pads' falloff rings are artificial 40-45° gullies with no rock mesh
-  // behind them: the tint dies as the pad blend takes over (full snow from
-  // blend 0.5 down-ring), while natural steep terrain (blend 0) keeps its
-  // rock. Measured on the baked grid: the ring core (blend >= 0.5) reads
-  // pure snow; the outer fringe keeps a partial tint into the natural slope.
+  // Rock tint only where today's steepness is the terrain's own: a face the
+  // stamps carved steeper than the analytic ground (pad falloffs, lift
+  // pedestals, piste cuts) has no rock behind it and paints snow, while
+  // genuinely steep terrain keeps its tint. The suppression squares once the
+  // mask commits (>= 0.5 leaves <= 25 % tint even on a saturated rock window).
   const rockT =
     0.85 *
     smoothstep(36, 46, slopeDeg + n * 6) *
     (1 - Math.min(1, groom * 3)) *
-    (1 - smoothstep(0.3, 0.5, padBlend(x, z)));
+    (1 - padGullyMask(x, z)) ** 2;
   out.copy(SNOW).lerp(SNOW_SHADE, 0.5 + 0.5 * fbm(x / 120, z / 120, 2, 9));
   if (y < 420) out.lerp(FOREST_FLOOR, 0.25 * (1 - groom));
   out.lerp(n > 0 ? ROCK_WARM : ROCK, rockT);
