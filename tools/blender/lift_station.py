@@ -8,7 +8,11 @@ parent_to group (the BOARD_RACK shape):
   LIFT_STATION_<V>          empty on the ground at the footprint centre
   LIFT_STATION_<V>_shell    timber-and-steel terminal: gabled roof, trusses,
                             columns, glazed machine bay, drive house, hub
-                            pedestal, rope-catcher ring, nets, signs, lamps
+                            pedestal, rope-catcher ring, nets, sign brackets,
+                            lamps
+  LIFT_STATION_<V>_sign     the LOAD/UNLOAD board alone; ORIGIN = SIGN_PIVOT,
+                            the centre of the plate, so a mirrored station can
+                            counter-mirror this node and keep the text readable
   LIFT_STATION_<V>_wheel    the horizontal bullwheel alone; ORIGIN = its hub at
                             cable height, so the runtime can spin it about Z
   LIFT_STATION_<V>_ground   packed-snow pad, concrete deck, rubber mats, paint,
@@ -100,6 +104,16 @@ PLINTH_R = 1.05
 BEARING_R = 0.75
 
 DRIVE = dict(x=0.0, y=-10.60, w=6.40, d=2.90, h=3.40)  # behind the back wall
+
+# the LOAD/UNLOAD board on the front gable. It is the only modelled text in the
+# template, and the template is mirrored across X for a lift whose return rope
+# runs to the right of travel (pinepeakLifts.ts), which would read the letters
+# backwards. It therefore ships as its own object (sign(), below) with its
+# origin on SIGN_PIVOT, so the runtime can counter-mirror that one node about
+# the plate's own centre: the plate is symmetric about that point and does not
+# move on the facade, while the letters read the right way round.
+SIGN_W_BASE, SIGN_W_TOP = 3.2, 4.6  # plate width (before its 0.4 m border)
+SIGN_PIVOT = Vector((0.0, ROOF_Y[1] + 0.07, 6.30))  # centre of the plate
 
 # ---------------------------------------------------------------------------
 # materials: the library's, reused by name, plus a few station-only ones
@@ -362,8 +376,8 @@ def shell(b, v):
     top = v == "TOP"
     wood, wood_d = "STA_WOOD", "STA_WOOD_DARK"
     glass, lit = "LIFT_GLASS", "STA_GLASS_LIT"
-    dark, steel, galv, concrete, orange, snow_w = (
-        "LIFT_DARK", "LIFT_STEEL", "LIFT_HOUSING", "STA_CONCRETE", "LIFT_ORANGE", "LIFT_SNOW")
+    dark, steel, galv, concrete, orange = (
+        "LIFT_DARK", "LIFT_STEEL", "LIFT_HOUSING", "STA_CONCRETE", "LIFT_ORANGE")
     y0, y1 = ROOF_Y
     ym, yl = (y0 + y1) / 2, y1 - y0
     zr = Z_RIDGE
@@ -485,16 +499,10 @@ def shell(b, v):
         x, y = math.cos(a) * ring_r, WHEEL_Y + math.sin(a) * ring_r
         b.cyl(galv, (x, y, ring_z), (x, y, roof_under(x) - 0.02), 0.045, 5)
 
-    # --- signage -----------------------------------------------------------
-    text = "UNLOAD" if top else "LOAD"
-    bw_ = 4.6 if top else 3.2
-    zc = 6.30
-    yb = y1 - 0.02  # board back against the gable end
-    b.box(dark, (0, yb + 0.09, zc), (bw_ + 0.4, 0.14, 1.10))
-    b.box(orange, (0, yb + 0.17, zc + 0.44), (bw_ + 0.4, 0.04, 0.22))  # name-plate band
-    lettering(b, snow_w, text, 0, yb + 0.20, zc - 0.44, 0.10)
+    # --- signage: the board is sign()'s own object, only its stays are here --
+    w_ = (SIGN_W_TOP if top else SIGN_W_BASE) + 0.4
     for sx in (-1, 1):  # brackets back to the front truss
-        b.box(steel, (sx * (bw_ / 2 - 0.2), 5.62, 5.70), (0.10, 0.34, 0.10))
+        b.box(steel, (sx * (w_ / 2 - 0.2), 5.62, 5.70), (0.10, 0.34, 0.10))
     # lift-name plate on the back gable (blank plate + orange stripe: no textures)
     b.box(dark, (0, bw - 0.20, 6.55), (3.0, 0.08, 0.60))
     b.box(orange, (0, bw - 0.25, 6.55), (2.6, 0.03, 0.10))
@@ -508,6 +516,32 @@ def shell(b, v):
         b.cyl(steel, (lx, ly, 4.35), (lx + head_dx, ly, 4.55), 0.04, 5)
         b.box(lit, (lx + head_dx, ly, 4.50), (0.42, 0.22, 0.09))
         b.box(dark, (lx + head_dx, ly, 4.57), (0.46, 0.26, 0.05))
+
+
+# ---------------------------------------------------------------------------
+# the LOAD/UNLOAD board, as an object of its own
+# ---------------------------------------------------------------------------
+
+
+def sign(b, v):
+    """The board on the front gable: plate, orange band and raised letters.
+
+    Authored around its own ORIGIN (SIGN_PIVOT, the centre of the plate) rather
+    than in station coordinates, so the object's node IS the pivot and the
+    runtime can counter-mirror it about that one point. The plate is symmetric
+    about the pivot, so mirroring leaves it exactly where it is on the facade;
+    only the letters, which are not, change.
+
+    This is the only modelled text in the template, and the only thing in it
+    that reads wrong when the runtime mirrors the whole station across X for a
+    lift whose return rope runs to the right of travel (pinepeakLifts.ts).
+    """
+    top = v == "TOP"
+    text = "UNLOAD" if top else "LOAD"
+    w = (SIGN_W_TOP if top else SIGN_W_BASE) + 0.4
+    b.box("LIFT_DARK", (0.0, 0.0, 0.0), (w, 0.14, 1.10))
+    b.box("LIFT_ORANGE", (0.0, 0.08, 0.44), (w, 0.04, 0.22))  # name-plate band
+    lettering(b, "LIFT_SNOW", text, 0.0, 0.11, -0.44, 0.10)
 
 
 # ---------------------------------------------------------------------------
@@ -888,7 +922,8 @@ def build_variant(variant, mats=None, location=(0.0, 0.0, 0.0), include_chairs=F
     mats = mats or materials()
     pre = f"LIFT_STATION_{variant}"
     built = []
-    for suffix, fn in (("shell", shell), ("wheel", None), ("ground", ground), ("hut", hut), ("snow", snow)):
+    for suffix, fn in (("shell", shell), ("sign", sign), ("wheel", None), ("ground", ground),
+                       ("hut", hut), ("snow", snow)):
         b = Builder(mats)
         if suffix == "wheel":
             wheel(b)
@@ -897,6 +932,8 @@ def build_variant(variant, mats=None, location=(0.0, 0.0, 0.0), include_chairs=F
         ob = b.build(f"{pre}_{suffix}")
         if suffix == "wheel":
             ob.location = (0.0, WHEEL_Y, CABLE_Z)
+        elif suffix == "sign":
+            ob.location = SIGN_PIVOT  # the node's own pivot: the centre of the plate
         built.append(ob)
     bpy.context.view_layer.update()
     assert_clear(built)

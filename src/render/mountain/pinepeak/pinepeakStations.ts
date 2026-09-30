@@ -141,6 +141,17 @@ export const STATION_SOLIDS = {
 /** Hub, template frame (lift_station.WHEEL_Y). */
 export const STATION_HUB_Y = -STATION_HUB_BACK_M;
 
+/**
+ * Centre of the LOAD/UNLOAD plate, template frame, as glTF (x, y, −z) — the
+ * Blender literal lives in lift_station.SIGN_PIVOT. The board ships as a node
+ * of its own whose origin is this point, so a mirrored station can counter-
+ * mirror the sign about the plate's own centre: the plate is symmetric about
+ * that point and stays exactly where it is on the facade, while the letters,
+ * which are not, read the right way round. Above the roof line, so it has no
+ * collider (see STATION_SOLIDS).
+ */
+export const STATION_SIGN_PIVOT = [0, 6.3, -5.77] as const;
+
 /** Template (x across, y toward the line) → world XZ offset for a station. */
 function toWorld(st: StationPlacement, bx: number, by: number): [number, number] {
   // Mirror across X (return rope on the right), Blender (x, y) → glTF

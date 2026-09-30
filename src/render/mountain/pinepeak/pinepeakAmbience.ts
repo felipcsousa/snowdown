@@ -4,7 +4,13 @@ import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
 import { VILLAGE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import { SUN_UNIFORM } from '../../timeOfDay';
 import { BUILDING_TYPES, type BuildingType } from './pinepeakVillageTypes';
-import { chaletFloorH, plazaLampPositions, type VillageBuilding } from './pinepeakVillage';
+import {
+  chaletFloorH,
+  plazaLampPositions,
+  WINDOW_DAY_COLOR,
+  WINDOW_DUSK_COLOR,
+  type VillageBuilding,
+} from './pinepeakVillage';
 import type { PinePeakLibrary } from './pinepeakLibrary';
 import { buildAmbientProps, type AmbientPropVisuals } from './pinepeakAmbientProps';
 
@@ -44,8 +50,16 @@ const CHIMNEYS: Record<BuildingType, ReadonlyArray<readonly [number, number, num
 /** Share of chimneys that are lit (a village where every stack smokes reads as a factory). */
 const SMOKING_SHARE = 0.65;
 const PUFFS_PER_CHIMNEY = 5;
-/** Beyond this from the village centre the smoke is not drawn at all (m). */
-const SMOKE_VISIBLE_M = VILLAGE.radius + 520;
+/** Smoke puffs fade out by this camera distance (m) — see SMOKE_VERTEX. */
+const SMOKE_FADE_END_M = 420;
+/**
+ * Beyond this from the village centre the smoke is not drawn at all (m): the
+ * farthest chimney plus the fade end plus the ~8 m downwind drift. The fade is
+ * Euclidean, so past this every puff is already fully transparent.
+ */
+const SMOKE_VISIBLE_M = VILLAGE.radius + SMOKE_FADE_END_M + 15;
+/** Window lights read from further out than the smoke (m). */
+const LIGHTS_VISIBLE_M = VILLAGE.radius + 520;
 
 /** World positions of the chimney caps of the village (deterministic). */
 export function chimneyTops(village: readonly VillageBuilding[]): THREE.Vector3[] {
@@ -100,13 +114,14 @@ const SMOKE_VERTEX = /* glsl */ `
     p.x += sin(age * 5.0 + aSeed.z * 40.0) * 0.5 * age;
     p.z += cos(age * 4.0 + aSeed.x * 40.0) * 0.5 * age;
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    float dist = max(-mv.z, 1.0);
+    // Euclidean (not view depth) so the fade does not shift as the camera turns.
+    float dist = max(length(mv.xyz), 1.0);
     float size = mix(0.8, 4.2, sqrt(age)) * (0.8 + 0.4 * aSeed.z);
     gl_PointSize = min(size * uPx / dist, 160.0);
     gl_Position = projectionMatrix * mv;
     float fadeIn = smoothstep(0.0, 0.07, age);
     float fadeOut = 1.0 - smoothstep(0.4, 1.0, age);
-    float far = 1.0 - smoothstep(260.0, 420.0, dist);
+    float far = 1.0 - smoothstep(260.0, ${SMOKE_FADE_END_M.toFixed(1)}, dist);
     vAlpha = fadeIn * fadeOut * far * 0.5;
     vAge = age;
   }
@@ -281,9 +296,16 @@ function buildStringLights(groundY: (x: number, z: number) => number): StringLig
 // window glow
 // ---------------------------------------------------------------------------
 
-/** Emissive strength of the lit windows in full daylight / at golden hour. */
-const GLOW_DAY = 0.9;
-const GLOW_DUSK = 1.5;
+/**
+ * Emissive strength of the lit windows in full daylight / at golden hour. At
+ * noon a window is unlit glass — a dark pane catching the sky — so the day
+ * value is a whisper, not a lamp. The glass colour and roughness follow the
+ * same factor: dark and glassy in the sun, warm and soft at dusk.
+ */
+const GLOW_DAY = 0.04;
+const GLOW_DUSK = 1.85;
+const ROUGH_DAY = 0.16; // smooth enough to hold a little sky reflection
+const ROUGH_DUSK = 0.45;
 
 /** 0 in the high midday sun, 1 with the sun low (golden hour, early morning). */
 function duskFactor(): number {
@@ -337,10 +359,11 @@ export function buildAmbience(
     update(camera) {
       const now = performance.now() / 1000;
       camera.getWorldPosition(cam);
-      const nearVillage = Math.hypot(cam.x - VILLAGE.x, cam.z - VILLAGE.z) < SMOKE_VISIBLE_M;
-      smoke.points.visible = nearVillage;
-      lights.group.visible = nearVillage;
-      if (nearVillage) smoke.material.uniforms.uTime!.value = now % 3600;
+      const villageDist = Math.hypot(cam.x - VILLAGE.x, cam.z - VILLAGE.z);
+      const smokeOn = villageDist < SMOKE_VISIBLE_M;
+      smoke.points.visible = smokeOn;
+      lights.group.visible = villageDist < LIGHTS_VISIBLE_M;
+      if (smokeOn) smoke.material.uniforms.uTime!.value = now % 3600;
       props?.update(camera, now);
       // Windows glow harder as the sun drops (golden hour / morning presets).
       if (windows) {
@@ -348,6 +371,8 @@ export function buildAmbience(
         if (Math.abs(dusk - lastGlow) > 0.005) {
           lastGlow = dusk;
           windows.emissiveIntensity = THREE.MathUtils.lerp(GLOW_DAY, GLOW_DUSK, dusk);
+          windows.color.lerpColors(WINDOW_DAY_COLOR, WINDOW_DUSK_COLOR, dusk);
+          windows.roughness = THREE.MathUtils.lerp(ROUGH_DAY, ROUGH_DUSK, dusk);
           // The smoke catches the low sun's warmth too.
           (smoke.material.uniforms.uTint!.value as THREE.Color).setRGB(
             1,

@@ -1,7 +1,7 @@
 import type { PinePeakMountain } from '../../../simulation/mountain/pinepeak/pinepeakMountain';
 import type { PisteProfile } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { pisteFrameAt } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
-import { SHOULDER_RUN, jumpTailM } from '../../../simulation/mountain/pinepeak/pinepeakFeatures';
+import { jumpTailM, shoulderRun } from '../../../simulation/mountain/pinepeak/pinepeakFeatures';
 import { PISTES, VILLAGE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import type {
   KickerDefinition,
@@ -133,7 +133,7 @@ function kickerProps(
     const c = profile.samples[nearestSample(profile, k.origin.x, k.origin.z)]!;
     inner = Math.sign((c.x - k.origin.x) * nx + (c.z - k.origin.z) * nz) || 1;
   }
-  const shoulder = Math.max(k.height, k.deckHeight) * SHOULDER_RUN;
+  const shoulder = shoulderRun(Math.max(k.height, k.deckHeight));
   const color = SIZE_COLOR[k.size];
   const yaw = faceUphill(k.dirX, k.dirZ);
   // Size sign on the OUTER side, far enough out to read and set speed.

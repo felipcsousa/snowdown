@@ -169,12 +169,22 @@ function dye(
   out.push(flat);
 }
 
+/** Distance along the jump's own axis, from its foot. */
+function travel(k: Kicker, x: number, z: number): number {
+  return (x - k.origin.x) * k.dirX + (z - k.origin.z) * k.dirZ;
+}
+
 /**
  * Park jumps, readable from the approach at speed: the shaped snow solid
- * (top bright, shoulders in blue shade so the silhouette survives white on
- * white), blue dye on the lip and the ramp/deck edges, an orange knuckle
- * line, the sweet spot framed by dashed blue bars and edge dots, and blue
- * chevrons down the approach. Same mesh as the collider (kickerMesh).
+ * (same mesh as the collider, `kickerMesh`), piled-snow shoulders carried out
+ * and down so the jump reads as shaped snow and not a box, a top that fades
+ * along the travel so the ramp's pitch is legible, a high-contrast band on the
+ * lip only, a thin orange knuckle line, dashed bars at the sweet spot and
+ * chevrons down the approach.
+ *
+ * The collision profile is `kickerMesh` and its ridable top is unchanged since
+ * 358541c: the banks are that same mesh's own sides (what you see is what you
+ * hit), seated on the piste — everything here is vertex colours on it.
  */
 export function buildKickers(
   kickers: readonly Kicker[],
@@ -185,9 +195,17 @@ export function buildKickers(
   const snowParts: THREE.BufferGeometry[] = [];
   const blue: THREE.BufferGeometry[] = [];
   const orange: THREE.BufferGeometry[] = [];
-  const top = new THREE.Color(0xf8fbff);
-  const shade = new THREE.Color(0xd3e0f1);
+  // Top: bright at the lip, cooling down the landing so the pitch reads. The
+  // banks run a step cooler still — a light blue-white, never the saturated
+  // blue of 08b — with the toe darkest, which is what separates the
+  // silhouette from the piste behind it.
+  const topLip = new THREE.Color(0xffffff);
+  const top = new THREE.Color(0xeef4fc);
+  const topTail = new THREE.Color(0xdde8f7);
+  const sideCrest = new THREE.Color(0xd4e0ef);
+  const sideToe = new THREE.Color(0xc4d3e9);
   for (const k of kickers) {
+    const knuckle = k.length + k.deckLength;
     const mesh = kickerMesh(k, heightAt);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
@@ -195,26 +213,50 @@ export function buildKickers(
     const flat = g.toNonIndexed();
     g.dispose();
     flat.computeVertexNormals();
-    // Top surface first (surfaceCount indices), then the shoulders.
-    const colors = new Float32Array(flat.getAttribute('position').count * 3);
-    for (let i = 0; i < colors.length / 3; i++) {
-      const c = i < mesh.surfaceCount ? top : shade;
+    // Top surface first (surfaceCount indices), then the chamfer, then the toe.
+    const position = flat.getAttribute('position');
+    const colors = new Float32Array(position.count * 3);
+    const run = k.length + k.deckLength + k.landingLength;
+    const toeStart = position.count - mesh.toeCount;
+    for (let i = 0; i < position.count; i++) {
+      const t = travel(k, position.getX(i), position.getZ(i));
+      const u = THREE.MathUtils.clamp(t / Math.max(1, run), 0, 1);
+      // a soft lift right at the lip, then a steady fade down the landing
+      const lip = Math.exp(-((t - k.length) ** 2) / 2.2);
+      let c: THREE.Color;
+      if (i < mesh.surfaceCount) {
+        c = new THREE.Color().lerpColors(top, topTail, u).lerp(topLip, 0.65 * lip);
+        // fake AO: the knuckle and the foot of the landing are the two creases
+        // the eye reads as the jump's curve, so they get their own darkening
+        c.multiplyScalar(1 - 0.26 * Math.exp(-((t - knuckle) ** 2) / 1.4));
+        c.multiplyScalar(1 - 0.18 * Math.exp(-((t - (k.length + k.deckLength + k.landingLength)) ** 2) / 3.0));
+      } else if (i < toeStart) {
+        // the chamfer: a clear step darker than the top, which is what makes
+        // the side read as a face and not as more top
+        c = new THREE.Color().lerpColors(sideCrest, sideToe, u);
+      } else {
+        // the toe, easing into the piste
+        c = new THREE.Color(sideToe);
+      }
       colors.set([c.r, c.g, c.b], i * 3);
     }
     flat.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     snowParts.push(flat);
 
     const half = k.width / 2;
-    const knuckle = k.length + k.deckLength;
-    // Lip line + ramp and deck edges (blue).
-    dye(k, heightAt, k.length - 0.45, k.length - 0.05, -half + 0.2, half - 0.2, blue);
+    // Lip: one high-contrast band on the edge itself, 25 cm. The old deck-side
+    // line that cut the table in half is gone, but the EDGE filetes stay —
+    // they are what tells you where the table ends and the landing begins.
+    dye(k, heightAt, k.length - 0.3, k.length - 0.05, -half + 0.15, half - 0.15, blue);
     for (const side of [-1, 1]) {
       const c = side * (half - 0.45);
-      dye(k, heightAt, 0.3, k.length - 0.5, c - 0.14, c + 0.14, blue);
-      dye(k, heightAt, k.length + 0.9, knuckle - 0.6, c - 0.14, c + 0.14, blue);
+      dye(k, heightAt, 0.3, k.length - 0.5, c - 0.1, c + 0.1, blue);
+      // thin filete down the edge of the table and the landing
+      dye(k, heightAt, k.length + 0.7, knuckle - 0.3, c - 0.08, c + 0.08, blue);
+      dye(k, heightAt, knuckle + 0.5, knuckle + 3.0, c - 0.08, c + 0.08, blue);
     }
-    // Knuckle (orange): the edge you must clear.
-    dye(k, heightAt, knuckle - 0.25, knuckle + 0.25, -half, half, orange);
+    // Knuckle (orange): the edge you must clear, a thin line.
+    dye(k, heightAt, knuckle - 0.12, knuckle + 0.12, -half, half, orange);
     // Sweet spot: dashed bars at both ends + dots down its sides.
     for (const along of [k.sweetFromM, k.sweetToM]) {
       for (let c = -half; c < half - 0.5; c += 1.7) {
@@ -250,6 +292,10 @@ export function buildKickers(
     vertexColors: true,
     roughness: 0.72,
     flatShading: true,
+    // FrontSide, and honest: the bank winding is mirrored per side and proven
+    // triangle-by-triangle in pinepeakKickerSides.test.ts (normals ny > 0,
+    // pointing away from the axis) — the 08b DoubleSide covered a winding bug
+    // and let the below-snow skirt read as a blue trench.
   });
   const blueMat = new THREE.MeshStandardMaterial({
     color: 0x2f7dff,

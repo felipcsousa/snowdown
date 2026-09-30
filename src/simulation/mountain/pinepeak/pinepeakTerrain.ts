@@ -63,6 +63,9 @@ export interface PinePeakTerrain {
   /** Unit fall-line direction of the nearest groomed corridor (corduroy). */
   groomDirX: Float32Array;
   groomDirZ: Float32Array;
+  /** Signed lateral offset (m) to that corridor's centre line — the
+   *  corduroy stripe phase (see groomPhase comment at the bake). */
+  groomPhase: Float32Array;
   /** 0..1 — 1 = keep clear of trees/rocks (corridors + shoulders). */
   clearing: Float32Array;
   anchorY: Record<AnchorId, number>;
@@ -334,6 +337,11 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
       h[row * cols + col] = baseHeight(CORE_BOUNDS.minX + col * cellSize, z);
     }
   }
+  // Snapshot of the analytic terrain, before any stamp moves it: padGullyMask
+  // reads the slope excess (stamped − natural) off these two grids. `live` is
+  // the same buffer the stamps below mutate, so it always reflects the final
+  // surface.
+  gullyGrids = { live: h, natural: h.slice(), cols, rows, cellSize, originX: CORE_BOUNDS.minX, originZ: CORE_BOUNDS.minZ };
 
   const sample = (x: number, z: number): number => terrainHeightAt(grid, x, z);
 
@@ -435,6 +443,11 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
   const groom = new Float32Array(count);
   const groomDirX = new Float32Array(count);
   const groomDirZ = new Float32Array(count).fill(-1);
+  /** Signed lateral distance (m) to the winning corridor's centre line: the
+   *  corduroy stripe phase, baked per vertex so the shader never anchors it
+   *  to the world origin (there the interpolated direction's rotation slides
+   *  the phase by whole stripes and chevrons the pattern). */
+  const groomPhase = new Float32Array(count);
   const clearing = new Float32Array(count);
   const bestD = new Float32Array(count);
   const bestIdx = new Int32Array(count);
@@ -492,9 +505,14 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
         groom[k] = g;
         const a = corridor.samples[Math.max(0, i - 2)]!;
         const b = corridor.samples[Math.min(n - 1, i + 2)]!;
+        const s = corridor.samples[i]!;
         const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
         groomDirX[k] = (b.x - a.x) / len;
         groomDirZ[k] = (b.z - a.z) / len;
+        // Signed lateral offset from the corridor's centre line at the
+        // winning sample — the stripe phase itself (see groomPhase).
+        groomPhase[k] =
+          ((cx - s.x) * (b.z - a.z) - (cz - s.z) * (b.x - a.x)) / len;
         if (corridor.pisteIndex >= 0 && g > 0.5) grid.groomed[k] = corridor.pisteIndex + 1;
       }
       const clear = 1 - smoothstep(corridor.halfWidth + 5, corridor.halfWidth + 12, d);
@@ -562,11 +580,12 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
       }
     }
   };
-  const groomTo = (k: number, g: number, dx: number, dz: number): void => {
+  const groomTo = (k: number, g: number, dx: number, dz: number, phase: number): void => {
     if (g > groom[k]!) {
       groom[k] = g;
       groomDirX[k] = dx;
       groomDirZ[k] = dz;
+      groomPhase[k] = phase;
     }
   };
   for (const lift of LIFTS) {
@@ -606,7 +625,13 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
           h[k] = mix(h[k]!, padY, 1 - smoothstep(0, STATION_PAD_FALLOFF_M, sd));
           // Groom: the pad and a soft, wobbling margin, corduroy along the line.
           const wobble = noise2(x * 0.06, z * 0.06, 41) * 7;
-          groomTo(k, 1 - smoothstep(-2, STATION_GROOM_FADE_M + wobble, sd), frame.ay.x, frame.ay.z);
+          groomTo(
+            k,
+            1 - smoothstep(-2, STATION_GROOM_FADE_M + wobble, sd),
+            frame.ay.x,
+            frame.ay.z,
+            local.y,
+          );
           const clear = 1 - smoothstep(4, 14, sd);
           if (clear > clearing[k]!) clearing[k] = clear;
         },
@@ -637,6 +662,7 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
           lateral * (1 - smoothstep(QUEUE_LANE.length * 0.6, QUEUE_LANE.length, t)),
           load.out.x,
           load.out.z,
+          w,
         );
         clearing[k] = Math.max(clearing[k]!, lateral);
       },
@@ -662,7 +688,7 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
         // Eased start (flat on the apron), then a steady grade.
         const drop = t < ease ? (slope * t * t) / (2 * ease) : slope * (t - ease / 2);
         h[k] = mix(h[k]!, rampY - drop, wgt);
-        groomTo(k, lateral * (1 - smoothstep(length * 0.7, length, t)), un.heading.x, un.heading.z);
+        groomTo(k, lateral * (1 - smoothstep(length * 0.7, length, t)), un.heading.x, un.heading.z, w);
         clearing[k] = Math.max(clearing[k]!, lateral);
       },
     );
@@ -673,6 +699,7 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
     groom,
     groomDirX,
     groomDirZ,
+    groomPhase,
     clearing,
     anchorY,
     pisteProfiles,
@@ -835,4 +862,66 @@ function stampDisc(
       grid.heights[k] = mix(grid.heights[k]!, y, w);
     }
   }
+}
+
+/**
+ * How much of the surface at (x, z) is pad blend: 1 on a fixedY pad, fading
+ * through its falloff ring to 0 on natural terrain — the same weights
+ * stampDisc stamps the heights with. Steep faces inside this mask are the
+ * platforms' artificial gullies, not rock (the render side paints rock only
+ * where this is 0).
+ */
+export function padBlend(x: number, z: number): number {
+  let blend = 0;
+  for (const anchor of ANCHORS) {
+    if (anchor.fixedY === null) continue;
+    const falloff = anchor.falloff ?? 45;
+    const d = Math.hypot(x - anchor.x, z - anchor.z);
+    blend = Math.max(blend, 1 - smoothstep(anchor.radius, anchor.radius + falloff, d));
+  }
+  return blend;
+}
+
+let gullyGrids: {
+  live: Float32Array;
+  natural: Float32Array;
+  cols: number;
+  rows: number;
+  cellSize: number;
+  originX: number;
+  originZ: number;
+} | null = null;
+
+const slopeDegAt = (
+  heights: Float32Array,
+  cols: number,
+  rows: number,
+  cellSize: number,
+  c: number,
+  r: number,
+): number => {
+  const at = (cc: number, rr: number): number =>
+    heights[Math.min(rows - 1, Math.max(0, rr)) * cols + Math.min(cols - 1, Math.max(0, cc))]!;
+  const dx = (at(c + 1, r) - at(c - 1, r)) / (2 * cellSize);
+  const dz = (at(c, r + 1) - at(c, r - 1)) / (2 * cellSize);
+  return (Math.acos(1 / Math.hypot(dx, 1, dz)) * 180) / Math.PI;
+};
+
+/**
+ * 1 where the baked surface is steeper than the analytic terrain ever was —
+ * a gully some stamp carved (pad falloff, lift pedestal, piste cut) — fading
+ * to 0 where today's slope is the natural one and rock tint is legitimate.
+ * Reads the excess in degrees between the baked grid and the pre-stamp
+ * snapshot taken in bakePinePeakTerrain (same stencil as the render mesh).
+ */
+export function padGullyMask(x: number, z: number): number {
+  if (!gullyGrids) return 0;
+  const { live, natural, cols, rows, cellSize, originX, originZ } = gullyGrids;
+  const c = Math.round((x - originX) / cellSize);
+  const r = Math.round((z - originZ) / cellSize);
+  if (c < 1 || r < 1 || c >= cols - 1 || r >= rows - 1) return 0;
+  const excess =
+    slopeDegAt(live, cols, rows, cellSize, c, r) -
+    slopeDegAt(natural, cols, rows, cellSize, c, r);
+  return smoothstep(4, 10, excess);
 }

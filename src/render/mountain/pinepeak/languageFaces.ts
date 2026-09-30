@@ -3,6 +3,7 @@ import { difficultyCss } from '../../difficultyPalette';
 import { formatSec } from '../../../simulation/format';
 import type { PisteDifficulty } from '../../../simulation/mountain/MountainDefinition';
 import { SIZE_COLOR, type FaceContent } from './mountainLanguage';
+import { mirrorSafeBackface } from '../mirrorSafeBackface';
 
 /**
  * Canvas faces for the mountain-language props (P21). One visual system:
@@ -420,6 +421,8 @@ export class FaceMaterial {
       emissiveMap: this.texture,
       emissiveIntensity: 0.18,
     });
+    // From behind, the back of a canvas face shows the text backwards.
+    mirrorSafeBackface(this.material);
     this.paint(bestSec);
   }
 

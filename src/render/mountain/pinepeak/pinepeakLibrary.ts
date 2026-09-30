@@ -39,15 +39,36 @@ export interface BoardRackTemplate {
 }
 
 /**
+ * The LOAD/UNLOAD board of a terminal, kept OUT of the body's draw calls: one
+ * geometry per piece, each tagged with the index of the body material it
+ * belongs to. The board needs its own matrix (a mirrored station counter-mirrors
+ * it about the plate's pivot), but once baked it merges back into the body's own
+ * material groups, so a station costs exactly the draw calls it cost before the
+ * board became a node of its own. The materials are the body's own INSTANCES, so
+ * the merge is exact; a material the body lacks falls back to its closest colour.
+ */
+export interface StationSign {
+  /** `body.materials` index for each geometry. */
+  slots: number[];
+  geometries: THREE.BufferGeometry[];
+}
+
+/**
  * Chairlift terminal (tools/blender/lift_station.py): one static body (volume,
- * piers, apron, hut, roof snow — merged, one group per material) plus the
- * bullwheel, whose origin is its hub so the runtime can spin it in place.
- * The body's origin is on the ground at the footprint centre; the hub sits
- * at (0, 2.8, +4.3) from it (see pinepeakStations.ts).
+ * piers, apron, hut, roof snow — merged, one group per material) and the
+ * bullwheel, whose origin is its hub so the runtime can spin it in place. The
+ * LOAD/UNLOAD board ships as a third node (its origin is the centre of the
+ * plate, so a mirrored station can counter-mirror it on its own) but rides in
+ * the body's draw calls as `sign`. The body's origin is on the ground at the
+ * footprint centre; the hub sits at (0, 2.8, +4.3) from it and the board's
+ * pivot at (0, 6.3, −5.77) (see pinepeakStations.ts).
  */
 export interface StationTemplate {
   body: MeshTemplate;
   wheel: MeshTemplate;
+  /** The LOAD/UNLOAD board (null with an older library GLB, which merges it
+   *  into the body — that board is then mirrored along with everything else). */
+  sign: StationSign | null;
 }
 
 /**
@@ -201,20 +222,55 @@ export function extractPinePeakLibrary(
   const terminal = meshTemplate(root, 'LIFT_TERMINAL');
   const bullwheel = meshTemplate(root, 'LIFT_BULLWHEEL');
   // Terminal and groomer are groups of meshes under a root empty; the station
-  // wheel stays a template of its own (its origin is the hub).
-  const stationOf = (prefix: string): StationTemplate | null =>
-    root.getObjectByName(`${prefix}_shell`)
-      ? {
-          body: meshTemplate(
-            root,
-            `${prefix}_shell`,
-            `${prefix}_ground`,
-            `${prefix}_hut`,
-            `${prefix}_snow`,
-          ),
-          wheel: meshTemplate(root, `${prefix}_wheel`),
+  // wheel stays a template of its own (its origin is the hub) and the sign stays
+  // a node of its own (its origin is the centre of the plate) but rides in the
+  // body's material groups, so it costs no draw call of its own.
+  /**
+   * The body material a sign piece joins: the same material by name, or — if the
+   * body has none — the closest colour it does have. Returns −1 when the body
+   * carries no material at all, which cannot happen for a terminal.
+   */
+  const signSlot = (body: MeshTemplate, material: THREE.Material): number => {
+    const byName = body.materials.findIndex((m) => m.name === material.name);
+    if (byName >= 0) return byName;
+    const from = (material as THREE.MeshStandardMaterial).color;
+    if (!from) return -1;
+    let best = -1;
+    let bestD = Number.POSITIVE_INFINITY;
+    body.materials.forEach((m, i) => {
+      const to = (m as THREE.MeshStandardMaterial).color;
+      if (!to) return;
+      const d = (from.r - to.r) ** 2 + (from.g - to.g) ** 2 + (from.b - to.b) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    });
+    return best;
+  };
+  const stationOf = (prefix: string): StationTemplate | null => {
+    if (!root.getObjectByName(`${prefix}_shell`)) return null;
+    const body = meshTemplate(root, `${prefix}_shell`, `${prefix}_ground`, `${prefix}_hut`, `${prefix}_snow`);
+    let sign: StationSign | null = null;
+    if (root.getObjectByName(`${prefix}_sign`)) {
+      sign = { slots: [], geometries: [] };
+      for (const { material, geometry } of collect(root, `${prefix}_sign`)) {
+        const slot = signSlot(body, material);
+        if (slot < 0) {
+          geometry.dispose();
+          continue;
         }
-      : null;
+        const g = geometry.index ? geometry.toNonIndexed() : geometry;
+        if (g !== geometry) geometry.dispose();
+        for (const key of Object.keys(g.attributes)) {
+          if (key !== 'position' && key !== 'normal') g.deleteAttribute(key);
+        }
+        sign.slots.push(slot);
+        sign.geometries.push(g);
+      }
+    }
+    return { body, wheel: meshTemplate(root, `${prefix}_wheel`), sign };
+  };
   const stationBase = stationOf('LIFT_STATION_BASE');
   const stationTop = stationOf('LIFT_STATION_TOP');
   // Older GLBs: one shared LIFT_STATION (built once, shared by both ends).
@@ -273,7 +329,11 @@ export function extractPinePeakLibrary(
       const templates = [chair, towerHead, terminal, bullwheel];
       if (station) {
         // base/top may be the same shared template: dispose each once.
-        for (const st of new Set([station.base, station.top])) templates.push(st.body, st.wheel);
+        for (const st of new Set([station.base, station.top])) {
+          templates.push(st.body, st.wheel);
+          // the sign shares the body's materials, so only its geometry is ours
+          for (const g of st.sign?.geometries ?? []) g.dispose();
+        }
       }
       if (snowcat) templates.push(snowcat);
       for (const t of templates) {
@@ -306,12 +366,31 @@ function flipWinding(geometry: THREE.BufferGeometry): void {
 }
 
 /**
+ * A piece of geometry that joins a template's material groups at bake time
+ * rather than living in the template: the station's LOAD/UNLOAD board, which
+ * needs its own matrix (a mirrored station counter-mirrors it about the
+ * plate's pivot) but must not cost a draw call of its own.
+ */
+export interface TemplateExtra {
+  /** Index into `template.materials` — i.e. the group it merges into. */
+  materialIndex: number;
+  /** Non-indexed, position + normal only, so it merges with the baked slices. */
+  geometry: THREE.BufferGeometry;
+  matrix: THREE.Matrix4;
+}
+
+/**
  * Bakes one multi-material template at many transforms into one static mesh
  * per material (towers along a line: a handful of draw calls per lift).
+ *
+ * `extras` ride along in the groups they name, each at its own matrix: the
+ * mesh count stays one per material, so folding a piece in here is free where
+ * baking it as a template of its own would have cost a draw call.
  */
 export function bakeTemplate(
   template: MeshTemplate,
   matrices: readonly THREE.Matrix4[],
+  extras: readonly TemplateExtra[] = [],
 ): THREE.Mesh[] {
   const { geometry, materials } = template;
   const out: THREE.Mesh[] = [];
@@ -324,7 +403,7 @@ export function bakeTemplate(
     const pieces: THREE.BufferGeometry[] = [];
     const slice = new THREE.BufferGeometry();
     for (const key of ['position', 'normal'] as const) {
-      const attr = geometry.getAttribute(key) as THREE.BufferAttribute;
+      const attr = geometry.attributes[key] as THREE.BufferAttribute;
       const arr = attr.array.slice(group.start * 3, (group.start + group.count) * 3);
       slice.setAttribute(key, new THREE.BufferAttribute(arr, 3));
     }
@@ -336,6 +415,12 @@ export function bakeTemplate(
       pieces.push(piece);
     }
     slice.dispose();
+    for (const extra of extras) {
+      if (extra.materialIndex !== (group.materialIndex ?? 0)) continue;
+      const piece = extra.geometry.clone().applyMatrix4(extra.matrix);
+      if (extra.matrix.determinant() < 0) flipWinding(piece);
+      pieces.push(piece);
+    }
     const merged = mergeGeometries(pieces)!;
     for (const p of pieces) p.dispose();
     const mesh = new THREE.Mesh(merged, materials[group.materialIndex ?? 0]!);

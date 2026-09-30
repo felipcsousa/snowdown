@@ -61,6 +61,33 @@ const GradeShader = {
   `,
 };
 
+// Output dither: ±0.5/255 of deterministic per-pixel noise in display space
+// breaks up the 8-bit banding of the sky/snow gradients (no temporal term,
+// so nothing flickers; symmetric around zero, so mean colour is unchanged).
+const DitherShader = {
+  name: 'SnowdownDither',
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    void main() {
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+      c += (n - 0.5) * (1.0 / 255.0);
+      gl_FragColor = vec4(c, 1.0);
+    }
+  `,
+};
+
 /** Radial blur strength (UV fraction) by speed (km/h). */
 export function radialBlurForSpeed(speedKmh: number): number {
   const t = Math.min(1, Math.max(0, (speedKmh - 40) / 60));
@@ -72,6 +99,7 @@ export class PostFX {
   private readonly renderPass: RenderPass;
   private readonly bloom: UnrealBloomPass;
   private readonly grade: ShaderPass;
+  private readonly dither: ShaderPass;
   private blur = 0;
 
   constructor(
@@ -95,6 +123,8 @@ export class PostFX {
     this.grade = new ShaderPass(GradeShader);
     this.composer.addPass(this.grade);
     this.composer.addPass(new OutputPass());
+    this.dither = new ShaderPass(DitherShader);
+    this.composer.addPass(this.dither);
   }
 
   setSize(width: number, height: number, pixelRatio: number): void {
@@ -115,5 +145,6 @@ export class PostFX {
     this.composer.dispose();
     this.bloom.dispose();
     this.grade.dispose();
+    this.dither.dispose();
   }
 }

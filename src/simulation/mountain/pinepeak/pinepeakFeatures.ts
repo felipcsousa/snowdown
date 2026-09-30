@@ -11,6 +11,7 @@ import {
   type KickerSize,
 } from '../MountainDefinition';
 import { kickerStation } from '../parkGeometry';
+import { hash01 } from './noise';
 
 export type { KickerSize } from '../MountainDefinition';
 
@@ -423,7 +424,7 @@ export function placeKickers(terrain: PinePeakTerrain): Kicker[] {
     const dims = KICKER_DIMS[layout.size];
     // Its own lane: the inner shoulder's foot stays ≥ PARK_LANE_CLEAR_M off
     // the centreline — the through-line past a jump is always open.
-    const inner = PARK_LANE_CLEAR_M + (dims.width / 2) * 1.15 + dims.height * SHOULDER_RUN;
+    const inner = PARK_LANE_CLEAR_M + (dims.width / 2) * 1.15 + shoulderRun(dims.height);
     const side = Math.sign(layout.side) || 1;
     let off = side * Math.max(Math.abs(layout.side) * profile.halfWidth, inner);
     // The piste may bend under a long jump: push it out until the whole
@@ -497,20 +498,36 @@ export function placeKickers(terrain: PinePeakTerrain): Kicker[] {
 
 /** Horizontal run of a shoulder per metre of height (≈35° side slopes). */
 export const SHOULDER_RUN = 1.4;
+//* Floor and toe of the banked side, so the landing banks too instead of
+// standing as a wall. Part of the collider, not decoration. */
+const SHOULDER_MIN_RUN_M = 1.3;
+const TOE_RUN_M = 1.1;
+/** Lateral run beyond the half-width for a surface `surface` metres up —
+ *  the bank plus the toe. Anything that has to stay clear of a jump (park
+ *  lane, rope lines, snowbanks) uses this, so it follows the mesh. */
+export function shoulderRun(surface: number): number {
+  return Math.max(SHOULDER_RUN * surface, SHOULDER_MIN_RUN_M) + TOE_RUN_M;
+}
 
 /** Cross-section columns of the deck/landing (follows the snow across). */
 const JUMP_COLS = 5;
+/** The bank seats this far INTO the snow — never deeper: render and collider
+ *  are the same mesh, so anything lower is a trench riders fall into. */
+const BANK_SEAT_M = 0.05;
 
 /**
  * The whole jump as an indexed mesh (world space): ramp rows up to the lip,
  * the back face, the deck, knuckle and landing easing back into the snow,
- * with side walls skirted 0.6 m into the slope so it grows out of the piste.
- * `surface` = ridable top triangles (index range [0, surfaceCount)).
+ * plus shaped-snow banks carried out from each top edge and down ONTO the
+ * piste (seated at ground − 5 cm, ≈35–40° with a steeper chamfer off the
+ * edge and a wobbling toe). `surface` = ridable top triangles (index range
+ * [0, surfaceCount)); `toeCount` = triangles of the low toe band, the last
+ * `toeCount` indices.
  */
 export function kickerMesh(
   kicker: Kicker,
   heightAt: (x: number, z: number) => number,
-): { positions: number[]; indices: number[]; surfaceCount: number } {
+): { positions: number[]; indices: number[]; surfaceCount: number; toeCount: number } {
   const positions: number[] = [];
   const indices: number[] = [];
   const nx = -kicker.dirZ;
@@ -558,27 +575,83 @@ export function kickerMesh(
     }
   }
   const surfaceCount = indices.length;
-  // Shoulders: each edge vertex slopes out and down into the snow (about
-  // 30°) — park jumps are shaped, not walled, so a rider clipping the side
-  // rolls over it instead of hitting a box.
-  stations.forEach((t, r) => {
-    if (r === stations.length - 1) return;
-    const t1 = stations[r + 1]!;
-    for (const [c, sideSign] of [
-      [0, -1],
-      [JUMP_COLS - 1, 1],
-    ] as const) {
-      const a = rows[r]![c]!;
-      const b = rows[r + 1]![c]!;
-      const out = (tt: number): number =>
-        sideSign * (half * flare(tt) + surfaceAbove(tt) * SHOULDER_RUN);
-      const g0 = at(t, out(t), () => -0.25);
-      const g1 = at(t1, out(t1), () => -0.25);
-      if (sideSign < 0) indices.push(a, g0, b, b, g0, g1);
-      else indices.push(a, b, g0, b, g1, g0);
+  // Shoulders: piled snow carried OUT from the top edge and down onto the
+  // piste, seating 5 cm into it. The 08b skirt dove 1.4 m below the snow
+  // line and, because render and collider are the same mesh, that was a
+  // trench beside every jump — so the seat is clamped at ground − 0.05 m by
+  // construction and every bank vertex sits on or above the terrain. The run
+  // reuses the SHOULDER_RUN contract (≈35°), wobbling only steeper, so the
+  // park lane, rope and snowbanks that clear by `shoulderRun()` still clear
+  // the mesh. Two bands per side — a chamfer off the edge, then a low toe —
+  // read as shaped snow instead of a wall.
+  const v = (t: number, across: number, y: number): number => {
+    positions.push(
+      kicker.origin.x + kicker.dirX * t + nx * across,
+      y,
+      kicker.origin.z + kicker.dirZ * t + nz * across,
+    );
+    return positions.length / 3 - 1;
+  };
+  const sideSigns: number[] = [-1, 1];
+  const midIdx = sideSigns.map(() => new Array<number>(stations.length));
+  const seatIdx = sideSigns.map(() => new Array<number>(stations.length));
+  sideSigns.forEach((sideSign, s) => {
+    const c = sideSign < 0 ? 0 : JUMP_COLS - 1;
+    for (let r = 0; r < stations.length; r++) {
+      const t = stations[r]!;
+      const edge = rows[r]![c]!;
+      const edgeY = positions[edge * 3 + 1]!;
+      // Wobble runs only STEEPER than the 35° contract (0.85–0.96 × run), so
+      // the silhouette varies without ever eating into the clearances.
+      const w = 0.85 + 0.11 * hash01(r, sideSign > 0 ? 5 : 6, 23);
+      const run = Math.max(SHOULDER_RUN * surfaceAbove(t), SHOULDER_MIN_RUN_M) * w;
+      const seatAcross = sideSign * (half * flare(t) + run);
+      const sx = kicker.origin.x + kicker.dirX * t + nx * seatAcross;
+      const sz = kicker.origin.z + kicker.dirZ * t + nz * seatAcross;
+      const seatY = heightAt(sx, sz) - BANK_SEAT_M;
+      // Kink partway down: the chamfer takes most of the drop over under half
+      // the run (steep off the edge), the toe eases the rest into the snow.
+      const midRun = run * (0.45 + 0.1 * hash01(r, sideSign > 0 ? 7 : 8, 29));
+      const midAcross = sideSign * (half * flare(t) + midRun);
+      const mx = kicker.origin.x + kicker.dirX * t + nx * midAcross;
+      const mz = kicker.origin.z + kicker.dirZ * t + nz * midAcross;
+      const midY = Math.max(
+        edgeY -
+          (edgeY - seatY) * (0.55 + 0.08 * hash01(r, sideSign > 0 ? 9 : 10, 31)) +
+          (hash01(r, sideSign > 0 ? 11 : 12, 37) - 0.5) * 0.12,
+        heightAt(mx, mz) - 0.04,
+      );
+      midIdx[s]![r] = v(t, midAcross, midY);
+      seatIdx[s]![r] = v(t, seatAcross, seatY);
     }
   });
-  return { positions, indices, surfaceCount };
+  // Winding mirrors per side so both banks face up-and-out under FrontSide;
+  // the same order on both sides (the 08b bug) leaves one bank back-facing.
+  // pinepeakKickerSides.test.ts proves every bank triangle's normal has
+  // ny > 0 and points away from the jump axis.
+  for (const [s, sideSign] of sideSigns.entries()) {
+    const c = sideSign < 0 ? 0 : JUMP_COLS - 1;
+    for (let r = 0; r < stations.length - 1; r++) {
+      const a = rows[r]![c]!;
+      const b = rows[r + 1]![c]!;
+      const m0 = midIdx[s]![r]!;
+      const m1 = midIdx[s]![r + 1]!;
+      if (sideSign < 0) indices.push(a, b, m0, b, m1, m0);
+      else indices.push(a, m0, b, b, m0, m1);
+    }
+  }
+  for (const [s, sideSign] of sideSigns.entries()) {
+    for (let r = 0; r < stations.length - 1; r++) {
+      const m0 = midIdx[s]![r]!;
+      const m1 = midIdx[s]![r + 1]!;
+      const t0 = seatIdx[s]![r]!;
+      const t1 = seatIdx[s]![r + 1]!;
+      if (sideSign < 0) indices.push(m0, m1, t0, m1, t1, t0);
+      else indices.push(m0, t0, m1, m1, t0, t1);
+    }
+  }
+  const toeCount = sideSigns.length * (stations.length - 1) * 6;
+  return { positions, indices, surfaceCount, toeCount };
 }
 
 export function kickerColliders(
@@ -710,7 +783,7 @@ export function netColliders(
 /** Is (x, z) over a jump's footprint (ramp foot → landing end), ± `pad` m? */
 export function onJumpFootprint(k: Kicker, x: number, z: number, pad = 0): boolean {
   const st = kickerStation(k, x, z);
-  const shoulder = Math.max(k.height, k.deckHeight) * SHOULDER_RUN;
+  const shoulder = shoulderRun(Math.max(k.height, k.deckHeight));
   return (
     st.along > -pad &&
     st.along < k.length + jumpTailM(k) + pad &&

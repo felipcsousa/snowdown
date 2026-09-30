@@ -11,9 +11,10 @@ import { farSurfaceHeight } from './pinepeakTerrainMesh';
 /**
  * PinePeak forests: dense stands of low-poly, snow-tipped conifers on the
  * massif (with trunk colliders — trees are the main off-piste hazard) and a
- * lighter carpet over the surrounding ranges. Instances are bucketed into
- * spatial tiles so the camera and the shadow camera cull whole tiles, and
- * each tile swaps a detailed / impostor-cone LOD by distance.
+ * lighter carpet over the surrounding ranges. Core instances are bucketed
+ * into spatial tiles so the camera and the shadow camera cull whole tiles,
+ * each tile swapping a detailed / impostor-cone LOD by distance; the ranges'
+ * carpet is drawn as four always-on quadrant impostor meshes.
  */
 
 const TILE_M = 300;
@@ -252,7 +253,6 @@ export function buildForest(
   });
 
   const buckets = new Map<string, TreeInstance[]>();
-  const bucketsFarOnly = new Map<string, TreeInstance[]>();
   const keyOf = (t: TreeInstance, size = TILE_M): string =>
     `${Math.floor(t.x / size)}:${Math.floor(t.z / size)}`;
   for (const t of trees.core) {
@@ -261,12 +261,12 @@ export function buildForest(
     if (!list) buckets.set(key, (list = []));
     list.push(t);
   }
-  for (const t of trees.far) {
-    const key = keyOf(t, SUPER_TILE_M);
-    let list = bucketsFarOnly.get(key);
-    if (!list) bucketsFarOnly.set(key, (list = []));
-    list.push(t);
-  }
+  // The ranges' carpet keeps no tile structure: every tree goes straight to
+  // its compass quadrant (sign of x, z) — four impostor draws replace the
+  // ~120 per-600 m-tile ones, and a quadrant's coarse frustum culling is
+  // enough for a carpet that is always distant and cheap (10 tris/tree).
+  const carpetTrees: TreeInstance[][] = [[], [], [], []];
+  for (const t of trees.far) carpetTrees[(t.x >= 0 ? 1 : 0) + (t.z >= 0 ? 2 : 0)]!.push(t);
 
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -379,8 +379,18 @@ export function buildForest(
       mode: -1,
     });
   }
-  // The ranges' carpet is far-only: big tiles straight away.
-  const rangeTiles = [...bucketsFarOnly.values()].map((list) => makeTile(list, false));
+  // The ranges' carpet: one impostor mesh per quadrant, always on — three
+  // frustum-culls the whole quadrant, and the fog swallows the far edge.
+  const carpet: THREE.InstancedMesh[] = [];
+  for (const list of carpetTrees) {
+    if (list.length === 0) continue;
+    const mesh = new THREE.InstancedMesh(farGeo, material, list.length);
+    fill(mesh, list);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    group.add(mesh);
+    carpet.push(mesh);
+  }
 
   const setBand = (tile: Tile, band: number): void => {
     if (band === tile.band) return;
@@ -414,9 +424,6 @@ export function buildForest(
         }
         sup.mode = mode;
       }
-      for (const tile of rangeTiles) {
-        setBand(tile, tileDistance(tile, cx, cz) > tile.cullM ? 3 : 2);
-      }
     },
     dispose() {
       if (ownsGeometry) {
@@ -431,6 +438,7 @@ export function buildForest(
         tile.far.dispose();
       }
       for (const sup of superTiles) sup.far.dispose();
+      for (const mesh of carpet) mesh.dispose();
       group.removeFromParent();
     },
   };

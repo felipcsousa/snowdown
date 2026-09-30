@@ -19,9 +19,9 @@ import {
 
 /**
  * BEACONS (P22): a landmark per arrival area that reads from the summit, 1.5 km
- * away, where a chalet is a speck: a tall flag mast with big saturated flags
- * on the village plaza and a small flag cluster at each lift base. The wind
- * always blows toward +X, so every flag streams the same way (a coherent
+ * away, where a chalet is a speck: a line of flag masts with big saturated
+ * flags on the village plaza and a small flag cluster at each lift base. The
+ * wind always blows toward +X, so every flag streams the same way (a coherent
  * breeze). Poles and flags of ALL beacons are merged into two meshes; the flag
  * ripple runs in the vertex shader (one time uniform, no CPU per flag).
  */
@@ -41,7 +41,7 @@ export interface BeaconMast {
 /** Collider footprint of a mast's pole (m). */
 export const MAST_BOX = { width: 0.5, depth: 0.5 } as const;
 
-const PLAZA_COLORS = [0xe63b2e, 0xffc81f, 0x1f78d6, 0x22a35a, 0xff7a1a];
+const PLAZA_COLORS = [0xe63b2e, 0xffc81f, 0x1f78d6, 0x22a35a];
 const BASE_COLORS: Record<string, readonly number[]> = {
   'summit-express': [0xe63b2e, 0xffffff, 0xe63b2e],
   'pine-lift': [0x22a35a, 0xffffff, 0x22a35a],
@@ -94,19 +94,37 @@ export function placeBeacons(
     return true;
   };
 
-  // Village: on the plaza, as far up-slope (north, toward the summit) as the
-  // pistes' run-outs allow, off the fire and the two terraces.
+  // Village: a LINE of one-flag masts across the plaza (one 30 m mast with
+  // five stacked flags read as a floating tower of blocks up close), as far
+  // up-slope (north, toward the summit) as the pistes' run-outs allow, off
+  // the fire and the two terraces.
   const plaza: XZ[] = [];
   for (let dz = -30; dz <= 60; dz += 3) {
     for (let dx = -60; dx <= 60; dx += 3) plaza.push({ x: VILLAGE.x + dx, z: VILLAGE.z + dz });
   }
+  PLAZA_COLORS.forEach((color, i) => {
+    const dx = (i - (PLAZA_COLORS.length - 1) / 2) * 18;
+    take(
+      'village',
+      { x: VILLAGE.x + dx, z: VILLAGE.z + 18 },
+      plaza,
+      [VILLAGE_FIRE, VILLAGE_CAFE_EAST, VILLAGE_CAFE_WEST],
+      13,
+      { height: 16, flag: [4.2, 2.6], colors: [color] },
+    );
+  });
+
+  // The anchor: ONE 30 m mast with a single big flag just behind the line —
+  // the landmark that still reads at 1.9 km (QA round 2: the 16 m line reads
+  // 6.6-7.2 px from the summit, a 30 m mast ~12.9). One flag, not a stack:
+  // the old "tower of blocks" was five flags piled up, not the 30 m height.
   take(
-    'village',
-    { x: VILLAGE.x, z: VILLAGE.z + 18 },
+    'village-anchor',
+    { x: VILLAGE.x, z: VILLAGE.z + 24 },
     plaza,
     [VILLAGE_FIRE, VILLAGE_CAFE_EAST, VILLAGE_CAFE_WEST],
     13,
-    { height: 30, flag: [5.5, 3.3], colors: PLAZA_COLORS },
+    { height: 30, flag: [5.5, 3.3], colors: [PLAZA_COLORS[0]!] },
   );
 
   // Lift bases: two 12 m masts near the queue's far side, off the terrace.
@@ -135,7 +153,12 @@ export function placeBeacons(
 const POLE = new THREE.Color(0x4a4f58);
 const KNOB = new THREE.Color(0xffc81f);
 
-function paint(g: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeometry {
+function paint(geo: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeometry {
+  // mergeGeometries() refuses a mix of indexed and non-indexed inputs (the
+  // indexed cylinder pole next to the non-indexed icosahedron knob): flatten
+  // everything to non-indexed, as colored() does in pinepeakVillage.ts.
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  if (g !== geo) geo.dispose();
   const n = g.getAttribute('position').count;
   const arr = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) arr.set([color.r, color.g, color.b], i * 3);

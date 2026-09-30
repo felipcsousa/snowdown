@@ -170,6 +170,60 @@ function extractGroup(
   return out;
 }
 
+/** Poses sampled per clip for the culling envelope (bind, mid, end…). */
+const POSE_SAMPLES = 12;
+
+/**
+ * Culling envelope per SkinnedMesh (traverse order), in mesh-local space:
+ * the union over sampled poses of every clip the crowd plays. Skinned
+ * vertices leave the bind-pose geometry sphere as soon as a mixer plays —
+ * the reason frustumCulled used to be off (people vanished at the screen
+ * edge) — so each clone tests against this envelope instead. One sphere per
+ * mesh shared by all clones is safe: the frustum copies it out before
+ * transforming by matrixWorld, it never mutates it.
+ */
+function poseEnvelopes(
+  probe: THREE.Object3D,
+  clips: ReadonlyArray<THREE.AnimationClip | null>,
+): THREE.Sphere[] {
+  const skinneds: THREE.SkinnedMesh[] = [];
+  probe.traverse((o) => {
+    if (o instanceof THREE.SkinnedMesh) skinneds.push(o);
+  });
+  const envelopes = skinneds.map(() => {
+    const sphere = new THREE.Sphere();
+    sphere.makeEmpty();
+    return sphere;
+  });
+  const mixer = new THREE.AnimationMixer(probe);
+  const vertex = new THREE.Vector3();
+  const sample = (time: number): void => {
+    mixer.setTime(time);
+    probe.updateMatrixWorld(true);
+    skinneds.forEach((mesh, i) => {
+      const sphere = envelopes[i]!;
+      const count = mesh.geometry.attributes.position!.count;
+      const stride = Math.max(1, Math.ceil(count / 800));
+      for (let vi = 0; vi < count; vi += stride) {
+        mesh.getVertexPosition(vi, vertex);
+        sphere.expandByPoint(vertex);
+      }
+    });
+  };
+  let sampled = false;
+  for (const clip of clips) {
+    if (!clip) continue;
+    mixer.stopAllAction();
+    mixer.clipAction(clip).play();
+    for (let i = 0; i <= POSE_SAMPLES; i++) sample((i / POSE_SAMPLES) * clip.duration);
+    sampled = true;
+  }
+  if (!sampled) sample(0);
+  // Gaps between samples (fast limbs, random mixer start times): small margin.
+  for (const sphere of envelopes) sphere.radius = sphere.radius * 1.12 + 0.08;
+  return envelopes;
+}
+
 export interface CrowdVisuals {
   group: THREE.Group;
   update(camera: THREE.Camera): void;
@@ -209,6 +263,9 @@ export function buildCrowd(
   const standClip = clips.find((c) => c.name === 'stand') ?? null;
   const rideClip = clips.find((c) => c.name === 'ride') ?? null;
   const walkClip = clips.find((c) => c.name === 'walk_carry') ?? standClip;
+  // Culling envelopes before the people loop: the probe still stands in
+  // bind pose for the metrics above, and the mixer here never touches it.
+  const envelopes = poseEnvelopes(probe, [standClip, rideClip, walkClip]);
 
   const mixers: THREE.AnimationMixer[] = [];
   /** Per person: root, its meshes (shadow toggle) and mixer (if any). */
@@ -255,12 +312,18 @@ export function buildCrowd(
       -(box.min.z + box.max.z) * 0.5 * scale,
     );
     const material = materials[Math.floor(h * materials.length) % materials.length]!;
+    // SkeletonUtils.clone preserves traverse order, so the envelopes line up
+    // with the probe's skinned meshes one by one.
+    let skinned = 0;
     body.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
       o.material = material;
       o.castShadow = true;
       o.receiveShadow = false;
-      o.frustumCulled = false;
+      if (o instanceof THREE.SkinnedMesh) {
+        const sphere = envelopes[skinned++];
+        if (sphere) o.boundingSphere = sphere;
+      }
     });
     person.add(body);
     group.add(person);

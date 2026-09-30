@@ -6,6 +6,7 @@ import {
   baseHeight,
   CELL_SIZE_M,
   coreSignedDistance,
+  padGullyMask,
 } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { fbm, smoothstep } from '../../../simulation/mountain/pinepeak/noise';
 import { LAKE, LAKE_Y } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
@@ -32,20 +33,24 @@ const FAR_FOREST = new THREE.Color(0x9fb3be);
 const VERT_HEAD = /* glsl */ `
   attribute float groom;
   attribute vec2 gdir;
+  attribute float gphase;
   varying float vGroom;
   varying vec2 vGdir;
+  varying float vGPhase;
   varying vec3 vWPos;
   varying vec3 vWNormal;
 `;
 const VERT_BODY = /* glsl */ `
   vGroom = groom;
   vGdir = gdir;
+  vGPhase = gphase;
   vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
   vWNormal = normalize(mat3(modelMatrix) * objectNormal);
 `;
 const FRAG_HEAD = /* glsl */ `
   varying float vGroom;
   varying vec2 vGdir;
+  varying float vGPhase;
   varying vec3 vWPos;
   varying vec3 vWNormal;
   uniform float facetAmount;
@@ -80,12 +85,12 @@ const FRAG_HEAD = /* glsl */ `
 const FRAG_COLOR = /* glsl */ `
   {
     float dist = length(vWPos - cameraPosition);
-    vec2 dir = normalize(vGdir + vec2(1e-4));
-    vec2 perp = vec2(-dir.y, dir.x);
-    float phase = dot(vWPos.xz, perp) / 1.1;
+    // The stripe phase is baked per vertex (lateral offset to the corridor's
+    // centre line), so interpolation can never slide it by whole stripes.
+    float phase = vGPhase / 1.1;
     float fw = fwidth(phase);
     float stripe = 0.5 + 0.5 * cos(phase * 6.28318);
-    float aa = 1.0 - smoothstep(0.3, 0.8, fw);
+    float aa = 1.0 - smoothstep(0.2, 0.45, fw);
     float cord = mix(0.5, stripe, aa) - 0.5;
     float fade = 1.0 - smoothstep(90.0, 420.0, dist);
     diffuseColor.rgb *= 1.0 + cord * 0.10 * vGroom * fade;
@@ -136,8 +141,8 @@ const FRAG_POWDER = /* glsl */ `
       if (cordAmp > 0.001) {
         vec2 gd = normalize(vGdir + vec2(1e-4));
         vec2 gp = vec2(-gd.y, gd.x);
-        float ph = dot(vWPos.xz, gp) / 1.1;
-        float ridge = -sin(ph * 6.28318) * (1.0 - smoothstep(0.3, 0.8, fwidth(ph)));
+        float ph = vGPhase / 1.1;
+        float ridge = -sin(ph * 6.28318) * (1.0 - smoothstep(0.2, 0.45, fwidth(ph)));
         wn = normalize(wn + vec3(gp.x, 0.0, gp.y) * ridge * 0.14 * cordAmp);
       }
       normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
@@ -161,7 +166,12 @@ const FRAG_SPARKLE = /* glsl */ `
         float mirror = max(dot(reflect(-v, facetN), normalize(sunDir)), 0.0);
         float lit = step(0.05, dot(wn, normalize(sunDir)));
         float glint = pow(mirror, 90.0) * lit * near * mix(1.0, 0.6, vGroom);
-        totalEmissiveRadiance += vec3(1.0, 0.98, 0.94) * glint * 6.0;
+        // Radial falloff from the cell centre so the point reads round, not
+        // as a square plateau. Steep (cubed) because the 6x gain saturates
+        // the tone map: a gentle window would still clip to a hard square.
+        float rr = 1.0 - smoothstep(0.0, 0.5, length(fract(vWPos.xz * 7.0) - 0.5));
+        float win = rr * rr * rr;
+        totalEmissiveRadiance += vec3(1.0, 0.98, 0.94) * glint * win * 6.0;
       }
     }
   }
@@ -230,7 +240,7 @@ export function createTerrainMaterial(
 }
 
 /** Albedo of the core terrain at one grid point (snow / rock by slope). */
-function coreAlbedo(
+export function coreAlbedo(
   x: number,
   z: number,
   y: number,
@@ -239,7 +249,16 @@ function coreAlbedo(
   out: THREE.Color,
 ): THREE.Color {
   const n = fbm(x / 40, z / 40, 2, 5);
-  const rockT = 0.85 * smoothstep(36, 46, slopeDeg + n * 6) * (1 - Math.min(1, groom * 3));
+  // Rock tint only where today's steepness is the terrain's own: a face the
+  // stamps carved steeper than the analytic ground (pad falloffs, lift
+  // pedestals, piste cuts) has no rock behind it and paints snow, while
+  // genuinely steep terrain keeps its tint. The suppression squares once the
+  // mask commits (>= 0.5 leaves <= 25 % tint even on a saturated rock window).
+  const rockT =
+    0.85 *
+    smoothstep(36, 46, slopeDeg + n * 6) *
+    (1 - Math.min(1, groom * 3)) *
+    (1 - padGullyMask(x, z)) ** 2;
   out.copy(SNOW).lerp(SNOW_SHADE, 0.5 + 0.5 * fbm(x / 120, z / 120, 2, 9));
   if (y < 420) out.lerp(FOREST_FLOOR, 0.25 * (1 - groom));
   out.lerp(n > 0 ? ROCK_WARM : ROCK, rockT);
@@ -278,6 +297,7 @@ export function buildPinePeakTerrain(terrain: PinePeakTerrain): PinePeakTerrainV
       const colors = new Float32Array(vCount * 3);
       const groomAttr = new Float32Array(vCount);
       const gdir = new Float32Array(vCount * 2);
+      const gphaseAttr = new Float32Array(vCount);
       for (let r = r0; r <= r1; r++) {
         for (let c = c0; c <= c1; c++) {
           const v = (r - r0) * w + (c - c0);
@@ -303,6 +323,7 @@ export function buildPinePeakTerrain(terrain: PinePeakTerrain): PinePeakTerrainV
           groomAttr[v] = g;
           gdir[v * 2] = terrain.groomDirX[k]!;
           gdir[v * 2 + 1] = terrain.groomDirZ[k]!;
+          gphaseAttr[v] = terrain.groomPhase[k]!;
         }
       }
       const indices: number[] = [];
@@ -323,6 +344,7 @@ export function buildPinePeakTerrain(terrain: PinePeakTerrain): PinePeakTerrainV
       geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       geometry.setAttribute('groom', new THREE.BufferAttribute(groomAttr, 1));
       geometry.setAttribute('gdir', new THREE.BufferAttribute(gdir, 2));
+      geometry.setAttribute('gphase', new THREE.BufferAttribute(gphaseAttr, 1));
       geometry.setIndex(indices);
       geometry.computeBoundingSphere();
       geometry.computeBoundingBox();

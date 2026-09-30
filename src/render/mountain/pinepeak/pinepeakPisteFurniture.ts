@@ -9,6 +9,7 @@ import {
   NET_HEIGHT_M,
   type SafetyNet,
 } from '../../../simulation/mountain/pinepeak/pinepeakFeatures';
+import { mirrorSafeBackface } from '../mirrorSafeBackface';
 
 /**
  * Piste furniture from the trail-map reference: orange edge poles with round
@@ -339,6 +340,8 @@ function addArch(
     roughness: 0.7,
     side: THREE.DoubleSide,
   });
+  // From behind, the banner would read backwards.
+  mirrorSafeBackface(bannerMat);
   disposables.push(postMat, bannerMat, texture);
   let baseY = Infinity;
   for (const sgn of [-1, 1]) {

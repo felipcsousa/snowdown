@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { PisteDifficulty, SignDefinition } from '../../simulation/mountain/MountainDefinition';
 import { seatOnGround } from './placement';
+import { mirrorSafeBackface } from './mirrorSafeBackface';
 
 /**
  * Navigation signs: colored canvas-texture panels on posts. Each sign is
@@ -68,6 +69,8 @@ export function buildSigns(
       side: THREE.DoubleSide,
       toneMapped: false,
     });
+    // The back of the panel would show the label backwards.
+    mirrorSafeBackface(panelMat);
     const panel = new THREE.Mesh(panelGeo, panelMat);
     panel.position.set(sign.position.x, base + POST_HEIGHT + 0.55, sign.position.z);
     panel.rotation.y = sign.yawDeg * (Math.PI / 180);

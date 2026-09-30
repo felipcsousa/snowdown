@@ -33,6 +33,7 @@ PALETTE = {
     "V_STONE": 0x8D8F96,
     "V_SNOW": 0xF3F7FC,
     "V_FASCIA": 0x3C2A1F,
+    "V_DOOR": 0x4A3020,
     "V_TRIM": 0xE9DCC6,
     "V_SHUTTER": 0x2F6B3F,
     "V_AWNING": 0xD8382B,
@@ -95,6 +96,46 @@ class Builder:
         bmesh.ops.delete(self.bm, geom=[g for g in res["geom_interior"]], context="VERTS")
         self._tag(before, mat)
 
+    def ring(self, mat, cx, cy, cz, w, h, t, depth, rz=0.0):
+        """A picture frame standing `depth` proud of the wall: one 16-vertex
+        solid with a hole in the middle, `rz` radians about Z.
+
+        The window frames are the most repeated part of these types, so they
+        are a single solid rather than four rails that overlap at the corners.
+
+        The rotation is about the ring's OWN centre, never about the origin:
+        a frame turned to serve a side wall has to stay on that wall, and
+        rotating its absolute position would fling it across the building.
+        """
+        before = set(self.bm.faces)
+        R = Matrix.Rotation(rz, 3, "Z")
+        centre = Vector((cx, cy, cz))
+        hw, hh = w / 2 + t, h / 2 + t
+        iw, ih = w / 2, h / 2
+        d0, d1 = -depth / 2, depth / 2
+        outer = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)]
+        inner = [(-iw, -ih), (iw, -ih), (iw, ih), (-iw, ih)]
+        rings = [[self.bm.verts.new(centre + R @ Vector((u, d, v))) for u, v in loop]
+                 for loop, d in ((outer, d0), (outer, d1), (inner, d0), (inner, d1))]
+        # a frame that drifts off its wall plane is the one bug here is silent
+        # about, so it fails the build instead of shipping. The whole solid's
+        # centroid must land on the centre it was asked for; its own front and
+        # back faces sit `depth` apart, which is the point of a frame.
+        all_verts = [v.co for ring in rings for v in ring]
+        mid = sum(all_verts, Vector()) / len(all_verts)
+        if (mid - centre).length > 1e-3:  # 1 mm: float noise, far under the ~0.5 m this bug threw
+            raise ValueError(
+                f"ring at ({cx:.2f}, {cy:.2f}, {cz:.2f}) rz={rz:.3f} landed at "
+                f"({mid.x:.2f}, {mid.y:.2f}, {mid.z:.2f}) — it left the wall")
+        of, ob, if_, ib = rings
+        for i in range(4):
+            j = (i + 1) % 4
+            self.bm.faces.new((of[i], of[j], if_[j], if_[i]))  # back face
+            self.bm.faces.new((ob[j], ob[i], ib[i], ib[j]))  # front face
+            self.bm.faces.new((of[j], of[i], ob[i], ob[j]))  # outer rim
+            self.bm.faces.new((if_[i], if_[j], ib[j], ib[i]))  # inner reveal
+        self._tag(before, mat)
+
     def build(self, name):
         me = bpy.data.meshes.new(name)
         self.bm.normal_update()
@@ -115,7 +156,11 @@ class Builder:
 
 
 def gable_roof(b, w, d, eave_z, rise, overhang=1.0, ridge_along_y=True, snow=0.55):
-    """Two snow-loaded slabs + fascia; ridge along Y (gable faces front) or X."""
+    """Two snow-loaded slabs + fascia; ridge along Y (gable faces front) or X.
+
+    A fascia board runs the length of each eave below the snow, so the roof
+    has a visible thickness at the edge instead of stopping in a paper edge.
+    """
     if ridge_along_y:
         hw, hd = w / 2 + overhang, d / 2 + overhang
         # wall gable triangles (front/back) in the wall material handled by caller
@@ -128,6 +173,7 @@ def gable_roof(b, w, d, eave_z, rise, overhang=1.0, ridge_along_y=True, snow=0.5
             b.hull("V_SNOW", [Vector(p) for p in (p0, p1, p2, p3)] + [Vector(p) + lift for p in (p0, p1, p2, p3)])
             drop = Vector((0, 0, -0.22))
             b.hull("V_FASCIA", [Vector(p) for p in (p0, p1, p2, p3)] + [Vector(p) + drop for p in (p0, p1, p2, p3)])
+            b.box("V_FASCIA", side * hw, 0, eave_z - overhang * rise / (w / 2) - 0.12, 0.2, hd * 2, 0.38)
     else:
         hw, hd = w / 2 + overhang, d / 2 + overhang
         for side in (-1, 1):
@@ -139,6 +185,7 @@ def gable_roof(b, w, d, eave_z, rise, overhang=1.0, ridge_along_y=True, snow=0.5
             b.hull("V_SNOW", [Vector(p) for p in (p0, p1, p2, p3)] + [Vector(p) + lift for p in (p0, p1, p2, p3)])
             drop = Vector((0, 0, -0.22))
             b.hull("V_FASCIA", [Vector(p) for p in (p0, p1, p2, p3)] + [Vector(p) + drop for p in (p0, p1, p2, p3)])
+            b.box("V_FASCIA", 0, side * hd, eave_z - overhang * rise / (d / 2) - 0.12, hw * 2, 0.2, 0.38)
 
 
 def gable_wall(b, mat, w, d, eave_z, rise, ridge_along_y=True):
@@ -154,26 +201,63 @@ def gable_wall(b, mat, w, d, eave_z, rise, ridge_along_y=True):
 
 
 def window(b, x, y_face, z, w=1.1, h=1.3, shutters=True, front=True):
-    """Lit window on a wall facing −Y (front=True) or +Y, with trim + shutters."""
+    """A window on a wall facing −Y (front=True) or +Y.
+
+    The glass alone is just a rectangle; what makes a window read as a window
+    at forty metres is the dark reveal around it. So the glass sits back inside
+    the wall and a 7 cm frame stands 14 cm proud of it, split by a cross
+    mullion. Shutters flank it on the types that want them.
+    """
     s = -1 if front else 1
-    b.box("V_GLASS", x, y_face + s * 0.04, z, w, 0.12, h)
-    b.box("V_TRIM", x, y_face + s * 0.07, z - h / 2 - 0.08, w + 0.3, 0.2, 0.14)
+    yf = y_face + s * 0.07  # the frame plane, standing proud of the render
+    b.box("V_GLASS", x, y_face + s * 0.02, z, w, 0.1, h)
+    b.ring("V_FASCIA", x, yf, z, w, h, 0.07, 0.14)
+    b.box("V_TRIM", x, yf + s * 0.015, z, 0.06, 0.12, h)  # mullions
+    b.box("V_TRIM", x, yf + s * 0.015, z, w, 0.12, 0.06)
     if shutters:
         for side in (-1, 1):
-            b.box("V_SHUTTER", x + side * (w / 2 + 0.3), y_face + s * 0.06, z, 0.5, 0.08, h + 0.1)
+            b.box("V_SHUTTER", x + side * (w / 2 + 0.36), y_face + s * 0.05, z, 0.58, 0.09, h + 0.14)
 
 
 def side_window(b, x_face, y, z, w=1.1, h=1.3):
+    """The same reveal and mullions on a wall facing ±X."""
     s = 1 if x_face > 0 else -1
-    b.box("V_GLASS", x_face + s * 0.04, y, z, 0.12, w, h)
+    b.box("V_GLASS", x_face + s * 0.02, y, z, 0.1, w, h)
+    b.ring("V_FASCIA", x_face + s * 0.07, y, z, w, h, 0.07, 0.14, rz=s * math.pi / 2)
+    b.box("V_TRIM", x_face + s * 0.085, y, z, 0.12, 0.06, h)
+    b.box("V_TRIM", x_face + s * 0.085, y, z, 0.12, w, 0.06)
+
+
+def door(b, x, y_face, z0, w=1.2, h=2.1, canopy=True, step=0.3):
+    """A front door: dark-timber leaf, a low stone stoop and a small canopy.
+
+    V_DOOR rather than V_FASCIA: a door in the shade of its own canopy crushes
+    V_FASCIA to a black hole, and a black hole is not a door. The leaf carries
+    a pair of V_TRIM panels and a handle so it reads as joinery.
+
+    The stoop stays inside the building's own footprint (a collider edge), so
+    it reads as a step up out of the snow rather than a wall you can walk
+    through; the canopy is above head height and may overhang.
+    """
+    b.box("V_DOOR", x, y_face - 0.05, z0 + h / 2, w, 0.1, h)  # leaf
+    for f in (0.28, 0.68):  # two raised panels
+        b.box("V_TRIM", x, y_face - 0.09, z0 + h * f, w * 0.66, 0.06, h * 0.28)
+    b.box("V_TRIM", x + w * 0.34, y_face - 0.11, z0 + h * 0.46, 0.09, 0.07, 0.09)  # handle
+    b.box("V_TRIM", x, y_face - 0.09, z0 + h * 0.88, w * 0.86, 0.06, 0.09)  # lintel band
+    b.box("V_STONE", x, y_face - step / 2, z0 + 0.08, w + 0.5, step, 0.16)  # stoop
+    if canopy:
+        b.box("V_DOOR", x, y_face - 0.45, z0 + h + 0.2, w + 0.9, 0.9, 0.13)
+        b.box("V_SNOW", x, y_face - 0.45, z0 + h + 0.31, w + 0.9, 0.9, 0.09)
+        for side in (-1, 1):  # stays back to the wall
+            b.box("V_WOOD", x + side * (w / 2 + 0.32), y_face - 0.82, z0 + h + 0.02, 0.09, 0.09, 0.44)
 
 
 def balcony(b, w, y_face, z, depth=1.3):
-    b.box("V_FASCIA", 0, y_face - depth / 2, z, w, depth, 0.22)
+    b.box("V_DOOR", 0, y_face - depth / 2, z, w, depth, 0.22)
     b.box("V_WOOD", 0, y_face - depth + 0.05, z + 0.55, w, 0.1, 0.9)
     for i in range(int(w / 1.2) + 1):
         x = -w / 2 + i * (w / max(1, int(w / 1.2)))
-        b.box("V_FASCIA", x, y_face - depth + 0.05, z + 0.55, 0.12, 0.14, 1.0)
+        b.box("V_WOOD", x, y_face - depth + 0.05, z + 0.55, 0.12, 0.14, 1.0)
 
 
 def chimney(b, x, y, z0, h):
@@ -194,17 +278,21 @@ def chalet(mats):
     rise = w * 0.42
     gable_wall(b, "V_WOOD", w, d - 0.05, 7.2, rise)
     gable_roof(b, w, d, 7.2, rise, overhang=1.2)
-    balcony(b, w * 0.9, -d / 2, 4.3)
+    balcony(b, w * 0.9, -d / 2, 4.3)  # the upper floor's balcony
+    for side in (-1, 1):  # corbels under it
+        b.box("V_WOOD", side * w * 0.33, -d / 2 - 0.42, 4.05, 0.16, 0.84, 0.3)
     for f in range(2):
         z = 1.2 + 3.0 * f + 1.6
         for x in (-w * 0.3, 0.0, w * 0.3):
-            window(b, x, -d / 2, z, shutters=f == 0)
+            if f == 0 and x == 0.0:
+                continue  # the door stands here
+            window(b, x, -d / 2, z)
             window(b, x, d / 2, z, shutters=False, front=False)
         for y in (-d * 0.22, d * 0.22):
             side_window(b, w / 2, y, z)
             side_window(b, -w / 2, y, z)
     window(b, 0, -d / 2, 7.2 + rise * 0.35, w=1.0, h=1.0, shutters=False)
-    b.box("V_FASCIA", 0, -d / 2 - 0.05, 1.2 + 1.05, 1.3, 0.12, 2.1)  # door
+    door(b, 0, -d / 2, 1.2, w=1.3, h=2.1)
     chimney(b, w * 0.22, d * 0.2, 7.2 + rise * 0.6, 2.4)
     return b.build("BLD_CHALET")
 
@@ -249,7 +337,7 @@ def lchalet(mats):
         window(b, cx, cy - cd / 2, z)
         for x in (w * 0.1, w * 0.35):
             window(b, x, d * 0.15 - d * 0.35, z)
-    b.box("V_FASCIA", w * 0.22, d * 0.15 - d * 0.35 - 0.05, 2.25, 1.3, 0.12, 2.1)
+    door(b, w * 0.22, d * 0.15 - d * 0.35, 1.2, w=1.2, h=2.1)
     chimney(b, w * 0.3, d * 0.2, 6.7 + rise * 0.5, 2.2)
     return b.build("BLD_LCHALET")
 
@@ -288,19 +376,48 @@ def hotel(mats):
     for y in (-d * 0.25, d * 0.25):
         side_window(b, w / 2 + plinth, y, 1.7, w=1.5, h=1.8)
         side_window(b, -w / 2 - plinth, y, 1.7, w=1.5, h=1.8)
-    b.box("V_FASCIA", 0, -d / 2 - 1.2, 3.4, 6.0, 2.4, 0.25)
+    # the reception reads as an entrance, not a blank light panel: a pair of
+    # V_DOOR leaves in a V_TRIM frame, standing proud of the lobby glass
+    fy = -d / 2 - plinth - 0.16
+    b.box("V_TRIM", 0, fy, 1.6, 2.5, 0.1, 2.6)
+    for s in (-1, 1):
+        b.box("V_DOOR", s * 0.6, fy - 0.05, 1.5, 1.15, 0.1, 2.4)
+        b.box("V_TRIM", s * 0.6, fy - 0.09, 1.9, 0.85, 0.06, 0.7)
+        b.box("V_TRIM", s * 0.12, fy - 0.11, 1.45, 0.08, 0.07, 0.5)  # pull handles
+    b.box("V_DOOR", 0, -d / 2 - 1.2, 3.4, 6.0, 2.4, 0.25)  # canopy
+    b.box("V_SNOW", 0, -d / 2 - 1.2, 3.58, 6.0, 2.4, 0.11)
     b.box("V_SIGN", 0, -d / 2 - 0.1, 4.2, 5.0, 0.15, 0.9)
+    # The upper floors: instead of one uniform grid, every third bay is a
+    # shallow balcony stack, so the facade has a rhythm instead of a spreadsheet.
     for f in range(floors):
         z = 3.2 + fh * f + 1.5
-        if f >= 1:
-            balcony(b, w * 0.94, -d / 2, 3.2 + fh * f + 0.2, depth=1.1)
         for i in range(5):
             x = -w / 2 + w * (i + 0.5) / 5
+            bay = i % 3 == 0 and f >= 1  # a balcony bay every third column
+            if bay:
+                continue
             window(b, x, -d / 2, z, shutters=f < floors - 1)
             window(b, x, d / 2, z, shutters=False, front=False)
         for y in (-d * 0.25, d * 0.25):
             side_window(b, w / 2, y, z)
             side_window(b, -w / 2, y, z)
+    for f in range(1, floors):  # the balcony bays, in timber
+        z = 3.2 + fh * f + 0.2
+        for i in (0, 3):
+            x = -w / 2 + w * (i + 0.5) / 5
+            bw = w / 5 * 0.86
+            b.box("V_FASCIA", x, -d / 2 - 0.55, z, bw, 1.1, 0.2)
+            b.box("V_WOOD", x, -d / 2 - 1.05, z + 0.5, bw, 0.09, 0.85)
+            for k in range(3):
+                b.box("V_FASCIA", x - bw / 2 + bw * (k + 0.5) / 3, -d / 2 - 1.05, z + 0.5, 0.1, 0.12, 0.95)
+            window(b, x, -d / 2, z + 1.5, w=1.3, h=1.4, shutters=True)
+    # a roof lantern over the ridge, so the top is a volume and not a line
+    b.box("V_WOOD", 0, d * 0.1, top + hr * 0.52, 4.4, 3.2, 2.0)
+    b.box("V_GLASS", 0, d * 0.1 - 1.62, top + hr * 0.52, 3.6, 0.1, 1.0)
+    p = [Vector((-2.5, d * 0.1 - 1.9, top + hr * 0.52 + 1.0)), Vector((2.5, d * 0.1 - 1.9, top + hr * 0.52 + 1.0)),
+         Vector((0.0, d * 0.1 - 1.9, top + hr * 0.52 + 2.0)), Vector((-2.5, d * 0.1 + 1.9, top + hr * 0.52 + 1.0)),
+         Vector((2.5, d * 0.1 + 1.9, top + hr * 0.52 + 1.0)), Vector((0.0, d * 0.1 + 1.9, top + hr * 0.52 + 2.0))]
+    b.hull("V_SNOW", p)
     for x in (-w * 0.3, w * 0.32):
         chimney(b, x, d * 0.18, top + 1.5, 3.0)
     return b.build("BLD_HOTEL")
@@ -318,7 +435,11 @@ def shop(mats):
     for x in (-w * 0.28, w * 0.28):
         b.box("V_GLASS", x, -d / 2 - 0.04, 2.1, w * 0.36, 0.12, 2.3)
         b.box("V_TRIM", x, -d / 2 - 0.08, 0.95, w * 0.38, 0.2, 0.18)
-    b.box("V_FASCIA", 0, -d / 2 - 0.05, 1.7, 1.3, 0.12, 2.2)
+    b.box("V_DOOR", 0, -d / 2 - 0.05, 1.7, 1.3, 0.12, 2.2)  # door leaf
+    b.box("V_TRIM", 0, -d / 2 - 0.09, 1.25, 0.9, 0.06, 0.8)  # shopfront panel
+    b.box("V_TRIM", 0, -d / 2 - 0.11, 1.55, 0.09, 0.07, 0.3)  # handle
+    b.box("V_STONE", 0, -d / 2 - 0.15, 0.68, 1.8, 0.3, 0.16)  # stoop
+    b.box("V_TRIM", 0, -d / 2 - 0.1, 2.62, 1.2, 0.06, 0.09)  # lintel band
     stripes = 8
     for i in range(stripes):
         x0 = -w / 2 + w * i / stripes
@@ -374,7 +495,7 @@ def stonehouse(mats):
         window(b, x, -d / 2, 4.8)
         window(b, x, d / 2, 4.8, shutters=False, front=False)
     window(b, 0, -d / 2, 6.2 + rise * 0.3, w=0.9, h=1.0, shutters=False)
-    b.box("V_FASCIA", 0, -d / 2 - 0.05, 1.1, 1.2, 0.12, 2.1)
+    door(b, 0, -d / 2, 1.2, w=1.2, h=2.1)
     for y in (-d * 0.2, d * 0.2):
         side_window(b, w / 2, y, 4.8)
         side_window(b, -w / 2, y, 4.8)
