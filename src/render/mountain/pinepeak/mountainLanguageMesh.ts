@@ -45,6 +45,34 @@ function placementMatrix(p: PropPlacement, y: number, out = new THREE.Matrix4())
   );
 }
 
+/** Ground span of one rope-line segment: the FENCE template's poles sit at
+ *  local x = ±2 (tools/blender/build_park_library.py, fence()). */
+export const FENCE_SPAN_M = 4;
+
+/**
+ * Placement for a rope-line segment: the plain yaw placement, then a vertical
+ * shear (y' = y + x·Δh/span) that rides the ground measured at the two end
+ * poles. Pitching the segment would tip its poles over; the shear tilts only
+ * the tape, so the poles stay plumb and both bases sit on the snow instead of
+ * staircasing one end buried and the other in the air.
+ */
+export function fenceMatrix(
+  p: PropPlacement,
+  groundY: (x: number, z: number) => number,
+  out = new THREE.Matrix4(),
+): THREE.Matrix4 {
+  placementMatrix(p, groundY(p.x, p.z), out);
+  // World direction of the template's local +X under the yaw.
+  const dx = Math.cos(p.yaw);
+  const dz = -Math.sin(p.yaw);
+  const dh =
+    groundY(p.x + (dx * FENCE_SPAN_M) / 2, p.z + (dz * FENCE_SPAN_M) / 2) -
+    groundY(p.x - (dx * FENCE_SPAN_M) / 2, p.z - (dz * FENCE_SPAN_M) / 2);
+  return out.multiply(
+    new THREE.Matrix4().set(1, 0, 0, 0, dh / FENCE_SPAN_M, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1),
+  );
+}
+
 /** One instanced prop kind with a near/far LOD pair. */
 class LodInstances {
   readonly near: THREE.InstancedMesh;
@@ -162,9 +190,14 @@ export function buildMountainLanguage(
 
   // --- instanced props with LOD ---
   const lodSets: LodInstances[] = [];
-  const addLod = (pair: LodPair, items: PropPlacement[], tinted: boolean): void => {
+  const addLod = (
+    pair: LodPair,
+    items: PropPlacement[],
+    tinted: boolean,
+    matrixFor: (p: PropPlacement) => THREE.Matrix4 = (p) => placementMatrix(p, groundY(p.x, p.z)),
+  ): void => {
     if (items.length === 0) return;
-    const matrices = items.map((p) => placementMatrix(p, groundY(p.x, p.z)));
+    const matrices = items.map(matrixFor);
     const colors = tinted ? items.map((p) => new THREE.Color(p.color ?? 0xffffff)) : null;
     const set = new LodInstances(templateMesh(pair.near), templateMesh(pair.far), matrices, colors);
     group.add(set.near, set.far);
@@ -174,6 +207,7 @@ export function buildMountainLanguage(
     library.fence,
     plan.filter((p) => p.kind === 'fence'),
     false,
+    (p) => fenceMatrix(p, groundY),
   );
   addLod(
     library.flag,
