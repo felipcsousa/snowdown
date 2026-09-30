@@ -11,7 +11,7 @@ import {
 import { arcToPhase, type DetachProfile } from '../../../simulation/mountain/detachProfile';
 import { CHAIR_SEAT_OFFSET_Y } from '../../../simulation/mountain/pinepeak/pinepeakMountain';
 import { bakeTemplate, type PinePeakLibrary } from './pinepeakLibrary';
-import { liftStationPlacements } from './pinepeakStations';
+import { liftStationPlacements, STATION_SIGN_PIVOT } from './pinepeakStations';
 
 /**
  * PinePeak chairlift visuals. The rope is ONE closed loop (LiftLoop, shared
@@ -38,6 +38,10 @@ const ROPE_RADIUS_M = 0.045;
 const TOWER_HEAD_TOP = 1.3;
 /** Grip on the cable, chair frame (seat origin, faces −Z). */
 const GRIP_LOCAL = new THREE.Vector3(0, 2.3, 0.35);
+/** The station sign's own pivot, in template coordinates (pinepeakStations). */
+const SIGN_PIVOT_VEC = new THREE.Vector3(...STATION_SIGN_PIVOT);
+/** Identity rotation, for hanging a local correction off a station matrix. */
+const IDENTITY_Q = new THREE.Quaternion();
 /** Pendulum sway amplitude (rad) and angular rates (rad/s). */
 const SWAY_PITCH = 0.045;
 const SWAY_ROLL = 0.025;
@@ -348,11 +352,26 @@ export class PinePeakLiftVisuals {
         // rope runs to the right gets the template mirrored across X.
         const rq = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, placement.faceYaw, 0));
         const scale = new THREE.Vector3(placement.mirror, 1, 1);
-        for (const mesh of bakeTemplate(variant.body, [
-          new THREE.Matrix4().compose(placement.root, rq, scale),
-        ])) {
+        const stationMatrix = new THREE.Matrix4().compose(placement.root, rq, scale);
+        for (const mesh of bakeTemplate(variant.body, [stationMatrix])) {
           this.group.add(mesh);
           this.disposables.push(mesh.geometry);
+        }
+        // The LOAD/UNLOAD board is the one piece of modelled text in the
+        // template, and mirroring the station would read it backwards. It
+        // ships as its own node pivoted on the centre of the plate, so undo
+        // the mirror about that pivot: the plate is symmetric about it and
+        // does not move on the facade, and the letters read the right way
+        // round. Both matrices carry the same ±X, so the product keeps a
+        // positive determinant and no triangle winding is flipped.
+        if (variant.sign) {
+          const signMatrix = stationMatrix.clone().multiply(
+            new THREE.Matrix4().compose(SIGN_PIVOT_VEC, IDENTITY_Q, scale),
+          );
+          for (const mesh of bakeTemplate(variant.sign, [signMatrix])) {
+            this.group.add(mesh);
+            this.disposables.push(mesh.geometry);
+          }
         }
         const wheel = new THREE.Mesh(variant.wheel.geometry, variant.wheel.materials);
         wheel.position.copy(placement.hub);

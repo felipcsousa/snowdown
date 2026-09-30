@@ -40,14 +40,19 @@ export interface BoardRackTemplate {
 
 /**
  * Chairlift terminal (tools/blender/lift_station.py): one static body (volume,
- * piers, apron, hut, roof snow — merged, one group per material) plus the
- * bullwheel, whose origin is its hub so the runtime can spin it in place.
- * The body's origin is on the ground at the footprint centre; the hub sits
- * at (0, 2.8, +4.3) from it (see pinepeakStations.ts).
+ * piers, apron, hut, roof snow — merged, one group per material), the
+ * bullwheel, whose origin is its hub so the runtime can spin it in place, and
+ * the LOAD/UNLOAD board, whose origin is the centre of the plate so a mirrored
+ * station can counter-mirror it on its own. The body's origin is on the ground
+ * at the footprint centre; the hub sits at (0, 2.8, +4.3) from it and the
+ * sign's pivot at (0, 6.3, −5.77) (see pinepeakStations.ts).
  */
 export interface StationTemplate {
   body: MeshTemplate;
   wheel: MeshTemplate;
+  /** The LOAD/UNLOAD board (null with an older library GLB, which merges it
+   *  into the body — that board is then mirrored along with everything else). */
+  sign: MeshTemplate | null;
 }
 
 /**
@@ -201,7 +206,8 @@ export function extractPinePeakLibrary(
   const terminal = meshTemplate(root, 'LIFT_TERMINAL');
   const bullwheel = meshTemplate(root, 'LIFT_BULLWHEEL');
   // Terminal and groomer are groups of meshes under a root empty; the station
-  // wheel stays a template of its own (its origin is the hub).
+  // wheel and sign stay templates of their own (their origins are the hub and
+  // the centre of the plate, so the runtime can move/spin them on their own).
   const stationOf = (prefix: string): StationTemplate | null =>
     root.getObjectByName(`${prefix}_shell`)
       ? {
@@ -213,6 +219,9 @@ export function extractPinePeakLibrary(
             `${prefix}_snow`,
           ),
           wheel: meshTemplate(root, `${prefix}_wheel`),
+          sign: root.getObjectByName(`${prefix}_sign`)
+            ? meshTemplate(root, `${prefix}_sign`)
+            : null,
         }
       : null;
   const stationBase = stationOf('LIFT_STATION_BASE');
@@ -273,7 +282,10 @@ export function extractPinePeakLibrary(
       const templates = [chair, towerHead, terminal, bullwheel];
       if (station) {
         // base/top may be the same shared template: dispose each once.
-        for (const st of new Set([station.base, station.top])) templates.push(st.body, st.wheel);
+        for (const st of new Set([station.base, station.top])) {
+          templates.push(st.body, st.wheel);
+          if (st.sign) templates.push(st.sign);
+        }
       }
       if (snowcat) templates.push(snowcat);
       for (const t of templates) {

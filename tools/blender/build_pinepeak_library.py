@@ -20,16 +20,20 @@ named for the runtime lookup (src/render/mountain/pinepeak/pinepeakLibrary.ts):
                    empty on the ground at the footprint centre, nose toward the
                    line (glTF −Z), over LIFT_STATION_BASE_shell (gabled
                    timber roof, trusses, columns, glazed machine bay, drive
-                   house, hub pedestal, nets, LOAD board, lamps), _wheel
-                   (ORIGIN = the hub at cable height: spun by the runtime),
-                   _ground (packed-snow pad, deck, loading carpet + paint, the
-                   switchback queue maze on the up-line side, 4 turnstiles),
-                   _hut (operator cabin, window on the loading point) and _snow
+                   house, hub pedestal, nets, sign stays, lamps), _sign (the
+                   LOAD board; ORIGIN = the centre of the plate, so the runtime
+                   can counter-mirror this node alone and keep the letters
+                   readable on a mirrored station), _wheel (ORIGIN = the hub at
+                   cable height: spun by the runtime), _ground (packed-snow pad,
+                   deck, loading carpet + paint, the switchback queue maze on
+                   the up-line side, 4 turnstiles), _hut (operator cabin,
+                   window on the loading point) and _snow
   LIFT_STATION_TOP   top terminal, UNLOADING ONLY: same children as BASE
-                   (LIFT_STATION_TOP_shell/_wheel/_ground/_hut/_snow) but the
-                   ground is an unloading ramp under the arriving line and an
-                   exit chute, with an UNLOAD board. Hub at (0, 2.8, +4.3) from
-                   the root in glTF axes for both; chairs travel the whole loop
+                   (LIFT_STATION_TOP_shell/_sign/_wheel/_ground/_hut/_snow) but
+                   the ground is an unloading ramp under the arriving line and
+                   an exit chute, and _sign carries the wider UNLOAD board. Hub
+                   at (0, 2.8, +4.3) from the root in glTF axes for both, the
+                   sign pivot at (0, 6.3, −5.77); chairs travel the whole loop
                    around the wheel (see lift_station.py for the swept-volume
                    contract and which X side is the up line).
                    These REPLACE the old single LIFT_STATION.
