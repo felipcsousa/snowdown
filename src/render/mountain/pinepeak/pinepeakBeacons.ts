@@ -153,7 +153,11 @@ export function placeBeacons(
 const POLE = new THREE.Color(0x4a4f58);
 const KNOB = new THREE.Color(0xffc81f);
 
-function paint(geo: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeometry {
+function paint(
+  geo: THREE.BufferGeometry,
+  color: THREE.Color,
+  keepUv = false,
+): THREE.BufferGeometry {
   // mergeGeometries() refuses a mix of indexed and non-indexed inputs (the
   // indexed cylinder pole next to the non-indexed icosahedron knob): flatten
   // everything to non-indexed, as colored() does in pinepeakVillage.ts.
@@ -163,7 +167,7 @@ function paint(geo: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeome
   const arr = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) arr.set([color.r, color.g, color.b], i * 3);
   g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-  g.deleteAttribute('uv');
+  if (!keepUv) g.deleteAttribute('uv');
   return g;
 }
 
@@ -173,7 +177,7 @@ export interface BeaconVisuals {
   dispose(): void;
 }
 
-const FLAG_SEGMENTS = 8;
+const FLAG_SEGMENTS = 24;
 
 export function buildBeacons(
   masts: readonly BeaconMast[],
@@ -185,17 +189,17 @@ export function buildBeacons(
   const flags: THREE.BufferGeometry[] = [];
   masts.forEach((m, mi) => {
     const y0 = groundY(m.x, m.z) - 0.3;
-    const pole = new THREE.CylinderGeometry(0.11, 0.2, m.height + 0.3, 6);
+    const pole = new THREE.CylinderGeometry(0.11, 0.2, m.height + 0.3, 12);
     pole.translate(m.x, y0 + (m.height + 0.3) / 2, m.z);
     poles.push(paint(pole, POLE));
-    const knob = new THREE.IcosahedronGeometry(0.34, 0);
+    const knob = new THREE.IcosahedronGeometry(0.24, 1);
     knob.translate(m.x, y0 + m.height + 0.4, m.z);
     poles.push(paint(knob, KNOB));
     const [w, h] = m.flag;
     m.colors.forEach((hex, i) => {
       // Flags hang from the top down, each on its own slice of the pole.
       const top = y0 + m.height - 0.6 - i * (h + 0.35);
-      const g = new THREE.PlaneGeometry(w, h, FLAG_SEGMENTS, 3);
+      const g = new THREE.PlaneGeometry(w, h, FLAG_SEGMENTS, 12);
       g.translate(w / 2 + 0.12, top - h / 2, 0);
       const pos = g.getAttribute('position');
       const wave = new Float32Array(pos.count);
@@ -206,7 +210,7 @@ export function buildBeacons(
       const phase = new Float32Array(pos.count).fill(hash01(mi, i, 401) * 6.28);
       g.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
       g.translate(m.x, 0, m.z);
-      flags.push(paint(g, new THREE.Color(hex)));
+      flags.push(paint(g, new THREE.Color(hex), true));
     });
   });
 
@@ -231,7 +235,7 @@ export function buildBeacons(
   if (flagGeo) {
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.75,
+      roughness: 0.9,
       side: THREE.DoubleSide,
       flatShading: true,
     });
@@ -240,17 +244,35 @@ export function buildBeacons(
       shader.vertexShader = shader.vertexShader
         .replace(
           'void main() {',
-          'attribute float aWave;\nattribute float aPhase;\nuniform float uTime;\nvoid main() {',
+          'attribute float aWave;\nattribute float aPhase;\nvarying vec2 vClothUv;\nuniform float uTime;\nvoid main() {',
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
           {
+            vClothUv = uv;
             // Pinned at the pole (aWave 0), rippling harder toward the tip.
-            float ph = uTime * 3.2 - aWave * 8.0 + aPhase;
-            transformed.z += sin(ph) * aWave * 1.1 + sin(ph * 2.3) * aWave * 0.3;
-            transformed.y += sin(ph * 1.7) * aWave * aWave * 0.35 - aWave * aWave * 0.4;
+            float ph = uTime * 2.1 - aWave * 7.0 + aPhase;
+            transformed.z += sin(ph) * aWave * 0.55 + sin(ph * 2.3) * aWave * 0.12;
+            transformed.y += sin(ph * 1.7) * aWave * aWave * 0.12 - aWave * aWave * 0.28;
           }`,
+        );
+    };
+    const clothCompile = mat.onBeforeCompile;
+    mat.onBeforeCompile = (shader, renderer) => {
+      clothCompile(shader, renderer);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vClothUv;')
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          float u = vClothUv.x, t = vClothUv.y;
+          float peak = max(.70 - abs(u-.48)*1.6, .58 - abs(u-.70)*1.8);
+          float aa = max(fwidth(t), .001);
+          float mountain = (1.0-smoothstep(peak-aa,peak+aa,t)) * smoothstep(.28-aa,.28+aa,t)
+            * step(.23,u) * (1.0-step(.88,u));
+          float hem = max(1.0-step(.045,u), max(1.0-step(.035,t),step(.965,t)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.89,.80,.63), max(mountain,hem));`,
         );
     };
     mat.customProgramCacheKey = () => 'pinepeak-beacon-flag';

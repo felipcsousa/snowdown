@@ -85,7 +85,12 @@ class Builder:
     def box(self, mat, cx, cy, cz, sx, sy, sz, rz=0.0):
         before = set(self.bm.faces)
         m = Matrix.Translation((cx, cy, cz)) @ Matrix.Rotation(rz, 4, "Z") @ Matrix.Diagonal((sx, sy, sz, 1.0))
-        bmesh.ops.create_cube(self.bm, size=1.0, matrix=m)
+        new = bmesh.ops.create_cube(self.bm, size=1.0, matrix=m)["verts"]
+        # Small joinery catches highlights; primary wall masses stay inexpensive.
+        if min(sx, sy, sz) >= 0.09 and max(sx, sy, sz) < 6:
+            edges = list({e for v in new for e in v.link_edges})
+            bmesh.ops.bevel(self.bm, geom=edges, offset=min(.025, min(sx,sy,sz)*.12),
+                            segments=1, affect="EDGES")
         self._tag(before, mat)
 
     def hull(self, mat, points):
@@ -139,6 +144,7 @@ class Builder:
     def build(self, name):
         me = bpy.data.meshes.new(name)
         self.bm.normal_update()
+        bmesh.ops.recalc_face_normals(self.bm, faces=self.bm.faces[:])
         self.bm.to_mesh(me)
         self.bm.free()
         ob = bpy.data.objects.new(name, me)
@@ -214,9 +220,17 @@ def window(b, x, y_face, z, w=1.1, h=1.3, shutters=True, front=True):
     b.ring("V_FASCIA", x, yf, z, w, h, 0.07, 0.14)
     b.box("V_TRIM", x, yf + s * 0.015, z, 0.06, 0.12, h)  # mullions
     b.box("V_TRIM", x, yf + s * 0.015, z, w, 0.12, 0.06)
+    # Projecting sill and a thin snow lip separate the window from the wall.
+    b.box("V_TRIM", x, y_face + s * .16, z-h/2-.11, w+.32, .34, .12)
+    b.box("V_SNOW", x, y_face + s * .18, z-h/2-.035, w+.26, .30, .035)
     if shutters:
         for side in (-1, 1):
-            b.box("V_SHUTTER", x + side * (w / 2 + 0.36), y_face + s * 0.05, z, 0.58, 0.09, h + 0.14)
+            sx = x + side * (w / 2 + 0.36)
+            b.box("V_SHUTTER", sx, y_face + s * .05, z, .58, .09, h+.14)
+            for k in range(6):
+                b.box("V_FASCIA", sx, y_face+s*.102, z-h*.38+k*h*.15, .44,.018,.022)
+            for dz in (-h*.38,h*.38):
+                b.box("V_TRIM", sx,y_face+s*.115,z+dz,.48,.025,.045)
 
 
 def side_window(b, x_face, y, z, w=1.1, h=1.3):
@@ -254,10 +268,17 @@ def door(b, x, y_face, z0, w=1.2, h=2.1, canopy=True, step=0.3):
 
 def balcony(b, w, y_face, z, depth=1.3):
     b.box("V_DOOR", 0, y_face - depth / 2, z, w, depth, 0.22)
-    b.box("V_WOOD", 0, y_face - depth + 0.05, z + 0.55, w, 0.1, 0.9)
-    for i in range(int(w / 1.2) + 1):
-        x = -w / 2 + i * (w / max(1, int(w / 1.2)))
-        b.box("V_WOOD", x, y_face - depth + 0.05, z + 0.55, 0.12, 0.14, 1.0)
+    rail_y = y_face-depth+.05
+    b.box("V_FASCIA",0,rail_y,z+.99,w+.12,.16,.12)
+    b.box("V_WOOD",0,rail_y,z+.18,w,.10,.10)
+    count = max(2,int(w/.38))
+    for i in range(count+1):
+        x = -w/2+i*w/count
+        b.box("V_WOOD",x,rail_y,z+.56,.10,.10,.78)
+    for side in (-1,1):
+        b.box("V_FASCIA",side*w/2,y_face-depth/2,z+.99,.12,depth,.12)
+        for k in range(1,4):
+            b.box("V_WOOD",side*w/2,y_face-k*depth/4,z+.56,.10,.10,.78)
 
 
 def chimney(b, x, y, z0, h):
@@ -268,6 +289,30 @@ def chimney(b, x, y, z0, h):
 # ---------------------------------------------------------------------------
 # building types
 # ---------------------------------------------------------------------------
+
+
+def facade_details(b, w, d, bottom, top, timber=True):
+    """Low relief siding, stone courses, corner posts and eave trim."""
+    for x in (-w/2+.12,w/2-.12):
+        b.box("V_FASCIA",x,-d/2-.035,(bottom+top)/2,.18,.11,top-bottom)
+    for z in (bottom,top):
+        b.box("V_TRIM",0,-d/2-.04,z,w,.13,.12)
+        for side in (-1,1):
+            b.box("V_FASCIA",side*(w/2+.02),0,z,.10,d,.10)
+    if timber:
+        for i in range(1,int((top-bottom)/.38)):
+            z=bottom+i*.38
+            b.box("V_FASCIA",0,-d/2-.014,z,w-.3,.025,.018)
+            b.box("V_FASCIA",0,d/2+.014,z,w-.3,.025,.018)
+            for side in (-1,1):
+                b.box("V_FASCIA",side*(w/2+.014),0,z,.025,d-.3,.018)
+    # Mortar reveals stay behind windows and inside the foundation projection.
+    for z in (.30,.65,.98):
+        if z>=bottom: continue
+        b.box("V_FASCIA",0,-d/2-.156,z,w+.22,.018,.022)
+    for k in range(int(w/.85)):
+        x=-w/2+(k+.5)*.85
+        b.box("V_FASCIA",x,-d/2-.156,.47,.018,.018,.30)
 
 
 def chalet(mats):
@@ -294,6 +339,7 @@ def chalet(mats):
     window(b, 0, -d / 2, 7.2 + rise * 0.35, w=1.0, h=1.0, shutters=False)
     door(b, 0, -d / 2, 1.2, w=1.3, h=2.1)
     chimney(b, w * 0.22, d * 0.2, 7.2 + rise * 0.6, 2.4)
+    facade_details(b,w,d,1.2,7.2)
     return b.build("BLD_CHALET")
 
 
@@ -339,6 +385,9 @@ def lchalet(mats):
             window(b, x, d * 0.15 - d * 0.35, z)
     door(b, w * 0.22, d * 0.15 - d * 0.35, 1.2, w=1.2, h=2.1)
     chimney(b, w * 0.3, d * 0.2, 6.7 + rise * 0.5, 2.2)
+    for z in (1.3,4.0,6.65):
+        b.box("V_TRIM",w*.22,-d*.2-.06,z,w*.5,.14,.12)
+        b.box("V_FASCIA",cx,cy-cd/2-.06,z,cw,.14,.12)
     return b.build("BLD_LCHALET")
 
 
@@ -420,6 +469,7 @@ def hotel(mats):
     b.hull("V_SNOW", p)
     for x in (-w * 0.3, w * 0.32):
         chimney(b, x, d * 0.18, top + 1.5, 3.0)
+    facade_details(b,w,d,3.2,top,False)
     return b.build("BLD_HOTEL")
 
 
@@ -454,6 +504,7 @@ def shop(mats):
     for y in (-d * 0.2, d * 0.2):
         side_window(b, w / 2, y, 2.4)
         side_window(b, -w / 2, y, 2.4)
+    facade_details(b,w,d,.6,4.6)
     return b.build("BLD_SHOP")
 
 
@@ -477,7 +528,15 @@ def aframe(mats):
            Vector((-w * 0.32, -d / 2 - 0.15, 1.4)), Vector((w * 0.32, -d / 2 - 0.15, 1.4)), Vector((0, -d / 2 - 0.15, h * 0.78))]
     b.hull("V_GLASS", tri)
     b.box("V_FASCIA", 0, -d / 2 - 1.2, 0.9, w * 0.8, 2.4, 0.2)
-    b.box("V_WOOD", 0, -d / 2 - 2.35, 1.4, w * 0.8, 0.1, 0.9)
+    for x in (-w*.16,0,w*.16):
+        height=h*.78-(abs(x)/(w*.32))*(h*.78-1.4)
+        b.box("V_TRIM",x,-d/2-.18,(height+1.4)/2,.10,.12,height-1.4)
+    for z in (3.0,4.5):
+        width=w*.64*(1-(z-1.4)/(h*.78-1.4))
+        b.box("V_TRIM",0,-d/2-.18,z,width,.12,.10)
+    b.box("V_FASCIA",0,-d/2-2.35,1.9,w*.8,.14,.12)
+    for k in range(15):
+        b.box("V_WOOD",-w*.4+k*w*.8/14,-d/2-2.35,1.4,.10,.10,.90)
     chimney(b, w * 0.18, d * 0.15, h * 0.55, 3.8)
     return b.build("BLD_AFRAME")
 
@@ -500,6 +559,7 @@ def stonehouse(mats):
         side_window(b, w / 2, y, 4.8)
         side_window(b, -w / 2, y, 4.8)
     chimney(b, -w * 0.2, d * 0.15, 6.2 + rise * 0.55, 2.8)
+    facade_details(b,w,d,3.2,6.2,False)
     return b.build("BLD_STONEHOUSE")
 
 

@@ -34,6 +34,8 @@ export const BOARD_RACK_BOX = {
 } as const;
 
 export const BOARD_RACKS: readonly BoardRackSpot[] = [
+  // Village plaza: equipment storage stays separate from terrace seating.
+  { x: 43, z: -944, yaw: Math.PI },
   // Summit Express base: east of the station, clear of the summit-line arrival.
   { x: 172, z: -780, yaw: Math.PI },
   // Pine Lift base: behind and left of the terminal, angled at the flat pad.

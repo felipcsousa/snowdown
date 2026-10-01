@@ -123,11 +123,53 @@ const SPEED_CROUCH = 0.3;
 const SKID_POSE = 0.65;
 
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+const smooth01 = (v: number): number => {
+  const t = clamp01(v);
+  return t * t * (3 - 2 * t);
+};
+
+/** Only riding poses permit additive offsets; other clips own their contacts. */
+export function bodyPoseWeight(weights: ReadonlyMap<RiderClip, number>): number {
+  let total = 0;
+  let riding = 0;
+  for (const [clip, weight] of weights) {
+    total += weight;
+    if (
+      clip === 'ride' ||
+      clip === 'carve_toe' ||
+      clip === 'carve_heel' ||
+      clip === 'brake' ||
+      clip === 'tuck' ||
+      clip === 'air'
+    )
+      riding += weight;
+  }
+  return total > 1e-4 ? clamp01(riding / total) : 0;
+}
 
 function zeroWeights(): Record<RiderClip, number> {
   const w = {} as Record<RiderClip, number>;
   for (const c of RIDER_CLIPS) w[c] = 0;
   return w;
+}
+
+/** State-driven clips hold their last sample while their weight fades out. */
+export function clipPlaybackRate(clip: RiderClip, loopRate: number, variation: number): number {
+  switch (clip) {
+    case 'fall':
+    case 'fall_toe':
+    case 'recover':
+    case 'recover_toe':
+    case 'shake':
+    case 'skate':
+      return 0;
+    case 'walk_carry':
+      return loopRate;
+    case 'stand_carry':
+      return 1;
+    default:
+      return loopRate * variation;
+  }
 }
 
 export function riderAnimTargets(s: Readonly<RiderAnimInput>): RiderAnimTargets {
@@ -140,15 +182,6 @@ export function riderAnimTargets(s: Readonly<RiderAnimInput>): RiderAnimTargets 
     weights.seated = 1;
     return { weights, progress, loopRate: 1 };
   }
-  if (s.onFoot) {
-    const walking = s.speedMs > 0.2;
-    weights[walking ? 'walk_carry' : 'stand_carry'] = 1;
-    return {
-      weights,
-      progress,
-      loopRate: walking ? Math.max(0.5, s.speedMs / WALK_CLIP_SPEED_MS) : 1,
-    };
-  }
   const toeFall = s.fallSide === 'toe';
   if (s.condition === 'FALLEN') {
     const clip = toeFall ? 'fall_toe' : 'fall';
@@ -159,7 +192,10 @@ export function riderAnimTargets(s: Readonly<RiderAnimInput>): RiderAnimTargets 
   if (s.condition === 'RECOVERING') {
     if (s.conditionSec < RECOVER_ANIM_SEC) {
       const clip = toeFall ? 'recover_toe' : 'recover';
-      weights[clip] = 1;
+      const shake = smooth01((s.conditionSec - (RECOVER_ANIM_SEC - 0.18)) / 0.18);
+      weights[clip] = 1 - shake;
+      weights.shake = shake;
+      progress.shake = 0;
       progress[clip] = clamp01(s.conditionSec / RECOVER_ANIM_SEC);
     } else {
       weights.shake = 1;
@@ -167,18 +203,25 @@ export function riderAnimTargets(s: Readonly<RiderAnimInput>): RiderAnimTargets 
     }
     return { weights, progress, loopRate };
   }
+  if (s.onFoot) {
+    const walking = smooth01((s.speedMs - 0.05) / 0.5);
+    weights.walk_carry = walking;
+    weights.stand_carry = 1 - walking;
+    return { weights, progress, loopRate: Math.max(0, s.speedMs) / WALK_CLIP_SPEED_MS };
+  }
   const popped = (s.verticalSpeedMs ?? 0) > POP_VY_MS && s.airtimeSec > 0.02;
   if (!s.grounded && (s.airtimeSec > AIR_DELAY_SEC || popped)) {
+    const vy = s.verticalSpeedMs ?? 0;
+    const h = s.heightAboveGround ?? 99;
+    const spot = vy < -1 ? smooth01((1.6 - h) / 1.2) : 0;
     if (s.grabbing) {
       const kind = s.grab === 'nose' || s.grab === 'tail' || s.grab === 'method' ? s.grab : null;
-      weights[kind ? (`grab_${kind}` as RiderClip) : 'grab'] = 1;
+      weights[kind ? (`grab_${kind}` as RiderClip) : 'grab'] = 1 - spot;
+      weights.ride = spot;
       return { weights, progress, loopRate: 1 };
     }
     // Spotting the landing: falling toward close snow, the legs come out of
     // the air pose into the riding stance before touchdown.
-    const vy = s.verticalSpeedMs ?? 0;
-    const h = s.heightAboveGround ?? 99;
-    const spot = vy < -1 ? clamp01((1.6 - h) / 1.2) : 0;
     weights.air = 1 - spot;
     weights.ride = spot;
     return { weights, progress, loopRate: 1 };

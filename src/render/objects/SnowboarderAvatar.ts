@@ -7,6 +7,8 @@ import {
   RIDER_CLIPS,
   clipBlendRate,
   riderAnimTargets,
+  bodyPoseWeight,
+  clipPlaybackRate,
   type RiderAnimInput,
   type RiderClip,
 } from './riderAnimation';
@@ -38,8 +40,14 @@ const FEET_Y = -0.7125;
 const BOARD_TOP_Y = 0.014;
 /** Board held at the side on foot: below the grip hand, toward the rider's
  *  outside (rig), rotated so the deck plane is vertical. */
-const CARRY_OFFSET = new THREE.Vector3(0, -0.15, 0);
+const CARRY_EDGE_M = 0.15;
+/** Nose raised and tail lowered, like a relaxed grip beside the hip. */
+const CARRY_PITCH_RAD = 0.35;
+/** R_Hand is the wrist joint; the grip sits on the glove's outside surface. */
+const CARRY_GRIP_OUTSET_M = 0.04;
 const CARRY_AXIS = new THREE.Vector3(0, 0, 1);
+const CARRY_PITCH_AXIS = new THREE.Vector3(1, 0, 0);
+const CARRY_PITCH_Q = new THREE.Quaternion().setFromAxisAngle(CARRY_PITCH_AXIS, CARRY_PITCH_RAD);
 /** Dangling on the chair: nose-down pitch about the rig's lateral axis. */
 const DANGLE_AXIS = new THREE.Vector3(1, 0, 0);
 /**
@@ -399,7 +407,7 @@ export class SnowboarderAvatar {
       }
       // Microvariation: the loops breathe a little instead of ticking like a
       // metronome.
-      const rate = targets.loopRate * (1 + 0.06 * noise1(this.clipTime * 0.35, 3));
+      const variation = 1 + 0.06 * noise1(this.clipTime * 0.35, 3);
       for (const [name, action] of this.clipActions) {
         action.setEffectiveWeight((this.smoothedWeights.get(name) ?? 0) / Math.max(total, 1e-4));
         const progress = targets.progress[name];
@@ -408,7 +416,9 @@ export class SnowboarderAvatar {
           action.timeScale = 0;
           action.time = progress * action.getClip().duration * 0.999;
         } else {
-          action.timeScale = rate;
+          // Walking is distance-driven: noise changes foot speed against the
+          // ground. Standing breathes at its own rate even when walk is paused.
+          action.timeScale = clipPlaybackRate(name, targets.loopRate, variation);
         }
       }
     }
@@ -466,7 +476,7 @@ export class SnowboarderAvatar {
   private applyBodyLayer(): void {
     const layer = this.bodyLayer;
     if (!layer) return;
-    const w = layer.weight * (1 - this.onFootBlend) * (1 - this.seated);
+    const w = layer.weight * bodyPoseWeight(this.smoothedWeights);
     this.bones.apply(layer, w, 1 / Math.max(this.skinnedScale, 1e-4));
   }
 
@@ -604,7 +614,7 @@ export class SnowboarderAvatar {
   /**
    * Board in hand (blend f): the deck swings from under the feet to the
    * carrying hand — held by its top edge at the rider's side, plane
-   * vertical, length along the walking direction.
+   * vertical, nose slightly raised along the walking direction.
    */
   private carryBoard(f: number): void {
     const g = this.boardGroup;
@@ -619,13 +629,18 @@ export class SnowboarderAvatar {
     const hand = this.rig.worldToLocal(this.carryHand.getWorldPosition(this.carryScratch));
     // Board origin is its centre on the deck plane; FEET_Y offsets are baked
     // into the children, so move the group by (target − rest centre).
-    // Bindings face the body (deck top toward the rider's side).
-    this.carryQ.setFromAxisAngle(CARRY_AXIS, (this.stance === 'goofy' ? -1 : 1) * (Math.PI / 2));
+    // Bindings face away from the legs; highbacks otherwise cut through the
+    // pants even when the deck itself follows the carrying hand correctly.
+    const side = this.stance === 'goofy' ? -1 : 1;
+    this.carryQ.setFromAxisAngle(CARRY_AXIS, -side * (Math.PI / 2)).premultiply(CARRY_PITCH_Q);
     g.quaternion.identity().slerp(this.carryQ, f);
     // The deck sits at FEET_Y inside the group: place the group so that
     // point lands on the grip (rotation happens about the group origin).
-    const deck = this.carryDeck.set(0, FEET_Y, 0).applyQuaternion(g.quaternion);
-    const target = hand.add(CARRY_OFFSET).sub(deck);
+    // Rotate around the gripped upper edge, so pitching the board cannot
+    // move the grip away from the glove.
+    const deck = this.carryDeck.set(-side * CARRY_EDGE_M, FEET_Y, 0).applyQuaternion(g.quaternion);
+    const target = hand.sub(deck);
+    target.x += side * CARRY_GRIP_OUTSET_M;
     g.position.set(0, 0, 0).lerp(target, f);
   }
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { surfaceCoordinates, applyVillageSurfaces } from './villageSurfaces';
 import type { CrowdPerson } from './pinepeakCrowd';
 import { nodePeople } from './pinepeakNodes';
 import { PROP_SCALE } from './pinepeakScale';
@@ -231,8 +232,12 @@ function paneZ(
   g.translate(x, y, zFace - side * (FRAME_D / 2 - GLASS_IN));
   win.push(skyGlass(g));
   const zf = zFace + side * (FRAME_D / 2 - 0.02);
-  parts.push(box(WIN_W + FRAME_T * 2, FRAME_T, FRAME_D, x, y + WIN_H / 2 + FRAME_T / 2, zf, FASCIA));
-  parts.push(box(WIN_W + FRAME_T * 2, FRAME_T, FRAME_D, x, y - WIN_H / 2 - FRAME_T / 2, zf, FASCIA));
+  parts.push(
+    box(WIN_W + FRAME_T * 2, FRAME_T, FRAME_D, x, y + WIN_H / 2 + FRAME_T / 2, zf, FASCIA),
+  );
+  parts.push(
+    box(WIN_W + FRAME_T * 2, FRAME_T, FRAME_D, x, y - WIN_H / 2 - FRAME_T / 2, zf, FASCIA),
+  );
   for (const s of [-1, 1]) {
     parts.push(box(FRAME_T, WIN_H, FRAME_D, x + s * (WIN_W / 2 + FRAME_T / 2), y, zf, FASCIA));
   }
@@ -240,7 +245,9 @@ function paneZ(
   parts.push(box(WIN_W, 0.06, FRAME_D * 0.8, x, y, zf + side * 0.02, TRIM));
   if (shutters) {
     for (const s of [-1, 1]) {
-      parts.push(box(0.58, WIN_H + 0.14, 0.09, x + s * (WIN_W / 2 + 0.36), y, zFace + side * 0.05, SHUTTER));
+      parts.push(
+        box(0.58, WIN_H + 0.14, 0.09, x + s * (WIN_W / 2 + 0.36), y, zFace + side * 0.05, SHUTTER),
+      );
       parts.push(box(0.5, 0.06, 0.05, x + s * (WIN_W / 2 + 0.36), y, zFace + side * 0.08, TRIM));
     }
   }
@@ -259,8 +266,12 @@ function paneX(
   g.translate(xFace - side * (FRAME_D / 2 - GLASS_IN), y, z);
   win.push(skyGlass(g));
   const xf = xFace + side * (FRAME_D / 2 - 0.02);
-  parts.push(box(FRAME_D, FRAME_T, WIN_W + FRAME_T * 2, xf, y + WIN_H / 2 + FRAME_T / 2, z, FASCIA));
-  parts.push(box(FRAME_D, FRAME_T, WIN_W + FRAME_T * 2, xf, y - WIN_H / 2 - FRAME_T / 2, z, FASCIA));
+  parts.push(
+    box(FRAME_D, FRAME_T, WIN_W + FRAME_T * 2, xf, y + WIN_H / 2 + FRAME_T / 2, z, FASCIA),
+  );
+  parts.push(
+    box(FRAME_D, FRAME_T, WIN_W + FRAME_T * 2, xf, y - WIN_H / 2 - FRAME_T / 2, z, FASCIA),
+  );
   for (const s of [-1, 1]) {
     parts.push(box(FRAME_D, WIN_H, FRAME_T, xf, y, z + s * (WIN_W / 2 + FRAME_T / 2), FASCIA));
   }
@@ -349,7 +360,9 @@ function buildChalet(
         parts.push(box(bw, 0.22, 1.3, wx, by, d / 2 + 0.65, FASCIA));
         parts.push(box(bw, 0.12, 0.1, wx, by + 0.55, d / 2 + 1.25, FASCIA));
         for (let k = 0; k < 3; k++) {
-          parts.push(box(0.1, 0.9, 0.12, wx - bw / 2 + (bw * (k + 0.5)) / 3, by + 0.5, d / 2 + 1.25, FASCIA));
+          parts.push(
+            box(0.1, 0.9, 0.12, wx - bw / 2 + (bw * (k + 0.5)) / 3, by + 0.5, d / 2 + 1.25, FASCIA),
+          );
         }
         parts.push(box(0.18, 0.34, 0.9, wx - bw / 2 + 0.2, by - 0.28, d / 2 + 0.45, FASCIA));
         parts.push(box(0.18, 0.34, 0.9, wx + bw / 2 - 0.2, by - 0.28, d / 2 + 0.45, FASCIA));
@@ -393,6 +406,18 @@ function buildChalet(
     parts.push(colored(clock, new THREE.Color(0xf6f1e4)));
   }
 
+  for (const part of parts) {
+    const color = part.getAttribute('color');
+    const tint = new THREE.Color().setRGB(color.getX(0), color.getY(0), color.getZ(0));
+    const material = tint.equals(STONE)
+      ? 'V_STONE'
+      : tint.equals(SNOW)
+        ? 'V_SNOW'
+        : tint.r > 0.65 && tint.g > 0.6
+          ? 'V_PLASTER'
+          : 'V_WOOD';
+    surfaceCoordinates(part, material);
+  }
   const body = mergeGeometries(parts)!;
   const windows = mergeGeometries(win.map((g) => colored(g, new THREE.Color(0xffffff))))!;
   for (const g of [...parts, ...win]) g.dispose();
@@ -587,14 +612,20 @@ function buildTyped(
   const body: THREE.BufferGeometry[] = [];
   const glass: THREE.BufferGeometry[] = [];
   parts.forEach((part, i) => {
-    const g = part.geometry.clone().applyMatrix4(m);
+    const g = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry.clone();
     if (part.material === 'V_GLASS') {
+      g.applyMatrix4(m);
       // in world space now, and a building only yaws: world Y is pane height
       glass.push(skyGlass(g));
       return;
     }
+    surfaceCoordinates(g, part.material);
+    g.applyMatrix4(m);
     const color = pick(part.material, 31 + i) ?? part.color;
-    body.push(colored(g, color));
+    const projectedUv = g.getAttribute('uv');
+    const painted = colored(g, color);
+    painted.setAttribute('uv', projectedUv);
+    body.push(painted);
   });
   const merged = mergeGeometries(body)!;
   const windows = glass.length ? mergeGeometries(glass)! : null;
@@ -660,6 +691,7 @@ export function buildVillage(
     flatShading: true,
     roughness: 0.85,
   });
+  const surfaceAtlas = applyVillageSurfaces(bodyMat);
   const windowMat = new THREE.MeshStandardMaterial({
     // The pane's own sky gradient lives in COLOR_0; this tint rides on top and
     // pinepeakAmbience warms it as the sun drops. Unlit glass is smooth, so it
@@ -682,6 +714,7 @@ export function buildVillage(
       bodyGeo.dispose();
       windowGeo.dispose();
       bodyMat.dispose();
+      surfaceAtlas.dispose();
       windowMat.dispose();
       group.removeFromParent();
     },

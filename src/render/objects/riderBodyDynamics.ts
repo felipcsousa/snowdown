@@ -168,6 +168,7 @@ export class RiderBodyDynamics {
   private readonly torsion = new Spring();
 
   private weight = 0;
+  private wasActive = false;
   private wasGrounded = true;
   private lastVy = 0;
   private airVy = 0;
@@ -212,6 +213,20 @@ export class RiderBodyDynamics {
     this.landingHeavy = 0;
     this.exertion = 0;
     this.sketchy = 0;
+    this.weight = 0;
+    this.wasActive = false;
+    this.wasGrounded = true;
+    this.lastVy = 0;
+    this.airVy = 0;
+    this.airSec = 0;
+    this.lastSpeed = 0;
+    this.lastSpin = 0;
+    this.edgeSide = 0;
+    this.sketchySide = 1;
+    this.time = 0;
+    this.events.landed = 0;
+    this.events.popped = false;
+    this.events.edgeChange = false;
   }
 
   update(s: Readonly<BodyDynamicsInput>, dtSec: number): BodyLayer {
@@ -222,6 +237,21 @@ export class RiderBodyDynamics {
     ev.landed = 0;
     ev.popped = false;
     ev.edgeChange = false;
+
+    // A seat, a fall or a respawn is not part of a riding trajectory. Resume
+    // from the current sample rather than deriving impulses from stale input.
+    if (s.active && !this.wasActive) {
+      this.wasGrounded = s.grounded;
+      this.lastVy = s.vy;
+      this.lastSpeed = s.speedMs;
+      this.lastSpin = s.spinRad;
+      this.airVy = s.vy;
+      this.airSec = 0;
+      this.edgeSide = Math.sign(s.edgeDeg);
+      this.sinceLanding = 99;
+      this.landingHeavy = 0;
+      this.sketchy = 0;
+    }
 
     this.weight += ((s.active ? 1 : 0) - this.weight) * Math.min(1, dt * (s.active ? 4 : 10));
 
@@ -426,6 +456,7 @@ export class RiderBodyDynamics {
     this.lastVy = s.vy;
     this.lastSpeed = s.speedMs;
     this.lastSpin = s.spinRad;
+    this.wasActive = s.active;
 
     const arms = s.grabbing ? 0 : 1;
     // Front arm leads the turn/balance a bit more than the rear arm.
