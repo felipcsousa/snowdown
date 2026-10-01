@@ -9,7 +9,7 @@ and vertex-coloured snow.
 
   PARK_SIGN          two-post info sign; FACE = 2.36 × 1.56 m panel (UVs)
   START_BOARD        timber trail board with a roof; FACE = 3.4 × 2.2 m
-  START_GATE         timing gate: wand posts + a 10 m banner frame;
+  START_GATE         timing gate: open passage + a 10 m banner frame;
                      FACE = 9.2 × 1.2 m banner
   FINISH_ARCH        inflatable arch (14 m span); FACE = 8 × 1.6 m banner
   BARRIER            3 m corral segment; FACE = 2.9 × 0.75 m banner
@@ -181,105 +181,160 @@ def park_sign(M):
     return root_of("PARK_SIGN", kids)
 
 
-def start_board(M):
-    def posts(bm):
-        for x in (-1.9, 1.9):
-            box(bm, Vector((x, 0.1, 1.45)), (0.16, 0.16, 3.4))
+def crafted_part(name, build, material):
+    ob = part(name, build, material)
+    bevel = ob.modifiers.new("Small manufactured edges", "BEVEL")
+    bevel.width = 0.012
+    bevel.segments = 1
+    bevel.limit_method = "ANGLE"
+    return ob
 
-    def frame(bm):
-        box(bm, Vector((0, 0.16, 1.95)), (3.7, 0.08, 2.5))
-        # peaked roof
-        for s in (-1, 1):
-            rot = Matrix.Rotation(s * math.radians(24), 4, "Y")
-            box(bm, Vector((s * 1.02, 0.12, 3.45)), (2.3, 0.7, 0.08), rot)
+
+def start_board(M):
+    def timber(bm):
+        for x in (-1.9, 1.9):
+            box(bm, Vector((x, 0.1, 1.48)), (0.24, 0.24, 3.45))
+        # Timber backing, substantial top and bottom rails.
+        box(bm, Vector((0, 0.20, 1.95)), (3.65, 0.16, 2.42))
+        for z in (0.77, 3.13):
+            box(bm, Vector((0, 0.02, z)), (3.8, 0.18, 0.14))
+        for x in (-1.78, 1.78):
+            box(bm, Vector((x, 0.02, 1.95)), (0.13, 0.18, 2.35))
+        # Filled gable: no empty triangular wireframe above the information.
+        front = [bm.verts.new((x,0.115,z)) for x,z in [(-1.9,3.18),(1.9,3.18),(0,3.78)]]
+        back = [bm.verts.new((x,0.245,z)) for x,z in [(-1.9,3.18),(1.9,3.18),(0,3.78)]]
+        bm.faces.new(front)
+        bm.faces.new(list(reversed(back)))
+        for i in range(3):
+            j = (i+1)%3
+            bm.faces.new([front[i],back[i],back[j],front[j]])
+        bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+
+    def roof(bm):
+        for side in (-1, 1):
+            rot = Matrix.Rotation(side * math.radians(16), 4, "Y")
+            box(bm, Vector((side * 1.0, 0.10, 3.54)), (2.2, 0.90, 0.10), rot)
+            box(bm, Vector((side * 2.0, 0.10, 3.25)), (0.10, 0.95, 0.13))
+        cyl(bm, (0,-0.37,3.86), (0,0.57,3.86), 0.07, 10)
+
+    def hardware(bm):
+        for x in (-1.9, 1.9):
+            for z in (0.80, 3.02):
+                box(bm, Vector((x,-0.055,z)), (0.28,0.04,0.20))
+                for dx in (-0.075,0.075):
+                    cyl(bm,(x+dx,-0.08,z),(x+dx,-0.10,z),0.024,8)
+            box(bm,Vector((x,0.1,0.04)),(0.46,0.48,0.12))
+        for x in (-1.69,1.69):
+            for z in (0.92,2.98):
+                cyl(bm,(x,-0.07,z),(x,-0.10,z),0.021,8)
 
     def cap(bm):
-        for s in (-1, 1):
-            rot = Matrix.Rotation(s * math.radians(24), 4, "Y")
-            m = Matrix.Translation((s * 1.02, 0.12, 3.53)) @ rot @ Matrix.Diagonal((1.15, 0.36, 0.07, 1.0))
-            bmesh.ops.create_icosphere(bm, subdivisions=1, radius=1.0, matrix=m)
-        for x in (-1.9, 1.9):
-            snow_cap(bm, Vector((x, 0.1, -0.1)), 0.45, 0.45, 0.25)
+        for side in (-1,1):
+            rot = Matrix.Rotation(side * math.radians(16),4,"Y")
+            box(bm,Vector((side*1.0,0.10,3.63)),(2.17,0.88,0.075),rot)
+        for x in (-1.9,1.9):
+            snow_cap(bm,Vector((x,0.10,0.02)),0.40,0.38,0.10)
 
-    kids = [
-        part("START_BOARD_posts", posts, M["wood"]),
-        part("START_BOARD_frame", frame, M["dark"]),
-        part("START_BOARD_snow", cap, M["snow"]),
-        face_plane("FACE", 3.4, 2.2, (0, 0.1, 1.95), M["face"]),
-    ]
-    return root_of("START_BOARD", kids)
+    return root_of("START_BOARD",[
+        crafted_part("START_BOARD_timber",timber,M["wood"]),
+        crafted_part("START_BOARD_roof",roof,M["dark"]),
+        crafted_part("START_BOARD_hardware",hardware,M["steel"]),
+        part("START_BOARD_snow",cap,M["snow"]),
+        face_plane("FACE",3.4,2.2,(0,-0.085,1.95),M["face"]),
+    ])
 
 
 def start_gate(M):
-    def steel(bm):
-        # tall banner posts
-        for x in (-5.0, 5.0):
-            cyl(bm, (x, 0, -0.3), (x, 0, 4.9), 0.14, 8)
-        # wand posts (the timing gate proper)
-        for x in (-0.85, 0.85):
-            box(bm, Vector((x, 0, 0.55)), (0.18, 0.18, 1.1))
+    def structure(bm):
+        for x in (-5.0,5.0):
+            cyl(bm,(x,0,-0.3),(x,0,4.9),0.17,16)
+        # Two horizontal rails with rear diagonal bracing.
+        for z in (3.45,4.85):
+            cyl(bm,(-5,0.10,z),(5,0.10,z),0.075,10)
+        for i in range(10):
+            x=-5+i
+            cyl(bm,(x,0.22,3.50),(x+1,0.22,4.80),0.025,6)
 
-    def banner_frame(bm):
-        box(bm, Vector((0, 0.02, 4.15)), (10.1, 0.12, 1.5))
+    def backing(bm):
+        box(bm,Vector((0,0.06,4.15)),(9.55,0.12,1.30))
+        for z in (3.50,4.80):
+            box(bm,Vector((0,-0.04,z)),(9.64,0.08,0.06))
+        for x in (-4.78,4.78):
+            box(bm,Vector((x,-0.04,4.15)),(0.07,0.08,1.30))
 
-    def wand(bm):
-        cyl(bm, (-0.8, -0.05, 0.85), (0.8, -0.05, 0.85), 0.035, 6)
-        for x in (-5.0, 5.0):
-            snow_cap(bm, Vector((x, 0, 4.95)), 0.2, 0.2, 0.08)
+    def fittings(bm):
+        for x in (-5,5):
+            for z in (3.50,4.78):
+                cyl(bm,(x,0,z-0.11),(x,0,z+0.11),0.205,12)
+                box(bm,Vector((x,-0.15,z)),(0.42,0.08,0.12))
+            box(bm,Vector((x,0,0.10)),(0.72,0.64,0.20))
+            for dx in (-0.23,0.23):
+                for y in (-0.20,0.20):
+                    cyl(bm,(x+dx,y,0.20),(x+dx,y,0.26),0.033,8)
+        for x in (-4.5,-2.25,0,2.25,4.5):
+            for z in (3.58,4.72):
+                cyl(bm,(x,-0.025,z),(x,-0.055,z),0.023,8)
 
-    def base(bm):
-        for x in (-5.0, 5.0, -0.85, 0.85):
-            snow_cap(bm, Vector((x, 0, -0.05)), 0.45, 0.45, 0.22)
+    def caps(bm):
+        for x in (-5,5):
+            cyl(bm,(x,0,4.90),(x,0,4.97),0.18,16)
 
-    kids = [
-        part("START_GATE_steel", steel, M["dark"]),
-        part("START_GATE_frame", banner_frame, M["blue"]),
-        part("START_GATE_wand", wand, M["orange"]),
-        part("START_GATE_snow", base, M["snow"]),
-        face_plane("FACE", 9.2, 1.2, (0, -0.06, 4.15), M["face"]),
-    ]
-    return root_of("START_GATE", kids)
+    return root_of("START_GATE",[
+        crafted_part("START_GATE_structure",structure,M["dark"]),
+        crafted_part("START_GATE_backing",backing,M["dark"]),
+        crafted_part("START_GATE_fittings",fittings,M["steel"]),
+        part("START_GATE_caps",caps,M["orange"]),
+        face_plane("FACE",9.2,1.2,(0,-0.06,4.15),M["face"]),
+    ])
 
 
 def finish_arch(M):
     def tube(bm):
-        segs = 14
-        span = 7.0
-        rise = 6.2
-        prev = None
-        for i in range(segs + 1):
-            a = math.pi * i / segs
-            p = Vector((-math.cos(a) * span, 0, math.sin(a) * rise))
-            if prev is not None:
-                cyl(bm, prev, p, 0.72, 8, 0.72)
-            prev = p
+        # Slim steel arch, with reinforced collars at the panel suspension points.
+        for i in range(24):
+            a = math.pi*i/24
+            b = math.pi*(i+1)/24
+            cyl(bm,(-math.cos(a)*7,0,math.sin(a)*6.2),
+                (-math.cos(b)*7,0,math.sin(b)*6.2),0.22,12)
 
-    def feet(bm):
-        for x in (-7.0, 7.0):
-            box(bm, Vector((x, 0, 0.35)), (1.9, 1.6, 0.7))
+    def fittings(bm):
+        for x in (-7,7):
+            box(bm,Vector((x,0,0.14)),(1.0,0.9,0.28))
+            cyl(bm,(x,0,0.28),(x,0,0.70),0.28,12)
+            for dx in (-0.34,0.34):
+                for y in (-0.28,0.28):
+                    cyl(bm,(x+dx,y,0.28),(x+dx,y,0.35),0.045,8)
+        for x in (-3.6,-1.2,1.2,3.6):
+            top = math.sqrt(1-(x/7)**2)*6.2
+            cyl(bm,(x,0.10,4.95),(x,0.10,top),0.04,8)
+            box(bm,Vector((x,0.10,4.95)),(0.18,0.22,0.16))
+        for x in (-3.85,-1.9,0,1.9,3.85):
+            for z in (3.32,4.78):
+                cyl(bm,(x,-0.09,z),(x,-0.12,z),0.024,8)
 
     def banner_frame(bm):
-        box(bm, Vector((0, 0.1, 4.05)), (8.4, 0.1, 1.9))
+        box(bm,Vector((0,0.10,4.05)),(8.4,0.20,1.9))
+        for z in (3.12,4.98):
+            box(bm,Vector((0,-0.02,z)),(8.46,0.14,0.075))
+        for x in (-4.19,4.19):
+            box(bm,Vector((x,-0.02,4.05)),(0.075,0.14,1.86))
 
-    def straps(bm):
-        # the banner hangs from the arch on four straps
-        for x in (-3.6, -1.2, 1.2, 3.6):
-            top = math.sin(math.acos(max(-1.0, min(1.0, -x / 7.0)))) * 6.2
-            cyl(bm, (x, 0.1, 4.95), (x, 0.1, top - 0.5), 0.03, 4)
+    def accents(bm):
+        for x in (-7,7):
+            cyl(bm,(x,0,0.75),(x,0,1.10),0.235,12)
 
     def base(bm):
-        for x in (-7.0, 7.0):
-            snow_cap(bm, Vector((x, 0, 0.05)), 1.3, 1.1, 0.35)
+        for x in (-7,7):
+            snow_cap(bm,Vector((x,0,0.04)),0.72,0.64,0.16)
 
-    kids = [
-        part("FINISH_ARCH_tube", tube, M["orange"]),
-        part("FINISH_ARCH_feet", feet, M["dark"]),
-        part("FINISH_ARCH_frame", banner_frame, M["white"]),
-        part("FINISH_ARCH_straps", straps, M["dark"]),
-        part("FINISH_ARCH_snow", base, M["snow"]),
-        face_plane("FACE", 8.0, 1.6, (0, 0.02, 4.05), M["face"]),
-    ]
-    return root_of("FINISH_ARCH", kids)
+    return root_of("FINISH_ARCH",[
+        part("FINISH_ARCH_tube",tube,M["dark"]),
+        crafted_part("FINISH_ARCH_hardware",fittings,M["steel"]),
+        crafted_part("FINISH_ARCH_frame",banner_frame,M["dark"]),
+        part("FINISH_ARCH_accents",accents,M["orange"]),
+        part("FINISH_ARCH_snow",base,M["snow"]),
+        face_plane("FACE",8.0,1.6,(0,-0.105,4.05),M["face"]),
+    ])
 
 
 def barrier(M):

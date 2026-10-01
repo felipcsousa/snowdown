@@ -1,3 +1,5 @@
+import type { ResidencyStats } from './mountain/pinepeak/sceneryResidency';
+import type { FoliageRider, FoliageTouch } from './mountain/pinepeak/pinepeakFoliageContact';
 import * as THREE from 'three';
 import type { SimulationState } from '../simulation/state/SimulationState';
 import { lerpVec3 } from '../simulation/state/interpolation';
@@ -48,9 +50,9 @@ export interface LiftChairView {
   update(poses: readonly ChairPose[]): void;
 }
 
-/** Who the world's inhabitants pay attention to: the player's rider. */
-export interface WorldFocus {
-  position: { x: number; y: number; z: number };
+/** The player's rider as the world sees it: who its inhabitants pay
+ *  attention to, and what brushes through its foliage. */
+export interface WorldFocus extends FoliageRider {
   speedMs: number;
 }
 
@@ -73,6 +75,8 @@ export interface WorldVisuals {
   update?(camera: THREE.Camera, focus: WorldFocus): void;
   /** A trick was landed at (x, z), `size` 0..1: crowds may react. */
   cheer?(x: number, z: number, size: number): void;
+  drainFoliageTouches?(): FoliageTouch[];
+  sceneryStats?(): Record<string, ResidencyStats>;
   /** Hides collected pickups (game layer owns the collected set). */
   setCollectedTokens?(ids: ReadonlySet<number>): void;
   /** The skinned rider is ready (its GLB scene, clips on `.animations`):
@@ -111,7 +115,12 @@ export class Renderer {
   private readonly debugGizmos = new DebugGizmos();
   private readonly interpolated: Vec3 = { x: 0, y: 0, z: 0 };
   /** The rider as the world's inhabitants see it (same vector, live). */
-  private readonly worldFocus: WorldFocus = { position: this.interpolated, speedMs: 0 };
+  private readonly worldFocus: WorldFocus = {
+    position: this.interpolated,
+    velocity: { x: 0, y: 0, z: 0 },
+    speedMs: 0,
+    active: false,
+  };
   private readonly seatForward: Vec3 = { x: 0, y: 0, z: -1 };
   private readonly seatRight: Vec3 = { x: 1, y: 0, z: 0 };
   private readonly seatUp: Vec3 = { x: 0, y: 1, z: 0 };
@@ -179,6 +188,8 @@ export class Renderer {
       });
     }
 
+    // Accumulate scene, shadows and postprocessing instead of reporting only the final quad.
+    this.gl.info.autoReset = false;
     this.gl.shadowMap.enabled = true;
     this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -360,6 +371,8 @@ export class Renderer {
     const elapsed = performance.now() / 1000;
     this.sky?.follow(camera, elapsed);
     this.worldFocus.speedMs = speed;
+    this.worldFocus.velocity = player.velocity;
+    this.worldFocus.active = current.transport.status === 'RIDING' && player.condition === 'RIDING';
     this.world?.update?.(camera, this.worldFocus);
     this.driftClouds?.update(elapsed);
     this.birds?.update(elapsed);
@@ -368,6 +381,7 @@ export class Renderer {
       this.gl.getDrawingBufferSize(this.drawingSize).y,
       camera as THREE.PerspectiveCamera,
     );
+    this.gl.info.reset();
     if (this.postFX) {
       // Overview/debug cameras get the grade but never the speed blur.
       const blurSpeed = camera === this.camera.camera ? speed * 3.6 : 0;
@@ -375,6 +389,10 @@ export class Renderer {
     } else {
       this.gl.render(this.scene, camera);
     }
+  }
+
+  drainFoliageTouches(): FoliageTouch[] {
+    return this.world?.drainFoliageTouches?.() ?? [];
   }
 
   /** Forwards the collected-token set to the world visuals (if any). */
@@ -623,6 +641,10 @@ export class Renderer {
   }
 
   /** Per-frame render statistics for diagnostics (read-only info struct). */
+  get sceneryStats() {
+    return this.world?.sceneryStats?.() ?? {};
+  }
+
   get renderInfo(): THREE.WebGLInfo {
     return this.gl.info;
   }

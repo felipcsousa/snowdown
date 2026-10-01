@@ -445,11 +445,96 @@ export function pisteHazards(src: HazardSources): Hazard[] {
   return out;
 }
 
+/** Body height over the snow: what stands in it is in a rider's way (m). */
+const BODY_M: readonly [number, number] = [0.3, 1.9];
+/** Solid geometry is rasterised onto a grid this fine (m)… */
+const SOLID_CELL_M = 1;
+/** …and only this near a piste's centre line (m). */
+const SOLID_NEAR_M = 32;
+
+/**
+ * Everything solid beside the pistes, straight from the obstacle collider the
+ * player hits (trees, snow guns, signs, gate posts, nets, jumps…): one small
+ * disc per grid cell a triangle's edge crosses at body height. The crowd's
+ * corridors are cut from this, so whatever the scenery adds, they go round it.
+ */
+export function solidHazards(
+  obstacles: { positions: ArrayLike<number>; indices: ArrayLike<number> },
+  groundY: (x: number, z: number) => number,
+  pistes: readonly PisteLine[],
+): Hazard[] {
+  const near = new Set<string>();
+  for (const piste of pistes) {
+    for (const p of piste.centerline) {
+      const cx = Math.floor(p.x / SOLID_NEAR_M);
+      const cz = Math.floor(p.z / SOLID_NEAR_M);
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dz = -1; dz <= 1; dz++) near.add(`${cx + dx},${cz + dz}`);
+    }
+  }
+  const { positions, indices } = obstacles;
+  const cells = new Map<string, Hazard>();
+  const tri = [0, 0, 0, 0, 0, 0];
+  for (let i = 0; i < indices.length; i += 3) {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let k = 0; k < 3; k++) {
+      const v = indices[i + k]! * 3;
+      tri[k * 2] = positions[v]!;
+      tri[k * 2 + 1] = positions[v + 2]!;
+      lo = Math.min(lo, positions[v + 1]!);
+      hi = Math.max(hi, positions[v + 1]!);
+    }
+    const mx = (tri[0]! + tri[2]! + tri[4]!) / 3;
+    const mz = (tri[1]! + tri[3]! + tri[5]!) / 3;
+    if (!near.has(`${Math.floor(mx / SOLID_NEAR_M)},${Math.floor(mz / SOLID_NEAR_M)}`)) continue;
+    const ground = groundY(mx, mz);
+    if (lo > ground + BODY_M[1] || hi < ground + BODY_M[0]) continue;
+    for (let k = 0; k < 3; k++) {
+      const j = (k + 1) % 3;
+      const ax = tri[k * 2]!;
+      const az = tri[k * 2 + 1]!;
+      const bx = tri[j * 2]!;
+      const bz = tri[j * 2 + 1]!;
+      const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / SOLID_CELL_M));
+      for (let t = 0; t <= steps; t++) {
+        const x = Math.round((ax + ((bx - ax) * t) / steps) / SOLID_CELL_M) * SOLID_CELL_M;
+        const z = Math.round((az + ((bz - az) * t) / steps) / SOLID_CELL_M) * SOLID_CELL_M;
+        const key = `${x},${z}`;
+        if (!cells.has(key)) cells.set(key, { x, z, radius: SOLID_CELL_M * 0.9 });
+      }
+    }
+  }
+  return [...cells.values()];
+}
+
+/** Hazards bucketed on a coarse grid: `near(x, z)` lists the ones around a point. */
+function hazardIndex(hazards: readonly Hazard[]): (x: number, z: number) => Hazard[] {
+  const CELL = 16;
+  const grid = new Map<string, Hazard[]>();
+  for (const h of hazards) {
+    const key = `${Math.floor(h.x / CELL)},${Math.floor(h.z / CELL)}`;
+    const list = grid.get(key);
+    if (list) list.push(h);
+    else grid.set(key, [h]);
+  }
+  return (x, z) => {
+    const cx = Math.floor(x / CELL);
+    const cz = Math.floor(z / CELL);
+    const out: Hazard[] = [];
+    // Two cells either way: wider than any corridor plus the biggest hazard.
+    for (let dx = -2; dx <= 2; dx++)
+      for (let dz = -2; dz <= 2; dz++) out.push(...(grid.get(`${cx + dx},${cz + dz}`) ?? []));
+    // Big things first: the jump decides the side, the fence posts follow it.
+    return out.sort((a, b) => b.radius - a.radius);
+  };
+}
+
 /** A rider keeps this far inside the corridor's edge, and off a hazard (m). */
 const EDGE_MARGIN_M = 5;
 const HAZARD_MARGIN_M = 1.2;
 /** Narrowest lane worth keeping on a hazard's own side of the line (m). */
-const MIN_LANE_M = 6;
+const MIN_LANE_M = 4;
 /** The corridor narrows ahead of a hazard at most this fast (m per m). */
 const REACH_SLOPE = 0.3;
 /** The first metres of a piste are its start gate: riders drop in below it. */
@@ -483,21 +568,18 @@ function corridor(
   track: CrowdTrack,
   length: number,
   halfWidth: number,
-  hazards: readonly Hazard[],
+  near: (x: number, z: number) => Hazard[],
 ): { reach: Float32Array; shift: Float32Array } {
   const n = Math.max(2, Math.ceil(length / REACH_STEP_M) + 1);
   const edge = Math.max(1, halfWidth - EDGE_MARGIN_M);
   const lo = new Float32Array(n).fill(-edge);
   const hi = new Float32Array(n).fill(edge);
   const p = { x: 0, z: 0, tx: 0, tz: 1 };
-  // Big things first: the jump decides the side, the fence posts follow it.
-  const bySize = [...hazards].sort((a, b) => b.radius - a.radius);
   for (let i = 0; i < n; i++) {
     track.sample(Math.min(length, i * REACH_STEP_M), p);
-    for (const h of bySize) {
+    for (const h of near(p.x, p.z)) {
       const dx = h.x - p.x;
       const dz = h.z - p.z;
-      if (Math.abs(dx) > 40 || Math.abs(dz) > 40) continue;
       if (Math.abs(dx * p.tx + dz * p.tz) > h.radius + REACH_STEP_M) continue;
       // Left of travel in XZ (y up): (tz, −tx).
       const side = dx * p.tz - dz * p.tx;
@@ -546,6 +628,7 @@ export function nodeTraffic(
   hazards: readonly Hazard[] = [],
 ): TrafficLayout[] {
   const layouts: TrafficLayout[] = [];
+  const near = hazardIndex(hazards);
   for (const base of BASES) {
     const frame = liftStationFrame(liftById(base.liftId), false);
     const maze = QUEUE_MAZE.map(([bx, by]) => stationToWorld(frame, bx, by));
@@ -570,7 +653,7 @@ export function nodeTraffic(
         weaveM: arrival.weaveM,
         weight: arrival.weight,
         pisteId: piste.id,
-        ...corridor(pisteTrack, rideEnd, (piste.width ?? 40) / 2, hazards),
+        ...corridor(pisteTrack, rideEnd, (piste.width ?? 40) / 2, near),
         mix: SKILL_MIX[piste.difficulty ?? 'blue'] ?? SKILL_MIX.blue!,
       };
       if (arrival.glideMs !== undefined) route.glideMs = arrival.glideMs;
@@ -648,14 +731,19 @@ const TOPS: readonly TopSpec[] = [
         via: [
           { x: -470, z: 598 },
           { x: -447, z: 560 },
-          { x: -446, z: 500 },
+          // Between the boulder and the net, where the pines leave a lane.
+          { x: -452, z: 535 },
+          { x: -452, z: 515 },
+          { x: -446, z: 503 },
+          { x: -444, z: 492 },
           { x: -449, z: 479 },
           // Through the gap in the pines beside the net's lower end.
           { x: -458, z: 466 },
           { x: -458, z: 456 },
           { x: -450, z: 448 },
-          { x: -446, z: 441 },
-          { x: -437, z: 428 },
+          { x: -446, z: 440 },
+          { x: -445, z: 428 },
+          { x: -434, z: 424 },
         ],
         onPisteM: 50,
       },

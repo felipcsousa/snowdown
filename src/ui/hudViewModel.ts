@@ -29,7 +29,11 @@ export interface HudViewContext {
   assistTurnStabilization: number;
   /** Boarding zones of all lifts, resolved once at start (prompt rule). */
   boardingZones: readonly RegionDefinition[];
-  renderInfo: { calls: number; triangles: number };
+  renderInfo: { calls: number; triangles: number; geometries?: number; textures?: number };
+  sceneryStats?: Record<
+    string,
+    { total: number; resident: number; queued: number; evicted: number }
+  >;
   camera: { fovDeg: number; rollDeg: number };
   physicsName: string | null;
   telemetrySamples: number;
@@ -126,6 +130,18 @@ export function buildDebugRows(ctx: HudViewContext): DebugRow[] {
   const edge = edgeLabelOf(p);
 
   return [
+    ...(ctx.renderInfo.geometries === undefined
+      ? []
+      : [
+          {
+            label: 'GPU resources',
+            value: `${ctx.renderInfo.geometries} geometries · ${ctx.renderInfo.textures ?? 0} textures`,
+          },
+        ]),
+    ...Object.entries(ctx.sceneryStats ?? {}).map(([name, stats]) => ({
+      label: name === 'forest' ? 'Forest chunks' : 'Snowgun chunks',
+      value: `${stats.resident}/${stats.total} resident · ${stats.queued} queued · ${stats.evicted} retired`,
+    })),
     { label: 'FPS', value: `${ctx.perf.fps}` },
     {
       label: 'FRAME TIME',

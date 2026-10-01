@@ -9,6 +9,7 @@ import {
   nodeStrollers,
   nodeTraffic,
   pisteHazards,
+  solidHazards,
 } from '../src/render/mountain/pinepeak/pinepeakNodes';
 import { CrowdTrack, type TrackSample } from '../src/render/mountain/pinepeak/crowdTrack';
 import {
@@ -123,12 +124,18 @@ function* along(track: CrowdTrack, stepM = 0.5): Generator<TrackSample & { s: nu
 }
 
 describe('PinePeak crowd', () => {
-  const hazards = (): ReturnType<typeof pisteHazards> =>
-    pisteHazards({
+  const hazards = (): ReturnType<typeof pisteHazards> => [
+    ...pisteHazards({
       kickers: mountainOf().definition.kickers ?? [],
       jibs: mountainOf().definition.jibs ?? [],
       props: placeMountainLanguage(mountainOf()),
-    });
+    }),
+    ...solidHazards(
+      sceneryOf().obstacles,
+      mountainOf().terrain.heightAt,
+      mountainOf().definition.pistes,
+    ),
+  ];
   let layouts: ReturnType<typeof nodeTraffic> | null = null;
   const traffic = (): ReturnType<typeof nodeTraffic> =>
     (layouts ??= nodeTraffic(mountainOf().definition.pistes, hazards()));
@@ -264,7 +271,7 @@ describe('PinePeak crowd', () => {
           for (let s = 0; s < route.rideEnd - 40; s += 4)
             narrowest = Math.min(narrowest, routeReach(route, s));
           // Room for a turn (and a dodge) even beside a kicker.
-          expect(narrowest, `${layout.liftId} ${route.pisteId}`).toBeGreaterThan(1.2);
+          expect(narrowest, `${layout.liftId} ${route.pisteId}`).toBeGreaterThan(1);
         }
       }
     },

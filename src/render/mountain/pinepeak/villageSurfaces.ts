@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-const TILE = 128;
+const TILE = 256;
 const KINDS: Record<string, number> = {
   V_WOOD: 1,
   V_DOOR: 1,
@@ -53,8 +53,12 @@ export function createSurfaceAtlas(): THREE.DataTexture {
           const grain = Math.sin((v * 12 + warp * 5) * Math.PI * 2);
           const knot = Math.exp(-((u - 0.36) ** 2 * 140 + (v - 0.57) ** 2 * 230));
           const rings = Math.sin(Math.hypot((u - 0.36) * 3, (v - 0.57) * 7) * 35);
-          tone = 0.86 + grain * 0.085 + fine * 0.045 - knot * (0.13 + rings * 0.07);
-          height = 0.5 + grain * 0.1 - knot * 0.08;
+          const joint = (v * 6) % 1 < 0.022;
+          const weather = Math.sin(u * Math.PI * 4) * Math.sin(v * Math.PI * 2);
+          tone = joint
+            ? 0.68
+            : 0.86 + grain * 0.085 + fine * 0.045 - knot * (0.13 + rings * 0.07) + weather * 0.035;
+          height = joint ? 0.24 : 0.5 + grain * 0.1 - knot * 0.08;
         } else if (kind === 1) {
           const row = Math.floor(v * 4),
             offset = (row % 2) * 0.5;
@@ -119,6 +123,11 @@ export function applyVillageSurfaces(material: THREE.MeshStandardMaterial): THRE
         if (vSurfaceKind > 0.5) diffuseColor.rgb *= villageSample(vSurfaceUv).rgb;`,
       )
       .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        if (vSurfaceKind > 0.5) roughnessFactor = clamp(roughnessFactor + (villageSample(vSurfaceUv).a - 0.5) * 0.22, 0.2, 1.0);`,
+      )
+      .replace(
         '#include <normal_fragment_maps>',
         `
         if (vSurfaceKind > 0.5) {
@@ -129,6 +138,6 @@ export function applyVillageSurfaces(material: THREE.MeshStandardMaterial): THRE
         }`,
       );
   };
-  material.customProgramCacheKey = () => 'village-surfaces-v1';
+  material.customProgramCacheKey = () => 'village-surfaces-v2';
   return atlas;
 }

@@ -1,3 +1,7 @@
+import { applyAssetSurface } from './assetSurfaces';
+import { foliageMaterialContact } from './pinepeakFoliageMaterial';
+import type { FoliageTouch } from './pinepeakFoliageContact';
+import type { ObstacleColliderBuilder } from './pinepeakColliders';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { PisteProfile } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
@@ -8,7 +12,7 @@ import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
  * rushing past at speed: young pines, wind-blown snow mounds and rocks half
  * buried under snow caps. Scattered just outside the groomed corridor
  * (deterministic hash), grouped per piste so frustum culling drops whole
- * runs, and visual only (small props a rider brushes past).
+ * runs. Placement is shared by solid rocks/trunks and soft foliage contact.
  */
 
 const STEP_M = 5;
@@ -95,7 +99,7 @@ function rockGeometry(): THREE.BufferGeometry {
   return out;
 }
 
-interface Prop {
+export interface NearDetailProp {
   kind: 0 | 1 | 2;
   x: number;
   y: number;
@@ -106,26 +110,19 @@ interface Prop {
 
 export interface NearDetailVisuals {
   group: THREE.Group;
+  touch(events: readonly FoliageTouch[]): void;
+  update(time: number): void;
   dispose(): void;
 }
 
-export function buildNearDetail(
+export function placeNearDetail(
   profiles: readonly PisteProfile[],
   groundY: (x: number, z: number) => number,
   keepClear: (x: number, z: number) => boolean,
-): NearDetailVisuals {
-  const group = new THREE.Group();
-  group.name = 'pinepeak-near-detail';
-  const geos = [saplingGeometry(), moundGeometry(), rockGeometry()];
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    flatShading: true,
-    roughness: 0.9,
-  });
-  const meshes: THREE.InstancedMesh[] = [];
-
+): NearDetailProp[][] {
+  const groups: NearDetailProp[][] = [];
   profiles.forEach((profile, pi) => {
-    const props: Prop[] = [];
+    const props: NearDetailProp[] = [];
     const S = profile.samples;
     let next = 30;
     for (let i = 1; i < S.length - 1; i++) {
@@ -149,7 +146,7 @@ export function buildNearDetail(
         const z = p.z + nz * off * side + ((b.z - a.z) / len) * along;
         if (keepClear(x, z)) continue;
         const pick = hash01(Math.round(p.s), side + 13, 61);
-        const kind: Prop['kind'] = pick < 0.5 ? 0 : pick < 0.8 ? 1 : 2;
+        const kind: NearDetailProp['kind'] = pick < 0.5 ? 0 : pick < 0.8 ? 1 : 2;
         const scale =
           kind === 0
             ? 0.6 + hash01(Math.round(p.s), side, 67) * 0.9
@@ -164,6 +161,54 @@ export function buildNearDetail(
         });
       }
     }
+    groups.push(props);
+  });
+  return groups;
+}
+
+/** Snow mounds stay soft; only sapling trunks and rock bodies are solid. */
+export function addNearDetailColliders(
+  builder: ObstacleColliderBuilder,
+  placements: readonly (readonly NearDetailProp[])[],
+): void {
+  for (const props of placements) {
+    for (const p of props) {
+      switch (p.kind) {
+        case 0:
+          builder.addPrism(p.x, p.y, p.z, 0.09 * p.scale, 0.5 * p.scale, 5);
+          break;
+        case 2:
+          builder.addBox(
+            p.x,
+            p.y - 0.25 * p.scale,
+            p.z,
+            1.1 * p.scale,
+            0.7 * p.scale,
+            0.9 * p.scale,
+            p.yaw,
+          );
+          break;
+      }
+    }
+  }
+}
+
+export function buildNearDetail(
+  placements: readonly (readonly NearDetailProp[])[],
+): NearDetailVisuals {
+  const group = new THREE.Group();
+  group.name = 'pinepeak-near-detail';
+  const geos = [saplingGeometry(), moundGeometry(), rockGeometry()];
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    flatShading: true,
+    roughness: 0.9,
+  });
+  const foliage = foliageMaterialContact(material);
+  applyAssetSurface(material, 'pine', 2);
+  const meshes: THREE.InstancedMesh[] = [];
+
+  placements.forEach((props) => {
     for (const kind of [0, 1, 2] as const) {
       const list = props.filter((q) => q.kind === kind);
       if (list.length === 0) continue;
@@ -191,6 +236,8 @@ export function buildNearDetail(
 
   return {
     group,
+    touch: (events) => foliage.touch(events),
+    update: (time) => foliage.update(time),
     dispose() {
       for (const g of geos) g.dispose();
       material.dispose();

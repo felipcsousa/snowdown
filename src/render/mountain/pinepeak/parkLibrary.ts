@@ -1,6 +1,7 @@
+import { applyAssetSurface, surfaceForMaterial } from './assetSurfaces';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { MeshTemplate } from './pinepeakLibrary';
+import { collectTemplateParts, type MeshTemplate } from './meshTemplates';
 
 /**
  * Mountain-language templates (P21: tools/blender/build_park_library.py →
@@ -48,26 +49,6 @@ const FACE_MATERIAL = 'FACE';
 // instance colour — a black L flag would glow grey.)
 const SIGNAL_MATERIALS = new Set(['PARK_ORANGE', 'PARK_BLUE']);
 
-interface Piece {
-  geometry: THREE.BufferGeometry;
-  material: THREE.Material;
-}
-
-function pieces(root: THREE.Object3D, name: string): Piece[] {
-  const node = root.getObjectByName(name);
-  if (!node) throw new Error(`parkLibrary: template ${name} ausente do GLB`);
-  node.updateWorldMatrix(true, true);
-  const inverse = node.matrixWorld.clone().invert();
-  const out: Piece[] = [];
-  node.traverse((child) => {
-    if (!(child instanceof THREE.Mesh)) return;
-    const local = new THREE.Matrix4().multiplyMatrices(inverse, child.matrixWorld);
-    const geometry = (child.geometry as THREE.BufferGeometry).clone().applyMatrix4(local);
-    out.push({ geometry, material: child.material as THREE.Material });
-  });
-  return out;
-}
-
 function strip(g: THREE.BufferGeometry, keep: readonly string[]): THREE.BufferGeometry {
   const flat = g.index ? g.toNonIndexed() : g;
   if (flat !== g) g.dispose();
@@ -77,13 +58,21 @@ function strip(g: THREE.BufferGeometry, keep: readonly string[]): THREE.BufferGe
 }
 
 function propTemplate(root: THREE.Object3D, name: string): PropTemplate {
-  const all = pieces(root, name);
+  const all = collectTemplateParts(root, name);
   const faces = all.filter((p) => p.material.name === FACE_MATERIAL);
   const frameParts = all.filter((p) => p.material.name !== FACE_MATERIAL);
   const materials = frameParts.map(({ material }) => {
     const m = material.clone();
     if (m instanceof THREE.MeshStandardMaterial) {
       m.flatShading = true;
+      const surface =
+        m.name === TINT_MATERIAL
+          ? 'fabric'
+          : /bamboo/i.test(m.name)
+            ? 'wood'
+            : surfaceForMaterial(m.name);
+      if (surface && !name.endsWith('_LOD1'))
+        applyAssetSurface(m, surface, surface === 'wood' ? 0.7 : 2);
       if (m.name === TINT_MATERIAL) m.side = THREE.DoubleSide;
       // Signal colours glow a little: thin tape, flags and orange steel keep
       // their hue at grazing angles and in the shade side of the mountain.
@@ -112,7 +101,9 @@ function propTemplate(root: THREE.Object3D, name: string): PropTemplate {
 }
 
 function snowGeometry(root: THREE.Object3D, name: string): THREE.BufferGeometry {
-  const parts = pieces(root, name).map(({ geometry }) => strip(geometry, ['position', 'color']));
+  const parts = collectTemplateParts(root, name).map(({ geometry }) =>
+    strip(geometry, ['position', 'color']),
+  );
   const merged = parts.length === 1 ? parts[0]! : mergeGeometries(parts)!;
   if (merged !== parts[0]) for (const p of parts) p.dispose();
   merged.computeVertexNormals();

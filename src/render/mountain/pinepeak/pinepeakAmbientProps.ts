@@ -1,3 +1,4 @@
+import { applyAssetSurface } from './assetSurfaces';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
@@ -78,8 +79,8 @@ export const AMBIENT_WILDLIFE: readonly AmbientKind[] = ['fox', 'ibex'];
 /**
  * Collider boxes (footprint × height, centred on the spot, yawed with it) for
  * the solid kinds: a rider hits a table, a snowman, the fire-pit logs, the
- * igloo dome and a bench. Toboggans lie flat (30 cm) and animals are never
- * solid, so they have none.
+ * igloo dome and a bench. Toboggans use the authored rescue-sled mesh collider; animals remain
+ * non-solid.
  */
 export const AMBIENT_BOX: Partial<Record<AmbientKind, { w: number; d: number; h: number }>> = {
   cafe: { w: 1.9, d: 1.9, h: 2.4 },
@@ -344,11 +345,12 @@ export function buildAmbientProps(
     roughness: 0.85,
   });
 
+  applyAssetSurface(material, 'wood', 1.2);
   // --- statics: one merged mesh per zone ---
   const zones = new Map<string, THREE.BufferGeometry[]>();
   for (const spot of spots) {
     const template = templates[spot.kind];
-    if (!template || isWildlife(spot.kind)) continue;
+    if (!template || isWildlife(spot.kind) || spot.kind === 'toboggan') continue;
     const m = ambientMatrix(spot, groundY);
     const piece = template.clone().applyMatrix4(m);
     // A negative determinant never happens (uniform positive scale), so the
@@ -370,13 +372,15 @@ export function buildAmbientProps(
     zoneMeshes.push(mesh);
   }
 
+  const furMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 });
+  applyAssetSurface(furMaterial, 'fur', 5);
   // --- wildlife: one InstancedMesh per kind ---
   const wild: WildKind[] = [];
   for (const kind of AMBIENT_WILDLIFE) {
     const template = templates[kind];
     const list = spots.filter((spot) => spot.kind === kind);
     if (!template || list.length === 0) continue;
-    const mesh = new THREE.InstancedMesh(template, material, list.length);
+    const mesh = new THREE.InstancedMesh(template, furMaterial, list.length);
     mesh.name = `ambient-${kind}`;
     mesh.frustumCulled = false; // the instances are spread over the mountain
     mesh.castShadow = false;
@@ -451,6 +455,7 @@ export function buildAmbientProps(
         if (child instanceof THREE.InstancedMesh) child.dispose();
       }
       material.dispose();
+      furMaterial.dispose();
       group.removeFromParent();
     },
   };
