@@ -4,13 +4,13 @@ Os assets continuam no checkout e no jogo. Não há evidência de remoção no h
 
 ## Fontes e integração
 
-| Asset | Fonte | Integração |
-| --- | --- | --- |
-| Cadeira quádrupla | tools/blender/lift_chair.py | pinepeak-library.glb: LIFT_CHAIR; PinePeakLiftVisuals |
-| Estações | tools/blender/lift_station.py | LIFT_STATION_BASE / LIFT_STATION_TOP; pinepeakLibrary.ts |
-| Snowcat (máquina de preparar pistas) | tools/blender/snowcat.py | SNOWCAT_body / tracks / implements; pinepeakSnowcats.ts |
-| Raposa e íbex | tools/blender/import_ai_props.py | ambient-props.glb: AMB_FOX / AMB_IBEX; pinepeakAmbientProps.ts |
-| Loop das cadeiras | src/simulation/mountain/LiftLoop.ts | LiftSystem.chairPoses → PinePeakLiftVisuals.sync |
+| Asset                                | Fonte                               | Integração                                                     |
+| ------------------------------------ | ----------------------------------- | -------------------------------------------------------------- |
+| Cadeira quádrupla                    | tools/blender/lift_chair.py         | pinepeak-library.glb: LIFT_CHAIR; PinePeakLiftVisuals          |
+| Estações                             | tools/blender/lift_station.py       | LIFT_STATION_BASE / LIFT_STATION_TOP; pinepeakLibrary.ts       |
+| Snowcat (máquina de preparar pistas) | tools/blender/snowcat.py            | SNOWCAT_body / tracks / implements; pinepeakSnowcats.ts        |
+| Raposa e íbex                        | tools/blender/import_ai_props.py    | ambient-props.glb: AMB_FOX / AMB_IBEX; pinepeakAmbientProps.ts |
+| Loop das cadeiras                    | src/simulation/mountain/LiftLoop.ts | LiftSystem.chairPoses → PinePeakLiftVisuals.sync               |
 
 A roldana e as cadeiras seguem a mesma simulação. As cadeiras desaceleram nos terminais e continuam pelo arco de retorno; a roda acompanha a fase do cabo. Não precisam de uma animação Blender independente.
 

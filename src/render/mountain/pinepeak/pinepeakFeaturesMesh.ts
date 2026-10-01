@@ -229,7 +229,9 @@ export function buildKickers(
         // fake AO: the knuckle and the foot of the landing are the two creases
         // the eye reads as the jump's curve, so they get their own darkening
         c.multiplyScalar(1 - 0.26 * Math.exp(-((t - knuckle) ** 2) / 1.4));
-        c.multiplyScalar(1 - 0.18 * Math.exp(-((t - (k.length + k.deckLength + k.landingLength)) ** 2) / 3.0));
+        c.multiplyScalar(
+          1 - 0.18 * Math.exp(-((t - (k.length + k.deckLength + k.landingLength)) ** 2) / 3.0),
+        );
       } else if (i < toeStart) {
         // the chamfer: a clear step darker than the top, which is what makes
         // the side read as a face and not as more top

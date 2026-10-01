@@ -68,10 +68,7 @@ describe('mirrorSafeBackface', () => {
   it('troca os dois includes e não altera shader sem as linhas alvo', () => {
     const standard = mirrorSafeBackface(new THREE.MeshStandardMaterial());
     const shader = {
-      fragmentShader: [
-        '#include <map_fragment>',
-        '#include <emissivemap_fragment>',
-      ].join('\n'),
+      fragmentShader: ['#include <map_fragment>', '#include <emissivemap_fragment>'].join('\n'),
     };
     standard.onBeforeCompile!(shader as never, {} as never);
     expect(shader.fragmentShader).toContain(

@@ -525,10 +525,15 @@ export class GameApp {
   private mountTouch(touch: TouchInput): void {
     if (this.touchControls || this.disposed) return;
     document.body.dataset.inputDevice = 'touch';
-    this.touchControls = new TouchControls(this.container, this.game?.promptElement ?? null, touch, {
-      pause: () => (this.paused ? this.resume() : this.openPause()),
-      map: () => this.game?.toggleMap(),
-    });
+    this.touchControls = new TouchControls(
+      this.container,
+      this.game?.promptElement ?? null,
+      touch,
+      {
+        pause: () => (this.paused ? this.resume() : this.openPause()),
+        map: () => this.game?.toggleMap(),
+      },
+    );
   }
 
   dispose(): void {

@@ -2,12 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type * as THREE from 'three';
 import { buildPinePeakMountain } from '../../../simulation/mountain/pinepeak/pinepeakMountain';
 import { gameplayGap } from './pinepeakEnclosure';
-import {
-  buildBeacons,
-  MAST_BOX,
-  placeBeacons,
-  type BeaconMast,
-} from './pinepeakBeacons';
+import { buildBeacons, MAST_BOX, placeBeacons, type BeaconMast } from './pinepeakBeacons';
 
 const MAST: BeaconMast = {
   x: 12,

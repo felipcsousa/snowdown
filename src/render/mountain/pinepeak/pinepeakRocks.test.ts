@@ -48,10 +48,7 @@ function raycastGroundY(grid: TerrainGrid, x: number, z: number): number {
   const ray = new THREE.Ray(new THREE.Vector3(x, 1e4, z), new THREE.Vector3(0, -1, 0));
   const hit = new THREE.Vector3();
   let best = -Infinity;
-  for (const tri of [
-    [a, d, b] as const,
-    [b, d, e] as const,
-  ]) {
+  for (const tri of [[a, d, b] as const, [b, d, e] as const]) {
     if (ray.intersectTriangle(tri[0], tri[1], tri[2], false, hit)) best = Math.max(best, hit.y);
   }
   return best;
