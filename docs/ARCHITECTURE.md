@@ -38,6 +38,7 @@ estado e não decide regras de gameplay.
 | `src/simulation/`                                      | Estado, física do snowboard, lifts, corridas, truques e pontuação        |
 | `src/physics/RapierPhysicsAdapter.ts`                  | Único adaptador que conhece Rapier                                       |
 | `src/render/mountain/pinepeak/`                        | Terreno, floresta, vila, lifts e mobiliário visuais                      |
+| `src/render/mountain/pinepeak/pinepeakCrowd.ts`        | Outros riders e o povo da vila (só apresentação; ver abaixo)             |
 | `src/render/Renderer.ts`                               | Cena, câmera, personagem e efeitos                                       |
 | `src/audio/`                                           | Mix procedural de prancha, vento, impacto e ambiente                     |
 | `src/input/`                                           | Dispositivos convertidos em `InputSnapshot`                              |
@@ -59,3 +60,26 @@ tratam as transições da simulação.
 - Modelos GLB complementam o mundo procedural. A perda de um modelo não
   impede a montagem da montanha; detalhes do carregamento estão em
   [desenvolvimento e assets](DEVELOPMENT.md).
+
+## Os outros riders
+
+A montanha é povoada por figuras que nunca entram na simulação: não colidem,
+não pontuam e não mudam o estado autoritativo. A lógica é pura e testada; os módulos
+`crowd*.ts` só posam os clones do rider a partir dela.
+
+| Caminho (em `src/render/mountain/pinepeak/`) | Responsabilidade                                                                                 |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `pinepeakNodes.ts`                           | Quem fica onde: rotas pelas pistas, labirinto da fila, saída do topo, gente parada e caminhantes |
+| `pinepeakLiftTraffic.ts`                     | Descida da pista, níveis de habilidade, quedas, manobras, radar do jogador, fila e embarque      |
+| `pinepeakLiftDepartures.ts`                  | Desembarque no topo: rampa, parada para prender o pé, saída até a pista                          |
+| `crowdIdle.ts`, `crowdTrack.ts`              | O que cada pessoa parada faz e para onde olha; caminhos no chão                                  |
+| `pinepeakCrowd.ts`                           | Monta a multidão a partir dos módulos abaixo                                                     |
+| `crowdFigure.ts`, `crowdBoards.ts`           | Um clone do rider com seus clipes; as pranchas instanciadas                                      |
+| `crowdRiders.ts`, `crowdChairs.ts`           | Pose dos riders; quem senta em qual cadeira e os passageiros instanciados                        |
+| `crowdWalkers.ts`                            | Gente parada e caminhantes                                                                       |
+
+Um rider é uma distância ao longo de uma rota. Ele desce a pista dentro do
+corredor livre (que estreita ao lado de saltos, boxes e cercas), desliza até a
+base, patina pelo labirinto da estação, embarca e sobe sentado na cadeira; no
+topo sai pela rampa e volta para a pista. Rotas novas precisam passar em
+`tests/pinepeakCrowd.test.ts`, que confere cada metro contra o collider real.

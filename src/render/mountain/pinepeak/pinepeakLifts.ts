@@ -3,13 +3,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { LiftDefinition } from '../../../simulation/mountain/MountainDefinition';
 import type { ChairPose } from '../../../simulation/mountain/LiftSystem';
 import { towerIndicesAlong } from '../../../simulation/mountain/LiftPath';
-import {
-  LIFT_CABLE_GAP_M,
-  LiftLoop,
-  type LoopSample,
-} from '../../../simulation/mountain/LiftLoop';
+import { LIFT_CABLE_GAP_M, LiftLoop, type LoopSample } from '../../../simulation/mountain/LiftLoop';
 import { arcToPhase, type DetachProfile } from '../../../simulation/mountain/detachProfile';
-import { CHAIR_SEAT_OFFSET_Y } from '../../../simulation/mountain/pinepeak/pinepeakMountain';
 import { bakeTemplate, type PinePeakLibrary, type TemplateExtra } from './pinepeakLibrary';
 import { liftStationPlacements, STATION_SIGN_PIVOT } from './pinepeakStations';
 
@@ -38,6 +33,9 @@ const ROPE_RADIUS_M = 0.045;
 const TOWER_HEAD_TOP = 1.3;
 /** Grip on the cable, chair frame (seat origin, faces −Z). */
 const GRIP_LOCAL = new THREE.Vector3(0, 2.3, 0.35);
+/** Where the rope runs through the grip, above the chair's origin
+ *  (lift_chair.CABLE_Z; on level rope this is the simulated seat drop). */
+const CHAIR_ROPE_M = 2.25;
 /** The station sign's own pivot, in template coordinates (pinepeakStations). */
 const SIGN_PIVOT_VEC = new THREE.Vector3(...STATION_SIGN_PIVOT);
 /** Identity rotation, for hanging a local correction off a station matrix. */
@@ -84,6 +82,9 @@ export class PinePeakLiftVisuals {
   /** Spinning bullwheels (library only): rotation follows the rope phase. */
   private readonly bullwheels: THREE.Mesh[] = [];
   private lastPhase = Number.NaN;
+  /** Poses of the last sync and how many syncs there were (crowd feed). */
+  private lastPoses: readonly ChairPose[] | null = null;
+  private syncs = 0;
   private readonly profile: DetachProfile;
   private wheelPhase = 0;
   private readonly swayQ = new THREE.Quaternion();
@@ -138,36 +139,24 @@ export class PinePeakLiftVisuals {
     });
     this.disposables.push(steel, orange, concrete, housing, cableMat, ropeMat);
 
-    // --- cables (up + return), with sag between towers ---
+    // --- cables (up + return) ---
+    // The rope IS the simulated path: the chairs' grips ride it, so it is
+    // drawn point for point where they pass (straight from tower to tower).
+    // A drawn sag would leave every chair hanging in the air mid-span.
     const towerIdx = towerIndicesAlong(pts.length);
-    const knots = [0, ...towerIdx, pts.length - 1];
     for (const lateral of [0, 1]) {
-      const cable: THREE.Vector3[] = [];
-      for (let j = 0; j < knots.length - 1; j++) {
-        const a = pts[knots[j]!]!;
-        const b = pts[knots[j + 1]!]!;
-        const span = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
-        const steps = Math.max(2, Math.round(span / 8));
-        const sag = Math.min(3.5, span * 0.018);
-        for (let s = 0; s < steps; s++) {
-          const t = s / steps;
-          cable.push(
+      this.addRope(
+        pts.map(
+          (p) =>
             new THREE.Vector3(
-              a.x + (b.x - a.x) * t + leftX * CABLE_GAP_M * lateral,
-              a.y + (b.y - a.y) * t - sag * 4 * t * (1 - t),
-              a.z + (b.z - a.z) * t + leftZ * CABLE_GAP_M * lateral,
+              p.x + leftX * CABLE_GAP_M * lateral,
+              p.y,
+              p.z + leftZ * CABLE_GAP_M * lateral,
             ),
-          );
-        }
-      }
-      cable.push(
-        new THREE.Vector3(
-          last.x + leftX * CABLE_GAP_M * lateral,
-          last.y,
-          last.z + leftZ * CABLE_GAP_M * lateral,
         ),
+        cableMat,
+        ropeMat,
       );
-      this.addRope(cable, cableMat, ropeMat);
     }
 
     // --- towers between the cables ---
@@ -457,12 +446,18 @@ export class PinePeakLiftVisuals {
   update(poses: readonly ChairPose[]): void {
     const n = Math.min(poses.length, this.chairs.instanceMatrix.count);
     if (n === 0) return;
+    this.lastPoses = poses;
+    this.syncs++;
     const t = performance.now() / 1000;
     for (let i = 0; i < n; i++) {
       const pose = poses[i]!;
       // Chair faces −Z locally; θ = −yaw aligns it with the travel heading.
       this.euler.set(0, -pose.yaw, 0);
-      this.pos.set(pose.position.x, pose.position.y + CHAIR_SEAT_OFFSET_Y, pose.position.z);
+      // The chair hangs plumb from its grip, which sits a little behind the
+      // seat: on a climb the rope is lower there, so the chair hangs from the
+      // rope at the GRIP, not at the seat.
+      const rope = this.loop.poseAt(pose.arc - GRIP_LOCAL.z, this.sample).y;
+      this.pos.set(pose.position.x, rope - CHAIR_ROPE_M, pose.position.z);
       this.writeChair(this.chairs, i, t, i * 1.7);
     }
     this.chairs.count = n;
@@ -481,6 +476,31 @@ export class PinePeakLiftVisuals {
       for (const wheel of this.bullwheels) wheel.rotation.y = angle;
     }
     this.lastPhase = phase;
+  }
+
+  /** Chair poses of the last sync (null until the first one). */
+  poses(): readonly ChairPose[] | null {
+    return this.lastPoses;
+  }
+
+  /** Changes on every sync: lets a reader tell fresh poses from frozen ones. */
+  stamp(): number {
+    return this.syncs;
+  }
+
+  /** World matrix of chair `index` as drawn, sway included. */
+  chairMatrix(index: number, out: THREE.Matrix4): THREE.Matrix4 {
+    this.chairs.getMatrixAt(index, out);
+    return out;
+  }
+
+  /** Length of the up line and of the whole rope loop (m). */
+  get lineLength(): number {
+    return this.loop.lineLength;
+  }
+
+  get totalLength(): number {
+    return this.loop.totalLength;
   }
 
   /** Composes one chair: yaw from this.euler, a gentle pendulum sway about

@@ -561,6 +561,7 @@ export class GameApp {
           landing.amplitudeM * 0.05,
       );
       this.audio.cheer(on, size * crowd);
+      this.renderer?.cheerCrowd(size);
     }
 
     const along = travelAlong(player.velocity, player.boardForward);

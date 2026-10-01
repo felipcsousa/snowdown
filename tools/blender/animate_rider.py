@@ -94,8 +94,8 @@ def build_control_rig():
     _empty("CTL_Knee_R", Vector((FOOT_R.x * KNEE_IN, -0.60, 0.30)))
     _empty("CTL_Hand_L", bones["L_Hand"].head_local.copy())
     _empty("CTL_Hand_R", bones["R_Hand"].head_local.copy())
-    _empty("CTL_Elbow_L", Vector((0.35, 0.40, 0.70)))
-    _empty("CTL_Elbow_R", Vector((-0.35, 0.40, 0.70)))
+    _empty("CTL_Elbow_L", Vector(ELBOW_POLE["L"]))
+    _empty("CTL_Elbow_R", Vector(ELBOW_POLE["R"]))
     # Foot orientation: empties carry the rest world rotation of the foot so
     # Copy Rotation keeps the boot flat on the deck whatever the knee does.
     for side in "LR":
@@ -134,6 +134,9 @@ def build_control_rig():
 
 
 POLE_ANGLE = math.pi / 2
+# Elbow pole targets (armature space): up and behind, so a reaching arm keeps
+# its elbow out. A pose may move one with `poleL` / `poleR`.
+ELBOW_POLE = {"L": (0.35, 0.40, 0.70), "R": (-0.35, 0.40, 0.70)}
 ARM_POLE_ANGLE = {"L": 0.0, "R": math.pi}
 
 
@@ -163,6 +166,7 @@ def remove_control_rig():
 #              the side, fwd swings it toward the chest direction (−Y)
 #   elbowL/elbowR: forearm bend (rad)
 #   handL/handR + handLW/handRW: IK hand target (armature space) + influence
+#   poleL/poleR: elbow pole target of that IK (default ELBOW_POLE)
 
 SPINE_SPLIT = (("Waist", 0.3), ("Spine01", 0.35), ("Spine02", 0.35))
 
@@ -210,6 +214,7 @@ def apply_pose(p):
         hand = CTRL[f"CTL_Hand_{side}"]
         if f"hand{side}" in p:
             hand.location = Vector(p[f"hand{side}"])
+        CTRL[f"CTL_Elbow_{side}"].location = Vector(p.get(f"pole{side}", ELBOW_POLE[side]))
         pb[f"{side}_Forearm"].constraints["CTL_IK"].influence = p.get(f"hand{side}W", 0.0)
 
 
@@ -792,6 +797,161 @@ def clip_seated(t):
     )
 
 
+# --------------------------------------------------------------------------
+# Crowd clips (render/mountain/pinepeak/pinepeakCrowd.ts): the people of the
+# village and the lift queues. Idles loop; `wave` and `cheer` start and end
+# on STAND, so the runtime can layer them additively over any standing or
+# strapped-in base pose.
+# --------------------------------------------------------------------------
+
+
+def window(t, a, b):
+    """Smooth 0 → 1 → 0 bump between a and b."""
+    if t <= a or t >= b:
+        return 0.0
+    return math.sin(math.pi * (t - a) / (b - a)) ** 2
+
+
+def smooth(u):
+    u = min(1.0, max(0.0, u))
+    return u * u * (3 - 2 * u)
+
+
+# Strapped in with nowhere to go (lift queue, coasting to a stop): tall on the
+# board, arms loose, weight rolling from foot to foot, looking around.
+QUEUE = merge(STANCE, {
+    "hip": (0.004, 0.004, -0.018),
+    "hipR": (0.0, 0.0, 0.12),
+    "spine": (0.05, 0.0, 0.18),
+    "head": (0.0, 0.0, 0.40),
+    "armL": (1.22, 0.12, 0.0),
+    "armR": (1.25, 0.08, 0.0),
+    "elbowL": 0.28,
+    "elbowR": 0.25,
+})
+
+
+def clip_queue_idle(t):
+    return add(
+        QUEUE,
+        hip=(0.012 * wave(t, 1), 0.0, 0.004 * wave(t, 2)),
+        spine=(0.02 * wave(t, 2, 0.2), 0.0, 0.10 * wave(t, 1, 0.3)),
+        head=(0.05 * wave(t, 2, 0.1), 0.0, 0.50 * wave(t, 1, 0.15)),
+        armL=(0.03 * wave(t, 1), 0.06 * wave(t, 1, 0.5), 0.0),
+        armR=(0.03 * wave(t, 1, 0.5), 0.06 * wave(t, 1), 0.0),
+    )
+
+
+# Wrist joints of the STAND pose (armature space, measured on the rig). A hand
+# gesture moves its IK target out from here at full influence, so the arm
+# never blends between an FK and an IK solution (which swings it sideways).
+STAND_HAND = {"L": (0.166, -0.062, 0.527), "R": (-0.091, -0.060, 0.524)}
+
+
+# Elbows tucked down by the ribs (talking, hands to the fire) instead of out.
+TALK_POLE = {"L": (0.30, 0.22, 0.30), "R": (-0.22, 0.22, 0.30)}
+
+
+def reach(p, side, target, g):
+    """Moves a hand toward `target` by g (0 = the relaxed STAND arm)."""
+    rest = STAND_HAND[side]
+    k = smooth(g)
+    p[f"hand{side}"] = tuple(r + (v - r) * k for r, v in zip(rest, target))
+    p[f"hand{side}W"] = smooth(g * 4.0)
+    return p
+
+
+def clip_chat_a(t):
+    # Telling the story: two phrases with the right hand, beats on each word.
+    g = max(window(t, 0.04, 0.46), window(t, 0.54, 0.94))
+    beat = wave(t, 7)
+    p = add(
+        STAND,
+        hip=(0.010 * wave(t, 1), 0.0, 0.003 * wave(t, 2)),
+        spine=(0.03 * g, 0.0, 0.05 * wave(t, 1, 0.2)),
+        head=(0.04 * g * wave(t, 5), 0.0, 0.12 * wave(t, 1, 0.1)),
+        armL=(0.03 * wave(t, 1), 0.05 * wave(t, 1, 0.5), 0.0),
+    )
+    p["poleR"] = TALK_POLE["R"]
+    return reach(p, "R", (-0.125 + 0.024 * beat, -0.190, 0.640 + 0.020 * wave(t, 7, 0.25)), g)
+
+
+def clip_chat_b(t):
+    # Listening, then answering: nods, a short left-hand gesture, a laugh
+    # (shoulders back, head up) near the end.
+    g = window(t, 0.28, 0.64)
+    laugh = window(t, 0.74, 0.96)
+    nod = window(t, 0.02, 0.26) * wave(t, 9)
+    p = add(
+        STAND,
+        hip=(-0.010 * wave(t, 1), 0.0, 0.003 * wave(t, 2)),
+        hipR=(0.0, -0.06, 0.0),
+        spine=(0.02 * g - 0.07 * laugh, 0.0, -0.05 * wave(t, 1, 0.1)),
+        head=(0.07 * nod - 0.12 * laugh + 0.03 * laugh * wave(t, 12), 0.0, -0.10 * wave(t, 1, 0.3)),
+        armR=(0.03 * wave(t, 1), 0.05 * wave(t, 1, 0.5), 0.0),
+    )
+    p["poleL"] = TALK_POLE["L"]
+    return reach(p, "L", (0.215 - 0.024 * wave(t, 6), -0.185, 0.640 + 0.018 * wave(t, 6, 0.25)), g)
+
+
+def clip_warm(t):
+    # At the fire: leaning in, both palms out to the heat, rubbing now and then.
+    rub = wave(t, 6) * window(t, 0.55, 0.95)
+    p = add(
+        STAND,
+        hip=(0.006 * wave(t, 1), -0.012, -0.012 + 0.003 * wave(t, 2)),
+        spine=(0.14 + 0.02 * wave(t, 1), 0.0, 0.03 * wave(t, 1, 0.3)),
+        head=(0.10 + 0.03 * wave(t, 2), 0.0, 0.10 * wave(t, 1, 0.2)),
+    )
+    apart = 0.070 - 0.040 * window(t, 0.5, 1.0)
+    p["handL"] = (0.046 + apart + 0.010 * rub, -0.215, 0.630 + 0.012 * rub)
+    p["handR"] = (0.046 - apart + 0.010 * rub, -0.215, 0.630 - 0.012 * rub)
+    p["handLW"] = 1.0
+    p["handRW"] = 1.0
+    p["poleL"] = TALK_POLE["L"]
+    p["poleR"] = TALK_POLE["R"]
+    return p
+
+
+def clip_spot(t):
+    # Watching the slopes: a hand shading the goggles, following a rider down.
+    up = smooth(t / 0.14) * (1 - smooth((t - 0.80) / 0.16))
+    p = add(
+        STAND,
+        hip=(0.008 * wave(t, 1), 0.006 * up, 0.0),
+        spine=(-0.07 * up, 0.0, 0.10 * up * wave(t, 1, 0.1)),
+        head=(-0.24 * up, 0.0, 0.22 * up * wave(t, 1, 0.1)),
+        armR=(0.03 * wave(t, 1), 0.05 * wave(t, 1, 0.5), 0.0),
+    )
+    return reach(p, "L", (0.128, -0.085 - 0.012 * up, 0.898), up)
+
+
+def clip_wave(t):
+    # One-shot greeting: the right arm goes up and the forearm swings.
+    up = smooth(t / 0.22) * (1 - smooth((t - 0.76) / 0.24))
+    swing = wave(t, 3.5)
+    p = add(STAND, spine=(-0.03 * up, 0.0, -0.06 * up), head=(-0.06 * up, 0.0, 0.0))
+    return reach(p, "R", (-0.215 + 0.075 * swing, -0.060, 0.945 + 0.012 * abs(swing)), up)
+
+
+def clip_cheer(t):
+    # One-shot: both arms punch up in a V and pump, a little bounce underneath.
+    up = smooth(t / 0.16) * (1 - smooth((t - 0.76) / 0.24))
+    pump = wave(t, 4.0)
+    drop = 1.25 - up * (2.25 + 0.14 * pump)
+    return add(
+        merge(STAND, {
+            "armL": (drop, 0.10 + 0.12 * up, 0.0),
+            "armR": (drop, 0.10 + 0.12 * up, 0.0),
+            "elbowL": 0.25 + 0.20 * up * (0.5 - 0.5 * pump),
+            "elbowR": 0.25 + 0.20 * up * (0.5 - 0.5 * pump),
+        }),
+        hip=(0.0, 0.0, up * (-0.010 + 0.014 * max(0.0, pump))),
+        spine=(-0.09 * up, 0.0, 0.0),
+        head=(-0.16 * up, 0.0, 0.0),
+    )
+
+
 # name: (function, frames, loop)
 CLIPS = {
     "ride": (clip_ride, 72, True),
@@ -814,6 +974,13 @@ CLIPS = {
     "stand": (clip_stand, 180, True),
     "walk_carry": (clip_walk_carry, 30, True),
     "stand_carry": (clip_stand_carry, 120, True),
+    "queue_idle": (clip_queue_idle, 180, True),
+    "chat_a": (clip_chat_a, 150, True),
+    "chat_b": (clip_chat_b, 180, True),
+    "warm": (clip_warm, 150, True),
+    "spot": (clip_spot, 210, True),
+    "wave": (clip_wave, 60, False),
+    "cheer": (clip_cheer, 60, False),
 }
 
 # --------------------------------------------------------------------------
