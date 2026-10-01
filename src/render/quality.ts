@@ -1,7 +1,7 @@
 /**
  * Render quality preset. `#low` in the URL (or localStorage
  * `snowdown.quality = "low"`) trades shadow resolution, pixel density and
- * the distant forest carpet for frame rate on weaker GPUs.
+ * distant forest density for frame rate on weaker GPUs.
  */
 export type RenderQuality = 'high' | 'low';
 

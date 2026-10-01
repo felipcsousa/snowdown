@@ -15,7 +15,7 @@ import { mirrorSafeBackface } from '../mirrorSafeBackface';
  * Piste furniture from the trail-map reference: orange edge poles with round
  * difficulty-colored tops, orange safety netting on the outside of tight
  * bends, start banners over each piste and the FINISH arch in the village.
- * Visual only (thin props — a rider can brush through them).
+ * Solid pole positions are shared with the obstacle bake; flag cloth stays flexible.
  */
 
 const POLE_SPACING_M = 38;
@@ -97,39 +97,12 @@ export interface FurnitureVisuals {
   dispose(): void;
 }
 
-export function buildPisteFurniture(
-  definition: MountainDefinition,
+/** Pole placement shared with the obstacle bake. Cloth remains flexible. */
+export function placePistePoles(
   profiles: readonly PisteProfile[],
-  nets: readonly SafetyNet[],
   groundY: (x: number, z: number) => number,
-): FurnitureVisuals {
-  const group = new THREE.Group();
-  group.name = 'pinepeak-piste-furniture';
-  const disposables: Array<{ dispose(): void }> = [];
-
-  // --- edge poles (instanced) ---
-  const poleGeo = new THREE.CylinderGeometry(0.06, 0.07, 1.9, 5);
-  poleGeo.translate(0, 0.95, 0);
-  const discGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.08, 12);
-  discGeo.rotateX(Math.PI / 2);
-  discGeo.translate(0, 1.95, 0);
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0xff6a1a, roughness: 0.55 });
-  disposables.push(poleGeo, discGeo, poleMat);
+) {
   const poles: Array<{ x: number; y: number; z: number; yaw: number; color: THREE.Color }> = [];
-
-  // --- nets (one strip mesh per run of outside-bend samples) ---
-  const tex = netTexture();
-  const netMat = new THREE.MeshStandardMaterial({
-    map: tex,
-    transparent: true,
-    alphaTest: 0.35,
-    side: THREE.DoubleSide,
-    roughness: 0.8,
-  });
-  disposables.push(tex, netMat);
-  const netParts: THREE.BufferGeometry[] = [];
-  const netPosts: THREE.BufferGeometry[] = [];
-
   for (const profile of profiles) {
     const layout = PISTES.find((p) => p.id === profile.id)!;
     const color = difficultyColor(layout.difficulty);
@@ -150,6 +123,42 @@ export function buildPisteFurniture(
       side = -side;
     }
   }
+  return poles;
+}
+
+export function buildPisteFurniture(
+  definition: MountainDefinition,
+  profiles: readonly PisteProfile[],
+  nets: readonly SafetyNet[],
+  groundY: (x: number, z: number) => number,
+): FurnitureVisuals {
+  const group = new THREE.Group();
+  group.name = 'pinepeak-piste-furniture';
+  const disposables: Array<{ dispose(): void }> = [];
+
+  // --- edge poles (instanced) ---
+  const poleGeo = new THREE.CylinderGeometry(0.06, 0.07, 1.9, 5);
+  poleGeo.translate(0, 0.95, 0);
+  const discGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.08, 12);
+  discGeo.rotateX(Math.PI / 2);
+  discGeo.translate(0, 1.95, 0);
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0xff6a1a, roughness: 0.55 });
+  disposables.push(poleGeo, discGeo, poleMat);
+  const poles = placePistePoles(profiles, groundY);
+
+  // --- nets (one strip mesh per run of outside-bend samples) ---
+  const tex = netTexture();
+  const netMat = new THREE.MeshStandardMaterial({
+    map: tex,
+    transparent: true,
+    alphaTest: 0.35,
+    side: THREE.DoubleSide,
+    roughness: 0.8,
+  });
+  disposables.push(tex, netMat);
+  const netParts: THREE.BufferGeometry[] = [];
+  const netPosts: THREE.BufferGeometry[] = [];
+
   for (const net of nets) addNetStrip(net.points, groundY, netParts, netPosts);
 
   const poleMesh = new THREE.InstancedMesh(poleGeo, poleMat, poles.length);

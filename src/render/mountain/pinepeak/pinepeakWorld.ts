@@ -1,13 +1,19 @@
+import {
+  placeSnowguns,
+  addSnowgunColliders,
+  buildSnowguns,
+  type SnowgunSpot,
+} from './pinepeakSnowguns';
+import { addRescueSledColliders, buildRescueSleds } from './pinepeakRescueSleds';
 import * as THREE from 'three';
 import type { TrimeshDesc } from '../../../physics/PhysicsWorld';
 import type { PinePeakMountain } from '../../../simulation/mountain/pinepeak/pinepeakMountain';
 import type { LiftChairView, WorldVisuals } from '../../Renderer';
 import { buildPinePeakTerrain } from './pinepeakTerrainMesh';
-import { renderQuality } from '../../quality';
 import { CABLE_GAP_M, PinePeakLiftVisuals } from './pinepeakLifts';
 import { buildForest, placeTrees, type TreeInstance } from './pinepeakForest';
 import { buildRocks, placeRocks, type RockInstance } from './pinepeakRocks';
-import { buildPisteFurniture } from './pinepeakPisteFurniture';
+import { buildPisteFurniture, placePistePoles } from './pinepeakPisteFurniture';
 import {
   jibColliders,
   kickerColliders,
@@ -31,7 +37,16 @@ import {
   SUMMIT_Y,
   VILLAGE,
 } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
-import { buildNearDetail } from './pinepeakNearDetail';
+import { addLanguageColliders } from './pinepeakLanguageColliders';
+import { buildTimingCabins } from './pinepeakCabins';
+import { FoliageContact, type FoliageTouch } from './pinepeakFoliageContact';
+import {
+  buildNearDetail,
+  addNearDetailColliders,
+  placeNearDetail,
+  type NearDetailProp,
+} from './pinepeakNearDetail';
+import type { PropPlacement } from './mountainLanguage';
 import {
   BOARD_RACKS,
   BOARD_RACK_BOX,
@@ -68,6 +83,9 @@ import {
 export interface PinePeakScenery {
   /** Flag masts: the landmark of each arrival area. */
   beacons: BeaconMast[];
+  snowguns: SnowgunSpot[];
+  language: PropPlacement[];
+  nearDetail: NearDetailProp[][];
   /** Snow berms that close in the village and the lift bases. */
   berms: Berm[];
   trees: { core: TreeInstance[]; far: TreeInstance[] };
@@ -96,6 +114,21 @@ function pisteCorridorFilter(mountain: PinePeakMountain): BuildingFilter {
   };
 }
 
+function nearDetailKeepClear(
+  mountain: PinePeakMountain,
+  snowguns: readonly SnowgunSpot[] = [],
+): (x: number, z: number) => boolean {
+  const { grid } = mountain.terrain;
+  return (x, z) => {
+    if (snowguns.some((p) => Math.hypot(x - p.x, z - p.z) < 6)) return true;
+    const c = Math.round((x - grid.originX) / grid.cellSize);
+    const r = Math.round((z - grid.originZ) / grid.cellSize);
+    if (c < 0 || r < 0 || c >= grid.cols || r >= grid.rows) return true;
+    if (grid.groomed[r * grid.cols + c]! > 0) return true;
+    return Math.hypot(x - VILLAGE.x, z - VILLAGE.z) < VILLAGE.radius + 10;
+  };
+}
+
 export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScenery {
   const village = villageBuildings(mountain.terrain.heightAt, pisteCorridorFilter(mountain));
   const buildings = village.map((b) => b.footprint);
@@ -118,6 +151,17 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
   // forest so the trees keep off them, then baked into the colliders below.
   const beacons = placeBeacons(mountain.terrain, mountain.definition.lifts, keepOut);
   for (const m of beacons) keepOut.push({ x: m.x, z: m.z, radius: 4 });
+  const language = placeMountainLanguage(mountain);
+  const languageKeepOut = language
+    .filter((p) => p.kind !== 'snowbank')
+    .map((p) => ({ x: p.x, z: p.z, radius: p.kind === 'timingHut' ? 3 : 7 }));
+  const snowguns = placeSnowguns(mountain, [...keepOut, ...languageKeepOut]);
+  for (const gun of snowguns) keepOut.push({ x: gun.x, z: gun.z, radius: 6 });
+  const nearDetail = placeNearDetail(
+    mountain.terrain.pisteProfiles,
+    mountain.terrain.heightAt,
+    nearDetailKeepClear(mountain, snowguns),
+  );
   const trees = placeTrees(mountain.terrain, mountain.definition.lifts, keepOut);
   // Pine clusters and berms close in the arrival areas (never on gameplay).
   const enclosure = placeEnclosure(mountain.terrain, mountain.definition.lifts, keepOut, buildings);
@@ -133,6 +177,7 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
   const builder = new ObstacleColliderBuilder();
   for (const b of buildings) builder.addBox(b.x, b.y, b.z, b.width, b.height, b.depth, b.yaw);
   addTreeColliders(builder, trees.core);
+  addSnowgunColliders(builder, snowguns);
   addRockColliders(builder, rocks);
   addLiftTowerColliders(builder, mountain.definition.lifts, mountain.terrain.heightAt, CABLE_GAP_M);
   // Station piers, raised volume and cabin (placement shared with the visuals).
@@ -179,9 +224,18 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
     );
   }
   // Ambient props: the solid ones (café sets, snowmen, fire pit, igloo, benches).
+  for (const pole of placePistePoles(mountain.terrain.pisteProfiles, mountain.terrain.heightAt)) {
+    builder.addPrism(pole.x, pole.y, pole.z, 0.07, 2, 5);
+  }
   addAmbientColliders(builder, mountain.terrain.heightAt);
+  addRescueSledColliders(builder, mountain.terrain.heightAt);
+  addLanguageColliders(builder, language, mountain.terrain.heightAt);
+  addNearDetailColliders(builder, nearDetail);
   return {
     trees,
+    snowguns,
+    language,
+    nearDetail,
     rocks,
     buildings,
     village,
@@ -215,8 +269,7 @@ export function buildPinePeakWorld(
   root.add(terrain.group);
   disposers.push(() => terrain.dispose());
 
-  const forestTrees =
-    renderQuality() === 'low' ? { core: scenery.trees.core, far: [] } : scenery.trees;
+  const forestTrees = scenery.trees;
   let forest = buildForest(forestTrees);
   root.add(forest.group);
   disposers.push(() => forest.dispose());
@@ -234,8 +287,22 @@ export function buildPinePeakWorld(
   const rocks = buildRocks(scenery.rocks);
   root.add(rocks.group);
   disposers.push(() => rocks.dispose());
+  updaters.push((camera) => rocks.update(camera));
 
   const heightAt = mountain.terrain.heightAt;
+  const languagePlan = scenery.language;
+  const sleds = buildRescueSleds(heightAt);
+  root.add(sleds.group);
+  disposers.push(() => sleds.dispose());
+  const cabins = buildTimingCabins(languagePlan, heightAt);
+  root.add(cabins.group);
+  disposers.push(() => cabins.dispose());
+  const saplings = scenery.nearDetail
+    .flat()
+    .filter((p) => p.kind === 0)
+    .map((p) => ({ x: p.x, y: p.y, z: p.z, scale: p.scale * 0.25 }));
+  const foliage = new FoliageContact([...scenery.trees.core, ...saplings]);
+  let foliageSounds: FoliageTouch[] = [];
   let village = buildVillage(scenery.village);
   root.add(village.group);
   disposers.push(() => village.dispose());
@@ -268,14 +335,7 @@ export function buildPinePeakWorld(
     lastUpdate = now;
   });
 
-  const { grid } = mountain.terrain;
-  const nearDetail = buildNearDetail(mountain.terrain.pisteProfiles, heightAt, (x, z) => {
-    const c = Math.round((x - grid.originX) / grid.cellSize);
-    const r = Math.round((z - grid.originZ) / grid.cellSize);
-    if (c < 0 || r < 0 || c >= grid.cols || r >= grid.rows) return true;
-    if (grid.groomed[r * grid.cols + c]! > 0) return true;
-    return Math.hypot(x - VILLAGE.x, z - VILLAGE.z) < VILLAGE.radius + 10;
-  });
+  const nearDetail = buildNearDetail(scenery.nearDetail);
   root.add(nearDetail.group);
   disposers.push(() => nearDetail.dispose());
 
@@ -311,6 +371,10 @@ export function buildPinePeakWorld(
   // Parked snowcats, likewise library-only.
   let cats: SnowcatVisuals | null = null;
   disposers.push(() => cats?.dispose());
+  let gunVisuals = buildSnowguns(scenery.snowguns, {});
+  root.add(gunVisuals.group);
+  updaters.push((camera) => gunVisuals.update(camera));
+  disposers.push(() => gunVisuals?.dispose());
   let applied: PinePeakLibrary | null = null;
   let disposed = false;
   // Mountain language (P21): mounts with the Blender park library.
@@ -327,6 +391,7 @@ export function buildPinePeakWorld(
   return {
     root,
     lifts,
+    sceneryStats: () => ({ forest: forest.stats(), snowguns: gunVisuals.stats() }),
     setCollectedTokens: (ids) => tokens.setCollected(ids),
     setCharacter(template) {
       if (crowd || disposed) return;
@@ -342,6 +407,11 @@ export function buildPinePeakWorld(
     applyLibrary(library) {
       if (applied === library || disposed) return;
       applied = library;
+      gunVisuals?.dispose();
+      gunVisuals = buildSnowguns(scenery.snowguns, library.snowguns.templates, (kind) =>
+        library.snowguns.load(kind),
+      );
+      root.add(gunVisuals.group);
       forest.dispose();
       forest = buildForest(forestTrees, {
         near: library.pines,
@@ -369,7 +439,11 @@ export function buildPinePeakWorld(
       mountLifts(library);
       if (library.park) {
         language?.dispose();
-        language = buildMountainLanguage(placeMountainLanguage(mountain), library.park, heightAt);
+        language = buildMountainLanguage(
+          languagePlan.filter((p) => p.kind !== 'timingHut'),
+          library.park,
+          heightAt,
+        );
         root.add(language.group);
         furniture.hideGates();
         if (records) language.setRecords(records);
@@ -381,7 +455,20 @@ export function buildPinePeakWorld(
     },
     // Core footprint + headroom above the summit (derived, never duplicated).
     bounds: { ...CORE_BOUNDS, minY: 0, maxY: SUMMIT_Y + 60 },
-    update(camera) {
+    drainFoliageTouches() {
+      const touches = foliageSounds;
+      foliageSounds = [];
+      return touches;
+    },
+    update(camera, rider) {
+      if (rider) {
+        const touches = foliage.update(rider, performance.now() / 1000);
+        foliageSounds.push(...touches);
+        if (foliageSounds.length > 8) foliageSounds = foliageSounds.slice(-8);
+        forest.touch(touches);
+        nearDetail.touch(touches);
+        nearDetail.update(performance.now() / 1000);
+      }
       for (const u of updaters) u(camera);
     },
     dispose() {

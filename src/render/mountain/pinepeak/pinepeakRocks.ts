@@ -1,3 +1,4 @@
+import { applyAssetSurface } from './assetSurfaces';
 import * as THREE from 'three';
 import type { PinePeakTerrain } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { fbm, hash01, smoothstep } from '../../../simulation/mountain/pinepeak/noise';
@@ -131,11 +132,7 @@ function variantBases(): VariantBase[] {
 /** Altura do terreno por raio vertical na diagonal única do mesh core
  *  (a,d,b / b,d,e) — a MESMA convenção do collider de física e do teste de
  *  aceite, para o assentamento bater com a medição. */
-function groundY(
-  grid: PinePeakTerrain['grid'],
-  x: number,
-  z: number,
-): number {
+function groundY(grid: PinePeakTerrain['grid'], x: number, z: number): number {
   const { cols, rows, cellSize, originX, originZ, heights } = grid;
   const c = Math.min(cols - 2, Math.max(0, Math.floor((x - originX) / cellSize)));
   const r = Math.min(rows - 2, Math.max(0, Math.floor((z - originZ) / cellSize)));
@@ -152,10 +149,7 @@ function groundY(
   const ray = new THREE.Ray(new THREE.Vector3(x, 1e4, z), new THREE.Vector3(0, -1, 0));
   const hit = new THREE.Vector3();
   let best = -Infinity;
-  for (const tri of [
-    [a, d, b] as const,
-    [b, d, e] as const,
-  ]) {
+  for (const tri of [[a, d, b] as const, [b, d, e] as const]) {
     if (ray.intersectTriangle(tri[0], tri[1], tri[2], false, hit)) best = Math.max(best, hit.y);
   }
   return best;
@@ -192,13 +186,16 @@ export function placeRocks(
       const hx = grid.heights[k + 1]! - grid.heights[k - 1]!;
       const hz = grid.heights[k + grid.cols]! - grid.heights[k - grid.cols]!;
       const slopeDeg = Math.atan(Math.hypot(hx, hz) / (2 * grid.cellSize)) * 57.2958;
-      const crag = smoothstep(26, 40, slopeDeg) + smoothstep(470, 600, terrain.heightAt(px, pz)) * 0.6;
+      const crag =
+        smoothstep(26, 40, slopeDeg) + smoothstep(470, 600, terrain.heightAt(px, pz)) * 0.6;
       const scatter = 0.05 + 0.06 * smoothstep(0.2, 0.6, fbm(px / 200, pz / 200, 2, 47));
       if (hash01(ix, iz, 45) > Math.min(0.85, crag * 0.7 + scatter)) continue;
       const big = crag > 0.5 ? 2.5 + hash01(ix, iz, 49) * 5 : 1 + hash01(ix, iz, 49) * 2.2;
       const pick = hash01(ix, iz, 53);
       const variant =
-        big >= DETAIL1_MIN_SCALE ? Math.floor(pick * ROCK_VARIANTS_PER_SIZE) : 2 + Math.floor(pick * ROCK_VARIANTS_PER_SIZE);
+        big >= DETAIL1_MIN_SCALE
+          ? Math.floor(pick * ROCK_VARIANTS_PER_SIZE)
+          : 2 + Math.floor(pick * ROCK_VARIANTS_PER_SIZE);
       // Inclina 50–70% do caminho até a normal do terreno; o alinhamento vem
       // ANTES do yaw (o giro é em torno do próprio eixo da rocha).
       const foot = 0.8 * big;
@@ -206,7 +203,11 @@ export function placeRocks(
       const hW = terrain.heightAt(px - foot, pz);
       const hS = terrain.heightAt(px, pz + foot);
       const hN = terrain.heightAt(px, pz - foot);
-      const normal = new THREE.Vector3(-(hE - hW) / (2 * foot), 1, -(hS - hN) / (2 * foot)).normalize();
+      const normal = new THREE.Vector3(
+        -(hE - hW) / (2 * foot),
+        1,
+        -(hS - hN) / (2 * foot),
+      ).normalize();
       const q = new THREE.Quaternion().slerp(
         new THREE.Quaternion().setFromUnitVectors(UP, normal),
         0.5 + 0.2 * hash01(ix, iz, 57),
@@ -287,6 +288,7 @@ export function rockMatrix(rock: RockInstance, out: THREE.Matrix4): THREE.Matrix
 
 export function buildRocks(rocks: readonly RockInstance[]): {
   group: THREE.Group;
+  update(camera: THREE.Camera): void;
   dispose(): void;
 } {
   const group = new THREE.Group();
@@ -296,7 +298,15 @@ export function buildRocks(rocks: readonly RockInstance[]): {
     flatShading: true,
     roughness: 0.95,
   });
+  applyAssetSurface(material, 'stone', 0.75);
   const meshes: THREE.InstancedMesh[] = [];
+  const lods: Array<{
+    low: THREE.InstancedMesh;
+    near: THREE.InstancedMesh;
+    rocks: RockInstance[];
+    geometry: THREE.BufferGeometry;
+  }> = [];
+
   const m = new THREE.Matrix4();
   const tint = new THREE.Color();
   rockVariants().forEach((geo, variant) => {
@@ -316,13 +326,101 @@ export function buildRocks(rocks: readonly RockInstance[]): {
     mesh.computeBoundingSphere();
     group.add(mesh);
     meshes.push(mesh);
+    if (variant < 2 && list.length) {
+      const detailed = fracturedNearRock(geo);
+      const near = new THREE.InstancedMesh(detailed, material, list.length);
+      list.forEach((r, i) => {
+        near.setMatrixAt(i, rockMatrix(r, m));
+        mesh.getColorAt(i, tint);
+        near.setColorAt(i, tint);
+      });
+      near.computeBoundingSphere();
+      near.count = 0;
+      near.castShadow = true;
+      near.receiveShadow = true;
+      group.add(near);
+      lods.push({ low: mesh, near, rocks: list, geometry: detailed });
+    }
   });
+  let lastLod = -1;
   return {
     group,
+    update(camera) {
+      const now = performance.now() / 1000;
+      if (now - lastLod < 0.25) return;
+      lastLod = now;
+      for (const lod of lods) {
+        let low = 0,
+          near = 0;
+        for (const r of lod.rocks) {
+          const target =
+            Math.hypot(r.x - camera.position.x, r.z - camera.position.z) < 130 + r.scale
+              ? lod.near
+              : lod.low;
+          const index = target === lod.near ? near++ : low++;
+          target.setMatrixAt(index, rockMatrix(r, m));
+          const g = 0.9 + 0.2 * hash01(Math.round(r.x * 4), Math.round(r.z * 4), 71);
+          const w = (hash01(Math.round(r.x * 4), Math.round(r.z * 4), 73) - 0.5) * 0.06;
+          target.setColorAt(index, tint.setRGB(g + w, g, g - w));
+        }
+        lod.low.count = low;
+        lod.near.count = near;
+        for (const mesh of [lod.low, lod.near]) {
+          mesh.instanceMatrix.needsUpdate = true;
+          if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        }
+      }
+    },
     dispose() {
       material.dispose();
+      for (const lod of lods) {
+        lod.near.dispose();
+        lod.geometry.dispose();
+      }
       for (const mesh of meshes) mesh.dispose();
       group.removeFromParent();
     },
   };
+}
+
+/** Near-only fractured faces: 80 -> 240 triangles, without moving the silhouette vertices. */
+export function fracturedNearRock(base: THREE.BufferGeometry): THREE.BufferGeometry {
+  const pos = base.getAttribute('position'),
+    colors = base.getAttribute('color');
+  const vertices: number[] = [],
+    painted: number[] = [];
+  const a = new THREE.Vector3(),
+    b = new THREE.Vector3(),
+    c = new THREE.Vector3(),
+    center = new THREE.Vector3(),
+    normal = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i += 3) {
+    a.fromBufferAttribute(pos, i);
+    b.fromBufferAttribute(pos, i + 1);
+    c.fromBufferAttribute(pos, i + 2);
+    normal.copy(b).sub(a).cross(new THREE.Vector3().copy(c).sub(a)).normalize();
+    center
+      .copy(a)
+      .add(b)
+      .add(c)
+      .multiplyScalar(1 / 3);
+    // Keep the lower quarter intact so the seating contract is unchanged.
+    if (center.y > -0.2) center.addScaledVector(normal, (hash01(i, 7, 97) - 0.5) * 0.012);
+    for (const face of [
+      [a, b, center],
+      [b, c, center],
+      [c, a, center],
+    ]) {
+      const shade = 0.96 + hash01(i, vertices.length, 101) * 0.08;
+      for (const v of face) {
+        vertices.push(v.x, v.y, v.z);
+        painted.push(colors.getX(i) * shade, colors.getY(i) * shade, colors.getZ(i) * shade);
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(painted, 3));
+  geometry.computeVertexNormals();
+  return geometry;
 }

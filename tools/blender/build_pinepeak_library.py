@@ -433,8 +433,8 @@ def build():
     reset_scene()
     col = bpy.context.scene.collection
     objs = []
-    objs.append(pine("PINE_A", seed=11, tiers=5, spikes=7, height=9.6, base_radius=3.0, trunk_h=1.3))
-    objs.append(pine("PINE_B", seed=23, tiers=4, spikes=8, height=8.8, base_radius=3.2, trunk_h=1.1, lean=0.015))
+    objs.append(pine("PINE_A", seed=11, tiers=9, spikes=18, height=9.6, base_radius=3.0, trunk_h=1.3, lean=0.018))
+    objs.append(pine("PINE_B", seed=23, tiers=8, spikes=20, height=8.8, base_radius=3.2, trunk_h=1.1, lean=0.028))
     # mid LOD (~200–700 m): same silhouette language, no underside, fewer spikes
     objs.append(pine("PINE_MID", seed=11, tiers=3, spikes=5, height=9.4, base_radius=3.0, trunk_h=1.3, underside=False))
     objs.append(pine_far("PINE_FAR"))

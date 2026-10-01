@@ -60,8 +60,8 @@ SLACK = 1.15
 # before the size rule so the front ends up on -Y).
 #   size: ("z", m) total height | ("long", m) longest horizontal extent
 PROPS = {
-    "AMB_FOX": dict(src="fox", size=("z", 0.45), colors=8, yaw=0, tris=700),
-    "AMB_IBEX": dict(src="ibex", size=("z", 1.25), colors=9, yaw=90, tris=900),
+    "AMB_FOX": dict(src="fox", size=("z", 0.45), colors=8, yaw=0, tris=2800),
+    "AMB_IBEX": dict(src="ibex", size=("z", 1.25), colors=9, yaw=90, tris=3500),
     "AMB_SNOWMAN": dict(src="snowman", size=("z", 1.7), colors=8, yaw=0, tris=1000),
     "AMB_CAFE": dict(src="cafe", size=("z", 2.4), colors=12, yaw=0, tris=1000),
     "AMB_TOBOGGAN": dict(src="toboggan", size=("long", 2.2), colors=7, yaw=0, tris=600),

@@ -220,7 +220,7 @@ export function paintFace(
       break;
     }
     case 'startBanner': {
-      ctx.fillStyle = INK;
+      ctx.fillStyle = '#213943';
       ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = difficultyCss(face.difficulty);
       ctx.fillRect(0, 0, h * 1.1, h);
@@ -229,13 +229,14 @@ export function paintFace(
         ctx,
         face.name.toUpperCase(),
         h * 1.45,
-        h * 0.52,
-        h * 0.52,
+        h * 0.62,
+        h * 0.46,
         '#ffffff',
         900,
         'left',
         w - h * 1.45 - h * 2.4,
       );
+      text(ctx, 'PINEPEAK / CRONOMETRAGEM', h * 1.45, h * 0.2, h * 0.13, '#b6c9cd', 700);
       text(ctx, 'LARGADA ▸', w - h * 0.35, h * 0.52, h * 0.32, ORANGE, 900, 'right', h * 2);
       break;
     }
@@ -243,8 +244,10 @@ export function paintFace(
       ctx.fillStyle = '#fbfaf6';
       ctx.fillRect(0, 0, w, h);
       const head = h * 0.24;
-      ctx.fillStyle = difficultyCss(face.difficulty);
+      ctx.fillStyle = '#213943';
       ctx.fillRect(0, 0, w, head);
+      ctx.fillStyle = difficultyCss(face.difficulty);
+      ctx.fillRect(0, 0, head * 1.08, head);
       drawDifficulty(ctx, face.difficulty, head * 0.62, head / 2, head * 0.3);
       text(ctx, face.name.toUpperCase(), head * 1.2, head * 0.52, head * 0.44, '#ffffff', 900);
       const rows: Array<[string, string]> = [
@@ -256,6 +259,8 @@ export function paintFace(
       const x0 = w * 0.06;
       const x1 = w * 0.55;
       rows.forEach(([k, v], i) => {
+        ctx.fillStyle = '#e5e7e2';
+        ctx.fillRect(x0, head + h * 0.17 + i * h * 0.11, x1 - x0, 1);
         const y = head + h * 0.12 + i * h * 0.11;
         text(ctx, k, x0, y, h * 0.062, '#5b6472', 700, 'left', x1 - x0 - w * 0.12);
         text(ctx, v, x1, y, h * 0.07, INK, 900, 'right', w * 0.14);
@@ -300,7 +305,7 @@ export function paintFace(
         'center',
         col,
       );
-      ctx.fillStyle = INK;
+      ctx.fillStyle = '#213943';
       ctx.fillRect(0, h * 0.86, w, h * 0.14);
       text(
         ctx,
@@ -312,11 +317,10 @@ export function paintFace(
         800,
         'center',
       );
-      frost(ctx, w);
       break;
     }
     case 'finish': {
-      ctx.fillStyle = ORANGE;
+      ctx.fillStyle = '#213943';
       ctx.fillRect(0, 0, w, h);
       // chequered ends
       const sq = h / 4;
@@ -328,7 +332,10 @@ export function paintFace(
           }
         }
       }
-      text(ctx, face.label, w / 2, h * 0.53, h * 0.44, '#ffffff', 900, 'center', w - sq * 7);
+      text(ctx, 'PINEPEAK / CRONOMETRAGEM', w / 2, h * 0.19, h * 0.12, '#b6c9cd', 700, 'center');
+      text(ctx, face.label, w / 2, h * 0.58, h * 0.38, '#ffffff', 900, 'center', w - sq * 7);
+      ctx.fillStyle = ORANGE;
+      ctx.fillRect(sq * 3, h * 0.91, w - sq * 6, h * 0.05);
       break;
     }
     case 'barrier': {
@@ -404,7 +411,14 @@ export class FaceMaterial {
     bestSec: number | null = null,
   ) {
     this.canvas = document.createElement('canvas');
-    const w = face.kind === 'marker' ? 128 : aspect > 4 ? 1024 : 768;
+    const w =
+      face.kind === 'marker'
+        ? 128
+        : face.kind === 'start' || face.kind === 'startBanner'
+          ? 1024
+          : aspect > 4
+            ? 1024
+            : 768;
     this.canvas.width = w;
     this.canvas.height = Math.max(32, Math.round(w / aspect));
     this.texture = new THREE.CanvasTexture(this.canvas);

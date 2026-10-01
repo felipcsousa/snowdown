@@ -1,3 +1,9 @@
+import { ForestLodBlend, forestDissolve } from './forestLodBlend';
+import { SceneryResidency, type ResidencyStats, type SceneryChunk } from './sceneryResidency';
+import { renderQuality } from '../../quality';
+import { applyAssetSurface } from './assetSurfaces';
+import { foliageMaterialContact } from './pinepeakFoliageMaterial';
+import type { FoliageTouch } from './pinepeakFoliageContact';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { LiftDefinition } from '../../../simulation/mountain/MountainDefinition';
@@ -14,7 +20,7 @@ import { farSurfaceHeight } from './pinepeakTerrainMesh';
  * lighter carpet over the surrounding ranges. Core instances are bucketed
  * into spatial tiles so the camera and the shadow camera cull whole tiles,
  * each tile swapping a detailed / impostor-cone LOD by distance; the ranges'
- * carpet is drawn as four always-on quadrant impostor meshes.
+ * carpet uses spatially culled blocks of cheap impostors.
  */
 
 const TILE_M = 300;
@@ -196,6 +202,9 @@ interface Tile {
   cullM: number;
   /** Currently shown band (0 near, 1 mid, 2 far, 3 culled). */
   band: number;
+  blend: ForestLodBlend;
+  fades: Array<{ band: number; fade: ReturnType<typeof forestDissolve> }>;
+  detailRoot: THREE.Group | null;
 }
 
 interface SuperTile {
@@ -232,6 +241,8 @@ export interface ForestTemplates {
 export interface ForestVisuals {
   group: THREE.Group;
   update(camera: THREE.Camera): void;
+  touch(events: readonly FoliageTouch[]): void;
+  stats(): ResidencyStats;
   dispose(): void;
 }
 
@@ -252,6 +263,11 @@ export function buildForest(
     metalness: 0,
   });
 
+  const foliage = foliageMaterialContact(material);
+  applyAssetSurface(material, 'pine', 1.6);
+
+  const distantMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  const detailChunks: SceneryChunk[] = [];
   const buckets = new Map<string, TreeInstance[]>();
   const keyOf = (t: TreeInstance, size = TILE_M): string =>
     `${Math.floor(t.x / size)}:${Math.floor(t.z / size)}`;
@@ -261,12 +277,17 @@ export function buildForest(
     if (!list) buckets.set(key, (list = []));
     list.push(t);
   }
-  // The ranges' carpet keeps no tile structure: every tree goes straight to
-  // its compass quadrant (sign of x, z) — four impostor draws replace the
-  // ~120 per-600 m-tile ones, and a quadrant's coarse frustum culling is
-  // enough for a carpet that is always distant and cheap (10 tris/tree).
-  const carpetTrees: TreeInstance[][] = [[], [], [], []];
-  for (const t of trees.far) carpetTrees[(t.x >= 0 ? 1 : 0) + (t.z >= 0 ? 2 : 0)]!.push(t);
+  // Spatial blocks keep the horizon while allowing offscreen carpet culling.
+  const carpetBuckets = new Map<string, TreeInstance[]>();
+  const lowQuality = renderQuality() === 'low';
+  trees.far.forEach((t, i) => {
+    if (lowQuality && i % 3 !== 0) return;
+    const key = keyOf(t, SUPER_TILE_M);
+    const list = carpetBuckets.get(key) ?? [];
+    list.push(t);
+    carpetBuckets.set(key, list);
+  });
+  const carpetTrees = [...carpetBuckets.values()];
 
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -304,39 +325,13 @@ export function buildForest(
       minZ = Math.min(minZ, t.z);
       maxZ = Math.max(maxZ, t.z);
     }
-    const far = new THREE.InstancedMesh(farGeo, material, list.length);
+    const far = new THREE.InstancedMesh(farGeo, distantMaterial, list.length);
     fill(far, list);
     far.castShadow = false;
     far.receiveShadow = false;
     group.add(far);
     const near: THREE.InstancedMesh[] = [];
     let mid: THREE.InstancedMesh | null = null;
-    if (collidable) {
-      mid = new THREE.InstancedMesh(midGeo, material, list.length);
-      fill(mid, list);
-      mid.castShadow = true; // only tiles inside the shadow frustum draw there
-      mid.receiveShadow = true;
-      mid.visible = false;
-      group.add(mid);
-      // Variant per tree from a position hash: stands mix both silhouettes.
-      const byVariant = nearGeos.map((): TreeInstance[] => []);
-      for (const t of list) {
-        const v = Math.floor(
-          hash01(Math.round(t.x * 7), Math.round(t.z * 7), 31) * nearGeos.length,
-        );
-        byVariant[Math.min(v, nearGeos.length - 1)]!.push(t);
-      }
-      byVariant.forEach((variantList, v) => {
-        if (variantList.length === 0) return;
-        const mesh = new THREE.InstancedMesh(nearGeos[v]!, material, variantList.length);
-        fill(mesh, variantList);
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        mesh.visible = false;
-        group.add(mesh);
-        near.push(mesh);
-      });
-    }
     const tile: Tile = {
       minX,
       maxX,
@@ -346,9 +341,69 @@ export function buildForest(
       mid,
       far,
       cullM: collidable ? CULL_CORE_M : CULL_FAR_M,
-      band: -1,
+      band: 2,
+      blend: new ForestLodBlend(),
+      fades: [{ band: 2, fade: forestDissolve(far) }],
+      detailRoot: null,
     };
     tiles.push(tile);
+    if (collidable) {
+      far.computeBoundingSphere();
+      detailChunks.push({
+        bounds: far.boundingSphere!.clone(),
+        create() {
+          const detailRoot = new THREE.Group();
+          tile.detailRoot = detailRoot;
+
+          mid = new THREE.InstancedMesh(midGeo, distantMaterial, list.length);
+          fill(mid, list);
+          mid.castShadow = true; // only tiles inside the shadow frustum draw there
+          mid.receiveShadow = true;
+          mid.visible = false;
+          detailRoot.add(mid);
+          tile.fades.push({ band: 1, fade: forestDissolve(mid) });
+          // Variant per tree from a position hash: stands mix both silhouettes.
+          const byVariant = nearGeos.map((): TreeInstance[] => []);
+          for (const t of list) {
+            const v = Math.floor(
+              hash01(Math.round(t.x * 7), Math.round(t.z * 7), 31) * nearGeos.length,
+            );
+            byVariant[Math.min(v, nearGeos.length - 1)]!.push(t);
+          }
+          byVariant.forEach((variantList, v) => {
+            if (variantList.length === 0) return;
+            const mesh = new THREE.InstancedMesh(nearGeos[v]!, material, variantList.length);
+            fill(mesh, variantList);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            mesh.visible = false;
+            detailRoot.add(mesh);
+            near.push(mesh);
+            tile.fades.push({ band: 0, fade: forestDissolve(mesh) });
+          });
+
+          tile.mid = mid;
+          tile.band = 2;
+          return {
+            root: detailRoot,
+            dispose() {
+              for (const entry of tile.fades.filter((entry) => entry.band !== 2))
+                entry.fade.dispose();
+              tile.fades = tile.fades.filter((entry) => entry.band === 2);
+              tile.detailRoot = null;
+              tile.blend.reset();
+              for (const mesh of near) mesh.dispose();
+              near.length = 0;
+              mid?.dispose();
+              mid = null;
+              tile.mid = null;
+              tile.band = -1;
+              detailRoot.removeFromParent();
+            },
+          };
+        },
+      });
+    }
     return tile;
   };
   // Core: 150 m tiles grouped under 600 m blocks with a block impostor.
@@ -364,7 +419,7 @@ export function buildForest(
   }
   const superTiles: SuperTile[] = [];
   for (const sup of supers.values()) {
-    const far = new THREE.InstancedMesh(farGeo, material, sup.trees.length);
+    const far = new THREE.InstancedMesh(farGeo, distantMaterial, sup.trees.length);
     fill(far, sup.trees);
     far.castShadow = false;
     group.add(far);
@@ -379,12 +434,11 @@ export function buildForest(
       mode: -1,
     });
   }
-  // The ranges' carpet: one impostor mesh per quadrant, always on — three
-  // frustum-culls the whole quadrant, and the fog swallows the far edge.
+  // Keep cheap horizon trees resident, including a thinner carpet on low quality.
   const carpet: THREE.InstancedMesh[] = [];
   for (const list of carpetTrees) {
     if (list.length === 0) continue;
-    const mesh = new THREE.InstancedMesh(farGeo, material, list.length);
+    const mesh = new THREE.InstancedMesh(farGeo, distantMaterial, list.length);
     fill(mesh, list);
     mesh.castShadow = false;
     mesh.receiveShadow = false;
@@ -392,40 +446,58 @@ export function buildForest(
     carpet.push(mesh);
   }
 
-  const setBand = (tile: Tile, band: number): void => {
-    if (band === tile.band) return;
+  const setBand = (tile: Tile, band: number, now: number): void => {
+    if (band === 3) {
+      tile.blend.reset();
+      tile.fades.forEach(({ fade }) => fade.set(0));
+      tile.band = 3;
+      return;
+    }
+    if (!tile.detailRoot?.visible) {
+      tile.blend.reset();
+      band = 2;
+    }
+    tile.blend.set(band, now);
     tile.band = band;
-    for (const mesh of tile.near) mesh.visible = band === 0;
-    if (tile.mid) tile.mid.visible = band === 1;
-    tile.far.visible = band === 2;
+    tile.fades.forEach(({ band: level, fade }) =>
+      fade.set(
+        tile.blend.weights[level]!,
+        level === 0 ? 0 : tile.blend.weights[0]! + (level === 2 ? tile.blend.weights[1]! : 0),
+      ),
+    );
   };
 
-  let lastX = Number.NaN;
-  let lastZ = Number.NaN;
+  // Prewarm before the visible mid band; budget and delayed retirement remain bounded.
+  const residency = new SceneryResidency(group, detailChunks, LOD_MID_M + 150, 5, 2, 100);
   return {
     group,
+    touch: (events) => foliage.touch(events),
     update(camera) {
+      const now = performance.now() / 1000;
+      foliage.update(now);
       const cx = camera.position.x;
       const cz = camera.position.z;
-      if (Math.abs(cx - lastX) < 8 && Math.abs(cz - lastZ) < 8) return;
-      lastX = cx;
-      lastZ = cz;
+      residency.update(camera, now);
       for (const sup of superTiles) {
         const d = tileDistance(sup, cx, cz);
-        const mode = d > sup.cullM ? 3 : d > LOD_MID_M ? 2 : 0;
+        const mode = d > sup.cullM ? 3 : d > (LOD_MID_M + 80) * (sup.mode === 0 ? 1.08 : 1) ? 2 : 0;
         sup.far.visible = mode === 2;
         if (mode !== 0) {
-          if (mode !== sup.mode) for (const child of sup.children) setBand(child, 3);
+          if (mode !== sup.mode) for (const child of sup.children) setBand(child, 3, now);
         } else {
           for (const child of sup.children) {
             const dc = tileDistance(child, cx, cz);
-            setBand(child, dc < LOD_NEAR_M ? 0 : dc < LOD_MID_M ? 1 : 2);
+            const nearLimit = LOD_NEAR_M * (child.band === 0 ? 1.12 : 1);
+            setBand(child, dc < nearLimit ? 0 : dc < LOD_MID_M ? 1 : 2, now);
           }
         }
         sup.mode = mode;
       }
     },
+    stats: () => residency.stats(),
     dispose() {
+      residency.dispose();
+      distantMaterial.dispose();
       if (ownsGeometry) {
         for (const g of nearGeos) g.dispose();
         farGeo.dispose();
@@ -433,6 +505,7 @@ export function buildForest(
       // (midGeo is the library's, or farGeo when procedural)
       material.dispose();
       for (const tile of tiles) {
+        tile.fades.forEach(({ fade }) => fade.dispose());
         for (const mesh of tile.near) mesh.dispose();
         tile.mid?.dispose();
         tile.far.dispose();

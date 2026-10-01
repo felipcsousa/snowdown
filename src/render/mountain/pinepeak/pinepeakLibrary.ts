@@ -1,3 +1,6 @@
+import { collectTemplateParts, meshTemplate, type MeshTemplate } from './meshTemplates';
+export { meshTemplate, type MeshTemplate } from './meshTemplates';
+import { SnowgunAssets } from './snowgunAssets';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { TemplatePart } from './pinepeakVillage';
@@ -20,12 +23,6 @@ const BUILDINGS: readonly BuildingType[] = [
  * swaps these in once the GLB lands; nothing here is load-bearing for
  * gameplay (colliders are built from placement data, not from meshes).
  */
-
-/** One template = one draw-call-friendly geometry + a material per group. */
-export interface MeshTemplate {
-  geometry: THREE.BufferGeometry;
-  materials: THREE.Material[];
-}
 
 /**
  * Snowboard rack (tools/blender/board_rack.py): the timber/steel frame is a
@@ -93,6 +90,7 @@ export type AmbientPropTemplates = Partial<Record<AmbientKind, THREE.BufferGeome
 export interface PinePeakLibrary {
   /** Near-LOD conifer variants (vertex-coloured, share the forest material). */
   pines: THREE.BufferGeometry[];
+  snowguns: SnowgunAssets;
   pineFar: THREE.BufferGeometry;
   /** Mid-distance conifer (null with an older library GLB). */
   pineMid: THREE.BufferGeometry | null;
@@ -115,27 +113,9 @@ export interface PinePeakLibrary {
   dispose(): void;
 }
 
-function collect(
-  root: THREE.Object3D,
-  name: string,
-): Array<{ geometry: THREE.BufferGeometry; material: THREE.Material }> {
-  const node = root.getObjectByName(name);
-  if (!node) throw new Error(`pinepeakLibrary: template ${name} ausente do GLB`);
-  node.updateWorldMatrix(true, true);
-  const inverse = node.matrixWorld.clone().invert();
-  const out: Array<{ geometry: THREE.BufferGeometry; material: THREE.Material }> = [];
-  node.traverse((child) => {
-    if (!(child instanceof THREE.Mesh)) return;
-    const local = new THREE.Matrix4().multiplyMatrices(inverse, child.matrixWorld);
-    const geometry = (child.geometry as THREE.BufferGeometry).clone().applyMatrix4(local);
-    out.push({ geometry, material: child.material as THREE.Material });
-  });
-  return out;
-}
-
 /** Vertex-coloured, non-indexed, UV-less: mergeable with the procedural pines. */
 function vertexColorGeometry(root: THREE.Object3D, name: string): THREE.BufferGeometry {
-  const parts = collect(root, name).map(({ geometry }) => {
+  const parts = collectTemplateParts(root, name).map(({ geometry }) => {
     const g = geometry.index ? geometry.toNonIndexed() : geometry;
     if (g !== geometry) geometry.dispose();
     g.deleteAttribute('uv');
@@ -146,41 +126,6 @@ function vertexColorGeometry(root: THREE.Object3D, name: string): THREE.BufferGe
   merged.computeVertexNormals();
   merged.computeBoundingSphere();
   return merged;
-}
-
-/**
- * Multi-material template → one geometry with groups (InstancedMesh-ready).
- * Several root names (a prop authored as a group of meshes) fold into one
- * template with a single group per material, however many objects share it.
- */
-function meshTemplate(root: THREE.Object3D, ...names: string[]): MeshTemplate {
-  const parts = names.flatMap((name) => collect(root, name));
-  const materials: THREE.Material[] = [];
-  const buckets: THREE.BufferGeometry[][] = [];
-  for (const { material, geometry } of parts) {
-    let slot = names.length > 1 ? materials.findIndex((m) => m.name === material.name) : -1;
-    if (slot < 0) {
-      const m = material.clone();
-      if (m instanceof THREE.MeshStandardMaterial) m.flatShading = true;
-      slot = materials.push(m) - 1;
-      buckets.push([]);
-    }
-    const g = geometry.index ? geometry.toNonIndexed() : geometry;
-    if (g !== geometry) geometry.dispose();
-    for (const key of Object.keys(g.attributes)) {
-      if (key !== 'position' && key !== 'normal') g.deleteAttribute(key);
-    }
-    buckets[slot]!.push(g);
-  }
-  const perMaterial = buckets.map((list) => {
-    const merged = list.length === 1 ? list[0]! : mergeGeometries(list)!;
-    if (merged !== list[0]) for (const g of list) g.dispose();
-    return merged;
-  });
-  const geometry = mergeGeometries(perMaterial, true)!;
-  for (const g of perMaterial) g.dispose();
-  geometry.computeBoundingSphere();
-  return { geometry, materials };
 }
 
 /**
@@ -250,11 +195,17 @@ export function extractPinePeakLibrary(
   };
   const stationOf = (prefix: string): StationTemplate | null => {
     if (!root.getObjectByName(`${prefix}_shell`)) return null;
-    const body = meshTemplate(root, `${prefix}_shell`, `${prefix}_ground`, `${prefix}_hut`, `${prefix}_snow`);
+    const body = meshTemplate(
+      root,
+      `${prefix}_shell`,
+      `${prefix}_ground`,
+      `${prefix}_hut`,
+      `${prefix}_snow`,
+    );
     let sign: StationSign | null = null;
     if (root.getObjectByName(`${prefix}_sign`)) {
       sign = { slots: [], geometries: [] };
-      for (const { material, geometry } of collect(root, `${prefix}_sign`)) {
+      for (const { material, geometry } of collectTemplateParts(root, `${prefix}_sign`)) {
         const slot = signSlot(body, material);
         if (slot < 0) {
           geometry.dispose();
@@ -293,7 +244,7 @@ export function extractPinePeakLibrary(
     if (!root.getObjectByName(`BLD_${type}`)) continue; // older library GLB
     buildings.set(
       type,
-      collect(root, `BLD_${type}`).map(({ geometry, material }) => {
+      collectTemplateParts(root, `BLD_${type}`).map(({ geometry, material }) => {
         for (const key of Object.keys(geometry.attributes)) {
           if (key !== 'position' && key !== 'normal') geometry.deleteAttribute(key);
         }
@@ -306,8 +257,10 @@ export function extractPinePeakLibrary(
       }),
     );
   }
+  const snowguns = new SnowgunAssets();
   return {
     pines,
+    snowguns,
     pineFar,
     pineMid,
     chair,
@@ -336,6 +289,7 @@ export function extractPinePeakLibrary(
         }
       }
       if (snowcat) templates.push(snowcat);
+      snowguns.dispose();
       for (const t of templates) {
         t.geometry.dispose();
         for (const m of t.materials) m.dispose();

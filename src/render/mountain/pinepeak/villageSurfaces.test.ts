@@ -7,15 +7,15 @@ describe('village surface atlas', () => {
   it('ships one small deterministic atlas with distinct relief per surface', () => {
     const a = createSurfaceAtlas(),
       b = createSurfaceAtlas();
-    expect(a.image.width).toBe(512);
-    expect(a.image.height).toBe(128);
+    expect(a.image.width).toBe(1024);
+    expect(a.image.height).toBe(256);
     expect(a.image.data).toEqual(b.image.data);
     const data = a.image.data as Uint8Array;
     const values = (tile: number) =>
       new Set(
         Array.from(
-          { length: 128 * 128 },
-          (_, i) => data[(Math.floor(i / 128) * 512 + tile * 128 + (i % 128)) * 4 + 3],
+          { length: 256 * 256 },
+          (_, i) => data[(Math.floor(i / 256) * 1024 + tile * 256 + (i % 256)) * 4 + 3],
         ),
       );
     expect(values(0).size).toBeGreaterThan(values(3).size);
