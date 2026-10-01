@@ -87,13 +87,13 @@ const FRAG_COLOR = /* glsl */ `
     float dist = length(vWPos - cameraPosition);
     // The stripe phase is baked per vertex (lateral offset to the corridor's
     // centre line), so interpolation can never slide it by whole stripes.
-    float phase = vGPhase / 1.1;
+    float phase = vGPhase / 0.22;
     float fw = fwidth(phase);
     float stripe = 0.5 + 0.5 * cos(phase * 6.28318);
     float aa = 1.0 - smoothstep(0.2, 0.45, fw);
     float cord = mix(0.5, stripe, aa) - 0.5;
     float fade = 1.0 - smoothstep(90.0, 420.0, dist);
-    diffuseColor.rgb *= 1.0 + cord * 0.10 * vGroom * fade;
+    diffuseColor.rgb *= 1.0 + cord * 0.065 * vGroom * fade;
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.86, 0.93, 1.06),
                            (0.5 - cord) * 0.45 * vGroom * fade);
     // Slightly brighter, cleaner snow on the groom; faint speckle off-piste.
@@ -113,6 +113,18 @@ const FRAG_COLOR = /* glsl */ `
   }
 `;
 // Roughness: satin groom, matte powder, glossy ice.
+const FRAG_SNOW_GRAIN = /* glsl */ `
+  {
+    float snowDist = length(vWPos - cameraPosition);
+    if (snowDist < 28.0) {
+      vec2 grainUv = vWPos.xz * 24.0;
+      float footprint = max(length(dFdx(grainUv)), length(dFdy(grainUv)));
+      float grainFade = (1.0 - smoothstep(12.0, 28.0, snowDist)) * (1.0 - smoothstep(0.3, 0.9, footprint));
+      float isSnow = smoothstep(0.65, 0.9, min(diffuseColor.r,min(diffuseColor.g,diffuseColor.b)));
+      diffuseColor.rgb *= 1.0 + (ppNoise(grainUv) - 0.5) * 0.055 * grainFade * isSnow;
+    }
+  }
+`;
 const FRAG_ROUGH = /* glsl */ `
   {
     float ice = ppIce(vWPos, normalize(vWNormal), vGroom);
@@ -141,9 +153,9 @@ const FRAG_POWDER = /* glsl */ `
       if (cordAmp > 0.001) {
         vec2 gd = normalize(vGdir + vec2(1e-4));
         vec2 gp = vec2(-gd.y, gd.x);
-        float ph = vGPhase / 1.1;
+        float ph = vGPhase / 0.22;
         float ridge = -sin(ph * 6.28318) * (1.0 - smoothstep(0.2, 0.45, fwidth(ph)));
-        wn = normalize(wn + vec3(gp.x, 0.0, gp.y) * ridge * 0.14 * cordAmp);
+        wn = normalize(wn + vec3(gp.x, 0.0, gp.y) * ridge * 0.10 * cordAmp);
       }
       normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
     }
@@ -221,7 +233,10 @@ export function createTerrainMaterial(
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${FRAG_HEAD}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_COLOR}`)
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>\n${FRAG_COLOR}\n${sparkle && triCell > 0 ? FRAG_SNOW_GRAIN : ''}`,
+      )
       .replace(
         '#include <normal_fragment_begin>',
         `#include <normal_fragment_begin>\n${FRAG_NORMAL}\n${FRAG_POWDER}`,

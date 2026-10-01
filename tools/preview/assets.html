@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <title>PinePeak — revisão dos assets</title>
+    <style>
+      body {
+        margin: 0;
+        background: #d3e6ef;
+        font: 15px system-ui;
+        color: #263e48;
+      }
+      aside {
+        position: fixed;
+        top: 20px;
+        left: 24px;
+        max-width: 380px;
+        padding: 16px;
+        background: #fffdf2dd;
+        border-radius: 10px;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 8px;
+      }
+      p {
+        margin: 4px 0;
+      }
+      button {
+        margin-top: 8px;
+        padding: 8px 12px;
+        border: 0;
+        border-radius: 5px;
+        background: #23483d;
+        color: white;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <aside>
+      <h1>PinePeak · assets refinados</h1>
+      <p>Pinheiros, rochas, cabines, trenós, animais e equipamentos.</p>
+      <p>Arraste para girar · roda do mouse para aproximar.</p>
+      <button id="guns">Ver canhões</button> <button id="forest">Ver floresta</button>
+      <button id="lod">Ver transição LOD</button>
+      <p><a href="./summit.html">Revisar placas e portais do topo</a></p>
+      <p id="status">Carregando modelos…</p>
+    </aside>
+    <script type="module" src="./assets.ts"></script>
+  </body>
+</html>

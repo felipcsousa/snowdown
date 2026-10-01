@@ -537,6 +537,8 @@ export class GameApp {
       rumble(1, 260);
     }
     if (detectPop(prev.player, player)) this.audio.pop(on);
+    for (const touch of this.renderer?.drainFoliageTouches() ?? [])
+      this.audio.foliage(on, touch.strength);
     const edgeChange = this.edgeChanges.update(player);
     if (edgeChange > 0) this.audio.edgeChange(on, edgeChange);
     if (sim.input.skatePressed) this.audio.crunch(on);
@@ -618,9 +620,12 @@ export class GameApp {
       controlMode: this.controlMode,
       assistTurnStabilization: this.simulation!.assist.turnStabilization,
       boardingZones: this.boardingZones,
+      sceneryStats: renderer.sceneryStats,
       renderInfo: {
         calls: renderer.renderInfo.render.calls,
         triangles: renderer.renderInfo.render.triangles,
+        geometries: renderer.renderInfo.memory.geometries,
+        textures: renderer.renderInfo.memory.textures,
       },
       camera: { fovDeg: renderer.cameraInfo.fovDeg, rollDeg: renderer.cameraInfo.rollDeg },
       physicsName: this.physics?.name ?? null,

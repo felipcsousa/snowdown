@@ -321,6 +321,16 @@ export class RideAudio {
     this.noiseBurst(g, now, 0.14, 2400, 2.5, 0.025, 'bandpass');
   }
 
+  /** Needles brushing clothing, followed by a softer branch settling. */
+  foliage(enabled: boolean, strength: number): void {
+    const g = this.graph;
+    if (!enabled || !g) return;
+    const now = g.ctx.currentTime;
+    const s = Math.max(0, Math.min(1, strength));
+    this.noiseBurst(g, now, 0.12 * s, 3400, 0.65, 0.075, 'bandpass', 0.018);
+    this.noiseBurst(g, now + 0.055, 0.065 * s, 1600, 0.8, 0.13, 'bandpass', 0.025);
+  }
+
   /** Skate push: a short crunch. */
   crunch(enabled: boolean): void {
     const g = this.graph;

@@ -1,3 +1,5 @@
+import type { ResidencyStats } from './mountain/pinepeak/sceneryResidency';
+import type { FoliageRider, FoliageTouch } from './mountain/pinepeak/pinepeakFoliageContact';
 import * as THREE from 'three';
 import type { SimulationState } from '../simulation/state/SimulationState';
 import { lerpVec3 } from '../simulation/state/interpolation';
@@ -64,7 +66,9 @@ export interface WorldVisuals {
     minZ: number;
     maxZ: number;
   };
-  update?(camera: THREE.Camera): void;
+  update?(camera: THREE.Camera, rider?: FoliageRider): void;
+  drainFoliageTouches?(): FoliageTouch[];
+  sceneryStats?(): Record<string, ResidencyStats>;
   /** Hides collected pickups (game layer owns the collected set). */
   setCollectedTokens?(ids: ReadonlySet<number>): void;
   /** The skinned rider is ready (its GLB scene, clips on `.animations`):
@@ -169,6 +173,8 @@ export class Renderer {
       });
     }
 
+    // Accumulate scene, shadows and postprocessing instead of reporting only the final quad.
+    this.gl.info.autoReset = false;
     this.gl.shadowMap.enabled = true;
     this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -288,7 +294,8 @@ export class Renderer {
         onLift: current.transport.status === 'ON_LIFT',
         onFoot: player.onFoot,
         boarding:
-          current.transport.status === 'LIFT_BOARDING' || current.transport.status === 'DISEMBARKING',
+          current.transport.status === 'LIFT_BOARDING' ||
+          current.transport.status === 'DISEMBARKING',
       },
       this.collisionProbe ?? undefined,
     );
@@ -348,7 +355,11 @@ export class Renderer {
       this.overviewEnabled && this.overviewCamera ? this.overviewCamera : this.camera.camera;
     const elapsed = performance.now() / 1000;
     this.sky?.follow(camera, elapsed);
-    this.world?.update?.(camera);
+    this.world?.update?.(camera, {
+      position: this.interpolated,
+      velocity: player.velocity,
+      active: current.transport.status === 'RIDING' && player.condition === 'RIDING',
+    });
     this.driftClouds?.update(elapsed);
     this.birds?.update(elapsed);
     this.snowfall?.update(
@@ -356,6 +367,7 @@ export class Renderer {
       this.gl.getDrawingBufferSize(this.drawingSize).y,
       camera as THREE.PerspectiveCamera,
     );
+    this.gl.info.reset();
     if (this.postFX) {
       // Overview/debug cameras get the grade but never the speed blur.
       const blurSpeed = camera === this.camera.camera ? speed * 3.6 : 0;
@@ -363,6 +375,10 @@ export class Renderer {
     } else {
       this.gl.render(this.scene, camera);
     }
+  }
+
+  drainFoliageTouches(): FoliageTouch[] {
+    return this.world?.drainFoliageTouches?.() ?? [];
   }
 
   /** Forwards the collected-token set to the world visuals (if any). */
@@ -606,6 +622,10 @@ export class Renderer {
   }
 
   /** Per-frame render statistics for diagnostics (read-only info struct). */
+  get sceneryStats() {
+    return this.world?.sceneryStats?.() ?? {};
+  }
+
   get renderInfo(): THREE.WebGLInfo {
     return this.gl.info;
   }
