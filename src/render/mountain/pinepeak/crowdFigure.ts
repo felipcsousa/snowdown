@@ -341,22 +341,33 @@ export class Figure {
     if (cheers(size, distM, rng.next())) this.gesture('cheer', rng.range(0.1, 0.8));
   }
 
-  /** Full mesh up close, the shared simplified index beyond. */
+  /** Full mesh up close, the shared simplified index beyond. All-or-nothing:
+   * every mesh resolves first, then the figure commits — a mesh the
+   * simplifier can't handle must not leave the figure half-swapped with a
+   * stale LOD flag (it would retry every frame, forever). */
   private setDetail(full: boolean): void {
     if (full !== this.lod) return;
+    if (full) {
+      for (const mesh of this.meshes) {
+        mesh.geometry =
+          (mesh.userData.crowdFull as THREE.BufferGeometry | undefined) ?? mesh.geometry;
+      }
+      this.lod = false;
+      return;
+    }
+    const resolved: (THREE.BufferGeometry | null)[] = [];
     for (const mesh of this.meshes) {
       const source = (mesh.userData.crowdFull as THREE.BufferGeometry | undefined) ?? mesh.geometry;
-      if (full) {
-        mesh.geometry = source;
-        continue;
-      }
       const light = crowdLodGeometry(source);
-      // Simplifier still starting: stay on the full mesh and ask again.
-      if (!light) return;
-      mesh.userData.crowdFull = source;
-      mesh.geometry = light;
+      if (!light) return; // simplifier still starting: stay full, ask again
+      resolved.push(source, light);
     }
-    this.lod = !full;
+    for (let i = 0; i < resolved.length; i += 2) {
+      const mesh = this.meshes[i / 2]!;
+      mesh.userData.crowdFull = resolved[i];
+      mesh.geometry = resolved[i + 1]!;
+    }
+    this.lod = true;
   }
 
   /** Changes the jacket (a rider handed over from another figure keeps theirs). */

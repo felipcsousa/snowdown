@@ -36,11 +36,11 @@ export function simplifierReady(): boolean {
  */
 export function simplifyIndex(
   index: THREE.BufferAttribute,
-  position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+  position: THREE.BufferAttribute,
   ratio: number,
   error: number,
 ): Uint32Array | null {
-  if (!ready || !(position instanceof THREE.BufferAttribute)) return null;
+  if (!ready) return null;
   if (!(position.array instanceof Float32Array) || position.itemSize !== 3) return null;
   const target = Math.floor((index.count * ratio) / 3) * 3;
   const [indices] = simplifier.simplify(
@@ -104,18 +104,21 @@ export function simplifyFlatGeometry(
   if (indices.length === 0) return null;
 
   const outPosition = new Float32Array(indices.length * 3);
-  const outColor = new Float32Array(indices.length * 3);
   for (let i = 0; i < indices.length; i++) {
     const v = indices[i]!;
-    const n = Math.max(1, shares[v]!);
-    for (let k = 0; k < 3; k++) {
-      outPosition[i * 3 + k] = positions[v * 3 + k]!;
-      outColor[i * 3 + k] = color ? tint[v * 3 + k]! / n : 1;
-    }
+    for (let k = 0; k < 3; k++) outPosition[i * 3 + k] = positions[v * 3 + k]!;
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(outPosition, 3));
-  if (color) out.setAttribute('color', new THREE.BufferAttribute(outColor, 3));
+  if (color) {
+    const outColor = new Float32Array(indices.length * 3);
+    for (let i = 0; i < indices.length; i++) {
+      const v = indices[i]!;
+      const n = Math.max(1, shares[v]!);
+      for (let k = 0; k < 3; k++) outColor[i * 3 + k] = tint[v * 3 + k]! / n;
+    }
+    out.setAttribute('color', new THREE.BufferAttribute(outColor, 3));
+  }
   out.computeVertexNormals();
   out.computeBoundingSphere();
   out.computeBoundingBox();

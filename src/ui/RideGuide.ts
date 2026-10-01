@@ -1,5 +1,24 @@
 import type { InputSnapshot } from '../simulation/state/InputSnapshot';
 
+/** One hint per stage, per device. */
+const MESSAGES: Record<'keyboard' | 'gamepad' | 'touch', [string, string, string]> = {
+  touch: [
+    'Polegar esquerdo: arraste para os lados para curvar',
+    'Segure Saltar e solte · para trás freia · para a frente rema',
+    'II pausa · Mapa mostra pistas e lifts',
+  ],
+  gamepad: [
+    'Use o stick esquerdo para fazer curvas',
+    'A para saltar · stick para girar no ar',
+    'Menu para pausar · encontre pistas e lifts no mapa',
+  ],
+  keyboard: [
+    'A / D para fazer curvas',
+    'Espaço para saltar · A / D para girar no ar',
+    'M abre o mapa · Esc pausa a descida',
+  ],
+};
+
 /** First-ride hints advance from actual input, and never compete with a contextual prompt. */
 export class RideGuide {
   private root = document.createElement('div');
@@ -41,23 +60,7 @@ export class RideGuide {
     }
     const device = document.body.dataset.inputDevice;
     const messages =
-      device === 'touch'
-        ? [
-            'Polegar esquerdo: arraste para os lados para curvar',
-            'Segure Saltar e solte · para trás freia · para a frente rema',
-            'II pausa · Mapa mostra pistas e lifts',
-          ]
-        : device === 'gamepad'
-          ? [
-              'Use o stick esquerdo para fazer curvas',
-              'A para saltar · stick para girar no ar',
-              'Menu para pausar · encontre pistas e lifts no mapa',
-            ]
-          : [
-              'A / D para fazer curvas',
-              'Espaço para saltar · A / D para girar no ar',
-              'M abre o mapa · Esc pausa a descida',
-            ];
+      device === 'touch' || device === 'gamepad' ? MESSAGES[device] : MESSAGES.keyboard;
     this.root.textContent = messages[this.stage]!;
     this.root.hidden = contextualPrompt || this.age < 1.5;
   }

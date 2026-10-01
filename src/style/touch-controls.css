@@ -1,0 +1,168 @@
+/* ======================================================================
+   Touch controls (phones/tablets). One thumb rides (floating stick on the
+   left half), the other jumps and grabs; a single context button appears
+   only while the HUD offers something.
+   ====================================================================== */
+.touch-controls {
+  position: absolute;
+  inset: 0;
+  z-index: 13;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.game-paused .touch-controls {
+  visibility: hidden;
+}
+.touch-stick-zone {
+  position: absolute;
+  left: 0;
+  top: 64px;
+  bottom: 0;
+  width: 50%;
+  pointer-events: auto;
+  touch-action: none;
+}
+.touch-stick-base {
+  position: absolute;
+  width: 112px;
+  height: 112px;
+  margin: -56px 0 0 -56px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(244, 247, 252, 0.4);
+  background: rgba(16, 36, 49, 0.14);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.touch-stick-base.is-active {
+  opacity: 1;
+}
+.touch-stick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  margin: -22px 0 0 -22px;
+  border-radius: 50%;
+  background: rgba(244, 247, 252, 0.78);
+}
+.touch-btn {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  border: 1.5px solid rgba(244, 247, 252, 0.45);
+  border-radius: 50%;
+  background: rgba(16, 36, 49, 0.3);
+  color: rgba(244, 247, 252, 0.92);
+  font:
+    700 13px 'Barlow Condensed',
+    Barlow,
+    sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  -webkit-tap-highlight-color: transparent;
+}
+.touch-btn.is-held {
+  background: rgba(240, 145, 92, 0.85);
+  border-color: #fff;
+  transform: scale(0.94);
+}
+.touch-btn-jump {
+  right: calc(22px + env(safe-area-inset-right));
+  bottom: calc(22px + env(safe-area-inset-bottom));
+  width: 84px;
+  height: 84px;
+  font-size: 15px;
+}
+.touch-btn-tuck {
+  right: calc(116px + env(safe-area-inset-right));
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  width: 60px;
+  height: 60px;
+  font-size: 12px;
+}
+/* The HUD's offer as a button: bottom centre, where the plain prompt sits. */
+.touch-context {
+  position: absolute;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  pointer-events: auto;
+  touch-action: none;
+  min-height: 44px;
+  padding: 0 22px;
+  border: 0;
+  background: #f0915c;
+  color: #102431;
+  font:
+    700 16px 'Barlow Condensed',
+    Barlow,
+    sans-serif;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  clip-path: polygon(
+    10px 0,
+    100% 0,
+    100% calc(100% - 10px),
+    calc(100% - 10px) 100%,
+    0 100%,
+    0 10px
+  );
+  -webkit-tap-highlight-color: transparent;
+}
+.touch-context[hidden] {
+  display: none;
+}
+.touch-context.is-held {
+  background: #fff;
+}
+.touch-ui .ghud-prompt[data-touch-action]:not([data-touch-action='']) {
+  visibility: hidden;
+}
+.touch-system {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  pointer-events: auto;
+}
+.touch-sys-btn {
+  min-width: 44px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: rgba(16, 36, 49, 0.55);
+  color: #dce7eb;
+  font:
+    700 13px 'Barlow Condensed',
+    Barlow,
+    sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+}
+/* The action buttons own the bottom-right corner: the minimap moves up
+   under the score card and shrinks. */
+.touch-ui .minimap {
+  top: 104px;
+  bottom: auto;
+  transform: scale(calc(var(--hud-scale) * 0.62));
+  transform-origin: top right;
+}
+.touch-ui #app {
+  touch-action: none;
+  overscroll-behavior: none;
+}
+/* A phone in landscape: the Mapa button covers the minimap. (The smaller
+   HUD scale on short screens is the hudScale preference's touch default,
+   set in preferences.ts — a CSS token here would stomp the user's choice.) */
+@media (max-height: 520px) {
+  .touch-ui .minimap {
+    display: none;
+  }
+}

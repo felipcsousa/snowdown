@@ -417,7 +417,8 @@ const FAR_CELL_M = 70;
 const FAR_N = Math.floor((FAR_EXTENT_M * 2) / FAR_CELL_M) + 1;
 
 /** Far-mesh heights, filled on demand (the forest carpet asks for the same
- *  vertices thousands of times). NaN = not computed yet. */
+ *  vertices thousands of times). A memo of the PURE baseHeight field — no
+ *  per-world lifetime to own. NaN = not computed yet. */
 const farHeights = new Float32Array(FAR_N * FAR_N).fill(Number.NaN);
 
 /** Height of far-mesh vertex (c, r), including the sink under the core. */

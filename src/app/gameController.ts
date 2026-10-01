@@ -105,6 +105,12 @@ export class GameController {
     }
   }
 
+  /** The HUD's contextual prompt element: the offer channel the touch
+   *  controls' context button reads (null-safe there when no HUD exists). */
+  get promptElement(): HTMLElement {
+    return this.hud.promptElement;
+  }
+
   /** Per-frame: drains tricks/pickups/run starts and draws the player HUD. */
   update(sim: Simulation, frameDeltaSec: number): void {
     const state = sim.state;

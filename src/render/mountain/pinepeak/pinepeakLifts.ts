@@ -83,7 +83,7 @@ export class PinePeakLiftVisuals {
   private readonly loop: LiftLoop;
   /** Every chair, on the one loop (simulation poses, same order/count). */
   private readonly chairs: THREE.InstancedMesh;
-  /** Box stand-ins for the chairs beyond CHAIR_DETAIL_M. */
+  /** Chairs beyond CHAIR_DETAIL_M: same geometry, one flat material. */
   private readonly farChairs: THREE.InstancedMesh;
   /** World matrix of every chair by simulation index (crowd seats read it;
    *  the two instanced meshes hold compacted near/far subsets). */
@@ -417,11 +417,16 @@ export class PinePeakLiftVisuals {
     this.chairs.frustumCulled = false;
     this.group.add(this.chairs);
 
-    const stand = chairGeometry();
-    stand.geometry.clearGroups();
-    for (const m of stand.materials.slice(1)) m.dispose();
-    this.disposables.push(stand.geometry, stand.materials[0]!);
-    this.farChairs = new THREE.InstancedMesh(stand.geometry, stand.materials[0]!, chairCount);
+    // Far chairs: the SAME geometry as the near ones over one flat material
+    // — no per-group draws past the detail band, and the silhouette never
+    // pops between authored and procedural models.
+    const farMaterial = new THREE.MeshStandardMaterial({
+      color: 0x2a2e35,
+      roughness: 0.55,
+      metalness: 0.4,
+    });
+    this.disposables.push(farMaterial);
+    this.farChairs = new THREE.InstancedMesh(chair.geometry, farMaterial, chairCount);
     this.farChairs.count = 0;
     this.farChairs.frustumCulled = false;
     this.group.add(this.farChairs);

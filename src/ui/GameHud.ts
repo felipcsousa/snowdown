@@ -10,6 +10,10 @@ import type { Toast } from '../simulation/game/GameSession';
 
 export type BadgeKind = 'green' | 'blue' | 'red' | 'black' | 'orange';
 
+/** What the context button should do while `prompt` is showing (the touch
+ *  controls read it as `data-touch-action` on the prompt element). */
+export type HudTouchAction = 'interact' | 'liftSkip';
+
 export interface MedalTarget {
   medal: 'gold' | 'silver' | 'bronze';
   text: string;
@@ -29,7 +33,10 @@ export interface GameHudModel {
   run: { name: string; badge: BadgeKind; time: string; targets: MedalTarget[] } | null;
   /** Free-ride context line (nearest piste / lift / village). */
   location: { name: string; badge: BadgeKind | null; hint: string };
+  /** Contextual line (keyboard wording; GameHud adapts it per device). */
   prompt: string;
+  /** Action the touch context button performs for `prompt`, if any. */
+  promptAction: HudTouchAction | null;
   /** Chairlift ride progress (0..1) or null. */
   lift: { name: string; progress: number } | null;
 }
@@ -171,24 +178,22 @@ export class GameHud {
 
     const device = document.body.dataset.inputDevice;
     // Touch: an offer the player can act on becomes the one context button
-    // (TouchControls reads data-touch-action); the rest stays a plain line.
-    let touchAction = '';
+    // (TouchControls reads data-touch-action on the prompt element); the
+    // wording follows the structured action, never string-matching.
     let prompt = model.prompt;
     if (device === 'gamepad') {
       prompt = prompt.replace('Aperte F', 'Aperte Y').replace('Shift', 'B');
     } else if (device === 'touch') {
-      if (prompt.startsWith('Aperte F para pegar o ')) {
-        touchAction = 'interact';
+      if (model.promptAction === 'interact') {
         prompt = prompt.replace('Aperte F para pegar o ', 'Pegar o ');
-      } else if (prompt.startsWith('G  ')) {
-        touchAction = 'liftSkip';
+      } else if (model.promptAction === 'liftSkip') {
         prompt = 'Pular para o topo';
       } else {
         prompt = prompt.replace('Freie (Shift)', 'Puxe para trás');
       }
     }
     this.prompt.textContent = prompt;
-    this.prompt.dataset.touchAction = touchAction;
+    this.prompt.dataset.touchAction = model.promptAction ?? '';
     this.prompt.style.display = model.prompt ? 'block' : 'none';
 
     if (model.lift) {
@@ -198,6 +203,12 @@ export class GameHud {
     } else {
       this.liftBar.style.display = 'none';
     }
+  }
+
+  /** The contextual prompt line (the touch controls' context button reads
+   *  its data-touch-action dataset). Created once; never rebuilt. */
+  get promptElement(): HTMLElement {
+    return this.prompt;
   }
 
   /** Pops new toasts (the session's queue is append-only; ids dedupe). */

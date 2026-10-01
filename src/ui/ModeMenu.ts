@@ -1,17 +1,36 @@
 import type { ControlMode } from '../simulation/controls/ControlTypes';
 import { loadStance, saveStance, type Stance } from '../render/stance';
+import { isTouchDevice } from '../render/quality';
 import { MenuNavigation } from './MenuNavigation';
 import { bindSettings, controlsMarkup, settingsMarkup } from './settingsView';
 import type { PreferenceStore } from './preferences';
 import { icon } from './icons';
 
+const MODE_OPTIONS: Record<ControlMode, { title: string; blurb: string }> = {
+  simple: {
+    title: 'Assistido',
+    blurb: 'Você faz as curvas. A assistência cuida da borda e do peso.',
+  },
+  pro: { title: 'Pro', blurb: 'Controle a borda e o peso para dominar o carving.' },
+};
+
+const PAGE_HEADING: Record<'prepare' | 'settings' | 'controls', string> = {
+  prepare: 'ESCOLHA SEU ESTILO',
+  settings: 'CONFIGURAÇÕES',
+  controls: 'CONTROLES',
+};
+
 export class ModeMenu {
   private element = document.createElement('div');
   private stage = document.createElement('div');
+  private readonly art = document.createElement('video');
   private navigation: MenuNavigation;
   private chosen = false;
   private stance: Stance = loadStance();
   private mode: ControlMode = 'simple';
+  /** Modes offered here: Pro needs edge/weight inputs a touchscreen
+   *  does not have (a stored desktop choice falls back to Assistido). */
+  private readonly modes: readonly ControlMode[] = isTouchDevice() ? ['simple'] : ['simple', 'pro'];
   private page: 'home' | 'prepare' | 'settings' | 'controls' = 'home';
   constructor(
     parent: HTMLElement,
@@ -23,7 +42,7 @@ export class ModeMenu {
     // The backdrop outlives page changes: a film of the mountain itself
     // (recorded from the game's renderer), not re-created on every render.
     const assets = `${import.meta.env.BASE_URL}assets/presentation/`;
-    const art = document.createElement('video');
+    const art = this.art;
     art.className = 'menu-art';
     art.muted = true;
     art.loop = true;
@@ -58,6 +77,7 @@ export class ModeMenu {
     } catch {
       /* default */
     }
+    if (!this.modes.includes(this.mode)) this.mode = 'simple';
     this.navigation = new MenuNavigation(this.element, () => {
       if (this.chosen) return;
       this.page = 'home';
@@ -69,23 +89,17 @@ export class ModeMenu {
   }
   private render(): void {
     this.element.dataset.page = this.page;
-    const heading =
-      this.page === 'prepare'
-        ? 'ESCOLHA SEU ESTILO'
-        : this.page === 'settings'
-          ? 'CONFIGURAÇÕES'
-          : 'CONTROLES';
     const brand =
       this.page === 'home'
         ? `<div class="menu-brand"><div class="brand-mark">${icon('mountain')} PINEPEAK MOUNTAIN RESORT</div><h1>SNOWDOWN</h1></div>`
-        : `<div class="menu-brand"><div class="brand-mark">${icon('mountain')} PINEPEAK</div><h1>${heading}</h1>
-      <p class="menu-tag">${this.page === 'prepare' ? 'ASSISTIDO OU PRO · REGULAR OU GOOFY' : 'PINEPEAK MOUNTAIN RESORT'}</p></div>`;
+        : `<div class="menu-brand"><div class="brand-mark">${icon('mountain')} PINEPEAK</div><h1>${PAGE_HEADING[this.page]}</h1>
+      <p class="menu-tag">${this.page === 'prepare' ? (this.modes.length > 1 ? 'ASSISTIDO OU PRO · REGULAR OU GOOFY' : 'REGULAR OU GOOFY') : 'PINEPEAK MOUNTAIN RESORT'}</p></div>`;
     this.stage.innerHTML = `<div class="menu-content">${brand}
       ${
         this.page === 'home'
           ? `<nav class="title-actions"><button class="primary-action" data-action="prepare">Jogar ${icon('arrow')}</button><div class="title-secondary"><button class="link-action" data-action="settings">Configurações</button><button class="link-action" data-action="controls">Como jogar</button></div></nav>`
           : this.page === 'prepare'
-            ? `<div class="mode-options"><button data-mode="simple" class="${this.mode === 'simple' ? 'is-selected' : ''}" aria-pressed="${this.mode === 'simple'}"><strong>Assistido</strong><span>Você faz as curvas. A assistência cuida da borda e do peso.</span></button><button data-mode="pro" class="${this.mode === 'pro' ? 'is-selected' : ''}" aria-pressed="${this.mode === 'pro'}"><strong>Pro</strong><span>Controle a borda e o peso para dominar o carving.</span></button></div>
+            ? `<div class="mode-options">${this.modes.map((mode) => `<button data-mode="${mode}" class="${this.mode === mode ? 'is-selected' : ''}" aria-pressed="${this.mode === mode}"><strong>${MODE_OPTIONS[mode].title}</strong><span>${MODE_OPTIONS[mode].blurb}</span></button>`).join('')}</div>
       <div class="stance-picker" role="radiogroup" aria-label="Pé da frente"><span class="stance-label">Pé da frente</span>${(['regular', 'goofy'] as const).map((stance) => `<button data-stance="${stance}" role="radio" aria-checked="${this.stance === stance}" class="${this.stance === stance ? 'is-selected' : ''}">${stanceBoard(stance)}<strong>${stance === 'regular' ? 'Regular' : 'Goofy'}</strong><em>${stance === 'regular' ? 'esquerdo' : 'direito'} à frente</em></button>`).join('')}</div><button class="primary-action" data-action="start">Entrar na montanha ${icon('arrow')}</button>`
             : this.page === 'settings'
               ? settingsMarkup(this.store)
@@ -156,6 +170,11 @@ export class ModeMenu {
   }
   dispose(): void {
     this.navigation.dispose();
+    // A detached <video> keeps decoding in Chrome/Safari: stop the film so
+    // it stops competing with the renderer (this is the phone path).
+    this.art.pause();
+    this.art.removeAttribute('src');
+    this.art.load();
     this.element.classList.add('is-leaving');
     window.setTimeout(() => this.element.remove(), 450);
   }

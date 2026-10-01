@@ -69,6 +69,9 @@ export const PLAYER_SEAT_SIDE_M = 0.52;
 const BOARD_SIT_FROM = 0.84;
 const BOARD_SKATE_UNTIL = 0.6;
 const UNLOAD_SEATED_UNTIL = 0.15;
+/** Contact-shadow ground probe: straight down, this far (m). */
+const GROUND_PROBE_DOWN: Vec3 = { x: 0, y: -1, z: 0 };
+const GROUND_PROBE_MAX_M = 40;
 
 /**
  * A fully-assembled procedural world (PinePeak): the bundle builds every
@@ -742,22 +745,23 @@ export class Renderer {
     seated: boolean,
   ): void {
     let heightM = 0;
-    let found = !seated;
+    let visible = !seated;
     this.shadowGround.copy(contact);
-    if (found && !player.grounded) {
-      const drop = this.groundClearanceProbe?.(this.interpolated, { x: 0, y: -1, z: 0 }, 40);
-      found = drop !== null && drop !== undefined;
-      if (found) {
-        heightM = drop!;
-        this.shadowGround.set(
-          this.interpolated.x,
-          this.interpolated.y - drop!,
-          this.interpolated.z,
-        );
+    if (visible && !player.grounded) {
+      const drop = this.groundClearanceProbe?.(
+        this.interpolated,
+        GROUND_PROBE_DOWN,
+        GROUND_PROBE_MAX_M,
+      );
+      if (typeof drop === 'number') {
+        heightM = drop;
+        this.shadowGround.set(this.interpolated.x, this.interpolated.y - drop, this.interpolated.z);
+      } else {
+        visible = false;
       }
     }
     this.shadowForward.set(player.boardForward.x, player.boardForward.y, player.boardForward.z);
-    this.contactShadow.update(this.shadowGround, normal, this.shadowForward, heightM, found);
+    this.contactShadow.update(this.shadowGround, normal, this.shadowForward, heightM, visible);
   }
 
   /** Keeps the shadow frustum around the player. */

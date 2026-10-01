@@ -22,7 +22,9 @@ const cache = new WeakMap<THREE.BufferAttribute, THREE.BufferAttribute | null>()
 export function crowdLodIndex(geometry: THREE.BufferGeometry): THREE.BufferAttribute | null {
   const index = geometry.index;
   const position = geometry.getAttribute('position');
-  if (!index) return null;
+  // The simplifier reads plain float buffers only; interleaved attributes
+  // (some GLBs) keep the full mesh.
+  if (!index || !(position instanceof THREE.BufferAttribute)) return null;
   const cached = cache.get(index);
   if (cached !== undefined) return cached;
   const indices = simplifyIndex(index, position, LOD_RATIO, LOD_ERROR);

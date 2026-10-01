@@ -1,18 +1,10 @@
+import { INPUT_TUNING } from './InputTuning';
 import { zeroActions, type InputSource, type RawActions } from './InputSource';
 
 /** Buttons the on-screen controls can hold down. */
 export type TouchButton = 'jump' | 'tuck' | 'interact' | 'liftSkip';
 
 const LATCHED: readonly TouchButton[] = ['jump', 'interact', 'liftSkip'];
-
-/** Below this speed (m/s) pushing the stick forward skates. */
-const SKATE_BELOW_MS = 6;
-/** Stick travel that counts as "pushing forward". */
-const SKATE_STICK = 0.45;
-/** One push every this often (ms), held this long (ms): a tap, never the
- *  0.5 s hold that unstraps the board. */
-const SKATE_PERIOD_MS = 620;
-const SKATE_HOLD_MS = 90;
 
 /**
  * Touch device as an InputSource. Holds no DOM: the on-screen controls
@@ -74,13 +66,14 @@ export class TouchInput implements InputSource {
   /** Rhythmic taps of the skate action while the thumb pushes forward on a
    *  slow board; the first push lands on the first sample. */
   private skatePulse(): boolean {
-    if (this.stickY > -SKATE_STICK || this.speedMs > SKATE_BELOW_MS) {
+    const t = INPUT_TUNING;
+    if (this.stickY > -t.touchSkateStick || this.speedMs > t.touchSkateBelowMs) {
       this.skateSince = Number.NaN;
       return false;
     }
-    const t = this.now();
-    if (Number.isNaN(this.skateSince)) this.skateSince = t;
-    return (t - this.skateSince) % SKATE_PERIOD_MS < SKATE_HOLD_MS;
+    const now = this.now();
+    if (Number.isNaN(this.skateSince)) this.skateSince = now;
+    return (now - this.skateSince) % t.touchSkatePeriodMs < t.touchSkateHoldMs;
   }
 
   reset(): void {

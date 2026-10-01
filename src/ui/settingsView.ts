@@ -3,7 +3,7 @@ import type { PreferenceStore, Preferences } from './preferences';
 export function settingsMarkup(store: PreferenceStore): string {
   const slider = (key: keyof Preferences, label: string, min = 0, max = 1): string =>
     `<label class="setting-row"><span>${label}</span><input aria-label="${label}" data-pref="${key}" type="range" min="${min}" max="${max}" step="0.05" value="${store.value[key]}"><output>${Math.round(Number(store.value[key]) * 100)}%</output></label>`;
-  return `<div class="settings-list"><h2 class="setting-heading">ÁUDIO</h2>${slider('master', 'Volume geral')}${slider('effects', 'Prancha e impactos')}${slider('ambience', 'Ambiente')}${slider('ui', 'Interface e recompensas')}<h2 class="setting-heading">TELA</h2>${slider('hudScale', 'Escala do HUD', 0.8, 1.2)}
+  return `<div class="settings-list"><h2 class="setting-heading">ÁUDIO</h2>${slider('master', 'Volume geral')}${slider('effects', 'Prancha e impactos')}${slider('ambience', 'Ambiente')}${slider('ui', 'Interface e recompensas')}<h2 class="setting-heading">TELA</h2>${slider('hudScale', 'Escala do HUD', 0.6, 1.2)}
     <label class="setting-row"><span>Minimapa</span><input data-pref="minimap" type="checkbox" ${store.value.minimap ? 'checked' : ''}></label>
     <label class="setting-row"><span>Reduzir movimento</span><input data-pref="reducedMotion" type="checkbox" ${store.value.reducedMotion ? 'checked' : ''}></label>
     <label class="setting-row"><span>Qualidade gráfica</span><select data-pref="quality"><option value="high" ${store.value.quality === 'high' ? 'selected' : ''}>Alta</option><option value="low" ${store.value.quality === 'low' ? 'selected' : ''}>Desempenho</option></select></label>

@@ -40,7 +40,9 @@ export class TrailMapOverlay {
   private readonly root: HTMLDivElement;
   private readonly mapBox: HTMLDivElement;
   private readonly marker: HTMLDivElement;
-  private rider: { x: number; z: number; heading: number } | null = null;
+  private riderX = 0;
+  private riderZ = 0;
+  private riderHeading = 0;
   private readonly legendEl: HTMLDivElement;
   private source: TrailMapSource | null = null;
   private open = false;
@@ -119,21 +121,23 @@ export class TrailMapOverlay {
     this.onChange?.(this.open);
   }
 
-  /** Per-frame: where the rider is. The map pauses the game while open, so
-   *  the pose is remembered and the marker placed when the map opens. */
+  /** Per-frame: where the rider is (plain fields — no per-frame object).
+   *  The map pauses the game while open, so the pose is remembered and the
+   *  marker placed when the map opens. */
   update(x: number, z: number, heading: number): void {
-    this.rider = { x, z, heading };
+    this.riderX = x;
+    this.riderZ = z;
+    this.riderHeading = heading;
     if (this.open) this.placeMarker();
   }
 
   private placeMarker(): void {
-    if (!this.source || !this.rider) return;
-    const { x, z, heading } = this.rider;
-    const p = this.source.toPixel(x, z);
+    if (!this.source) return;
+    const p = this.source.toPixel(this.riderX, this.riderZ);
     const c = this.source.canvas;
     this.marker.style.left = `${(p.x / c.width) * 100}%`;
     this.marker.style.top = `${(p.y / c.height) * 100}%`;
-    this.marker.style.transform = `translate(-50%, -50%) rotate(${heading}rad)`;
+    this.marker.style.transform = `translate(-50%, -50%) rotate(${this.riderHeading}rad)`;
   }
 
   dispose(): void {
