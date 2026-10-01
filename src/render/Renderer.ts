@@ -57,7 +57,18 @@ export interface LiftChairView {
  *  attention to, and what brushes through its foliage. */
 export interface WorldFocus extends FoliageRider {
   speedMs: number;
+  /** The lift the rider is getting on / riding, if any (crowds make room). */
+  lift: { id: string; status: 'boarding' | 'riding'; chair: number; progress: number } | null;
 }
+
+/** The rider's own place on a chair: one end of it (m off its middle, toward
+ *  the chair's right), so whoever boards with them takes the other end. */
+export const PLAYER_SEAT_SIDE_M = 0.52;
+/** Boarding: the rider skates to the loading line, then sits as the chair
+ *  comes in; getting off they stay seated for the first of the slide. */
+const BOARD_SIT_FROM = 0.84;
+const BOARD_SKATE_UNTIL = 0.6;
+const UNLOAD_SEATED_UNTIL = 0.15;
 
 /**
  * A fully-assembled procedural world (PinePeak): the bundle builds every
@@ -124,10 +135,18 @@ export class Renderer {
     velocity: { x: 0, y: 0, z: 0 },
     speedMs: 0,
     active: false,
+    lift: null,
+  };
+  private readonly focusLift: NonNullable<WorldFocus['lift']> = {
+    id: '',
+    status: 'boarding',
+    chair: -1,
+    progress: 0,
   };
   private readonly seatForward: Vec3 = { x: 0, y: 0, z: -1 };
   private readonly seatRight: Vec3 = { x: 1, y: 0, z: 0 };
   private readonly seatUp: Vec3 = { x: 0, y: 1, z: 0 };
+  private readonly seatAt: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly resizeObserver: ResizeObserver;
   private containerSize = { width: 1, height: 1 };
   private readonly drawingSize = new THREE.Vector2();
@@ -271,7 +290,11 @@ export class Renderer {
     const player = current.player;
     // On the chair the board frame is stale (no snowboard physics): pose the
     // rider from the chair heading and sit them down.
-    const seated = current.transport.status === 'ON_LIFT';
+    const transport = current.transport;
+    const seated =
+      transport.status === 'ON_LIFT' ||
+      (transport.status === 'LIFT_BOARDING' && transport.phase > BOARD_SIT_FROM) ||
+      (transport.status === 'DISEMBARKING' && transport.phase < UNLOAD_SEATED_UNTIL);
     if (seated) {
       const yaw = player.yaw;
       this.seatForward.x = Math.sin(yaw);
@@ -280,8 +303,17 @@ export class Renderer {
       this.seatRight.z = Math.sin(yaw);
     }
     this.avatar.setSeated(seated);
+    const side = PLAYER_SEAT_SIDE_M * this.avatar.seatBlend;
+    this.seatAt.x = this.interpolated.x + this.seatRight.x * side;
+    this.seatAt.y = this.interpolated.y;
+    this.seatAt.z = this.interpolated.z + this.seatRight.z * side;
+    // Two pushes with the back foot on the way to the loading line.
+    const boardingSkate =
+      transport.status === 'LIFT_BOARDING' && transport.phase < BOARD_SKATE_UNTIL
+        ? 1 - (((transport.phase / BOARD_SKATE_UNTIL) * 2) % 1)
+        : 0;
     this.avatar.setPose(
-      this.interpolated,
+      side > 0 ? this.seatAt : this.interpolated,
       seated ? this.seatRight : player.boardLateral,
       seated ? this.seatUp : player.boardUp,
       seated ? this.seatForward : player.boardForward,
@@ -304,7 +336,7 @@ export class Renderer {
       {
         brake: input?.brake ?? 0,
         tuck: input?.tuck ?? 0,
-        skatePulse: input?.skate ?? 0,
+        skatePulse: Math.max(input?.skate ?? 0, boardingSkate),
         steer: input?.steer ?? 0,
         fore: input?.fore ?? 0,
       },
@@ -396,6 +428,20 @@ export class Renderer {
     this.worldFocus.speedMs = speed;
     this.worldFocus.velocity = player.velocity;
     this.worldFocus.active = current.transport.status === 'RIDING' && player.condition === 'RIDING';
+    const focusLift = this.focusLift;
+    const liftStatus =
+      transport.status === 'LIFT_BOARDING'
+        ? 'boarding'
+        : transport.status === 'ON_LIFT'
+          ? 'riding'
+          : null;
+    if (liftStatus && transport.liftId) {
+      focusLift.id = transport.liftId;
+      focusLift.status = liftStatus;
+      focusLift.chair = transport.chair;
+      focusLift.progress = transport.phase;
+      this.worldFocus.lift = focusLift;
+    } else this.worldFocus.lift = null;
     this.world?.update?.(camera, this.worldFocus);
     this.driftClouds?.update(elapsed);
     this.birds?.update(elapsed);

@@ -65,7 +65,9 @@ efeitos visuais reforçam velocidade e aterrissagens.
 
 ## Teleféricos e apresentação
 
-Pare na zona de embarque e aperte `F`. Durante a subida, `G` acelera o lift
+Pare na zona de embarque e aperte `F`: o rider desliza até a linha de carga,
+senta numa ponta da cadeira e quem estava pronto na fila sobe ao lado. No topo
+ele se levanta e desliza pela rampa de saída. Durante a subida, `G` acelera o lift
 e `H` pula até o topo. `T` alterna dia, fim de tarde e manhã. `#low` reduz
 a qualidade visual; `#golden` e `#morning` escolhem a luz inicial. Opções de
 diagnóstico ficam em [desenvolvimento e assets](DEVELOPMENT.md).

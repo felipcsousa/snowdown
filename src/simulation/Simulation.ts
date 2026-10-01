@@ -420,6 +420,9 @@ export class Simulation {
       liftSystem.update(curr.tick, this.fixedDt, curr.player, this.liftCommand());
       curr.transport.status = liftSystem.transport.status;
       curr.transport.liftId = liftSystem.transport.liftId;
+      curr.transport.rideProgress = liftSystem.transport.rideProgress;
+      curr.transport.phase = liftSystem.transport.phase;
+      curr.transport.chair = liftSystem.transport.chair;
       curr.transport.speedScale = liftSystem.transport.speedScale;
       curr.transport.speedScaleTarget = liftSystem.transport.speedScaleTarget;
 

@@ -47,6 +47,13 @@ const BOARDING_MIN_RATE = 0.5;
 const BOARD_MAX_SPEED_MS = 4;
 const TOP_TRIGGER_M = 2;
 const EXIT_SPEED_MS = 2;
+/** Getting off: the rider stands up and slides from the seat to the exit at
+ *  about this pace (m/s), within these bounds (ticks). */
+const UNLOAD_PACE_MS = 4;
+const UNLOAD_MIN_TICKS = 40;
+const UNLOAD_MAX_TICKS = 160;
+/** Share of the slide spent dropping from the seat onto the snow. */
+const UNLOAD_DROP_SHARE = 0.4;
 /** Exits flatter than this don't push the rider (slope = acos of ground normal.y). */
 const EXIT_FLAT_SLOPE_RAD = (1 * Math.PI) / 180;
 /** Authoring tolerance: |ground − exit.y| beyond this snaps the rider. */
@@ -103,6 +110,14 @@ interface LiftRuntime {
   /** Where the rider stood when boarding began (walked in to the loading point). */
   boardFrom: Vec3;
   boardFromYaw: number;
+  /** Getting off: seat pose the slide starts from, where it ends, its clock. */
+  unloadFrom: Vec3;
+  unloadFromYaw: number;
+  unloadTo: Vec3;
+  unloadYaw: number;
+  unloadSpeed: number;
+  unloadTicks: number;
+  unloadTicksLeft: number;
 }
 
 /**
@@ -163,6 +178,13 @@ export class LiftSystem {
         sampleScratch: { x: 0, y: 0, z: 0, yaw: 0 },
         boardFrom: { x: 0, y: 0, z: 0 },
         boardFromYaw: 0,
+        unloadFrom: { x: 0, y: 0, z: 0 },
+        unloadFromYaw: 0,
+        unloadTo: { x: 0, y: 0, z: 0 },
+        unloadYaw: 0,
+        unloadSpeed: 0,
+        unloadTicks: 1,
+        unloadTicksLeft: 0,
       });
     }
   }
@@ -198,9 +220,11 @@ export class LiftSystem {
         const lift = this.activeLift();
         if (!lift) break;
         lift.boardingTicksLeft -= 1;
+        this.transport.phase = 1 - Math.max(0, lift.boardingTicksLeft) / BOARDING_TICKS;
         this.walkToLoadingPoint(lift, player);
         if (lift.boardingTicksLeft <= 0) {
           this.transport.status = 'ON_LIFT';
+          this.transport.phase = 0;
           this.attachToChair(lift);
           this.seatPlayer(lift, player);
         }
@@ -219,12 +243,17 @@ export class LiftSystem {
         break;
       }
 
-      case 'DISEMBARKING':
-        // Um tick de transição; física da prancha volta no próximo.
-        this.transport.status = 'RIDING';
-        this.transport.liftId = null;
-        this.transport.rideProgress = null;
+      case 'DISEMBARKING': {
+        const lift = this.activeLift();
+        if (!lift || this.slideOff(lift, player)) {
+          // A física da prancha volta no próximo tick.
+          this.transport.status = 'RIDING';
+          this.transport.liftId = null;
+          this.transport.rideProgress = null;
+          this.transport.phase = 0;
+        }
         break;
+      }
     }
   }
 
@@ -314,6 +343,8 @@ export class LiftSystem {
     lift.boardingTicksLeft = BOARDING_TICKS;
     lift.rideStartTick = tick;
     lift.playerChair = -1;
+    this.transport.chair = -1;
+    this.transport.phase = 0;
     lift.boardFrom.x = player.position.x;
     lift.boardFrom.y = player.position.y;
     lift.boardFrom.z = player.position.z;
@@ -335,6 +366,7 @@ export class LiftSystem {
       }
     }
     lift.playerChair = bestChair;
+    this.transport.chair = bestChair;
   }
 
   /** Moves the player to the chair seat and sets ride velocity/yaw. */
@@ -373,11 +405,28 @@ export class LiftSystem {
     let dyaw = target.yaw - lift.boardFromYaw;
     dyaw -= Math.round(dyaw / (2 * Math.PI)) * 2 * Math.PI;
     player.yaw = lift.boardFromYaw + dyaw * e;
+    this.faceBoard(player);
     this.physics.setTranslation(this.playerHandle, player.position);
     this.physics.setLinvel(this.playerHandle, { x: 0, y: 0, z: 0 });
     player.velocity.x = 0;
     player.velocity.y = 0;
     player.velocity.z = 0;
+  }
+
+  /** No board physics while the transport owns the body: the board frame
+   *  follows the heading, flat, so nothing reads a stale one. */
+  private faceBoard(player: PlayerState): void {
+    const sin = Math.sin(player.yaw);
+    const cos = Math.cos(player.yaw);
+    player.boardForward.x = sin;
+    player.boardForward.y = 0;
+    player.boardForward.z = -cos;
+    player.boardLateral.x = cos;
+    player.boardLateral.y = 0;
+    player.boardLateral.z = sin;
+    player.boardUp.x = 0;
+    player.boardUp.y = 1;
+    player.boardUp.z = 0;
   }
 
   private skipToTop(lift: LiftRuntime): void {
@@ -392,13 +441,17 @@ export class LiftSystem {
     lift.cableDistance += Math.max(0, remaining);
   }
 
+  /**
+   * Leaves the chair: the rider stands up at the unloading point and slides
+   * down to the exit spawn (see slideOff) instead of appearing there.
+   */
   private disembark(lift: LiftRuntime, player: PlayerState, tick: number): void {
     const exit = lift.spec.exit;
-    const yaw = exit.yawDeg * (Math.PI / 180);
-    player.position.x = exit.position.x;
-    player.position.y = exit.position.y;
-    player.position.z = exit.position.z;
-    player.yaw = yaw;
+    const to = lift.unloadTo;
+    to.x = exit.position.x;
+    to.y = exit.position.y;
+    to.z = exit.position.z;
+    lift.unloadYaw = exit.yawDeg * (Math.PI / 180);
 
     // Exit validation (authoring tolerance): exit spawns are hand-placed and
     // can bury or float the rider. Probe the real ground below the authored
@@ -406,25 +459,76 @@ export class LiftSystem {
     // ground + clearance (probes are height-bounded — a gross authoring error
     // stays visible instead of becoming a giant teleport).
     const ground = this.exitGround(exit.position);
-    if (ground && Math.abs(ground.y - player.position.y) > EXIT_Y_TOLERANCE_M) {
-      player.position.y = ground.y + EXIT_SNAP_CLEARANCE_M;
+    if (ground && Math.abs(ground.y - to.y) > EXIT_Y_TOLERANCE_M) {
+      to.y = ground.y + EXIT_SNAP_CLEARANCE_M;
     }
 
     // Flat exits must not push: the exit nudge assumes a slope to slide down,
     // so on <1° ground (slope = acos of the hit normal) the horizontal push
     // is zeroed. No valid probe → keep the authored push verbatim.
     const slopeRad = ground !== null ? Math.acos(Math.min(1, ground.normalY)) : Math.PI / 2;
-    const exitSpeed = slopeRad < EXIT_FLAT_SLOPE_RAD ? 0 : EXIT_SPEED_MS;
-    player.velocity.x = Math.sin(yaw) * exitSpeed;
-    player.velocity.y = 0;
-    player.velocity.z = -Math.cos(yaw) * exitSpeed;
-    this.physics.setTranslation(this.playerHandle, player.position);
-    this.physics.setLinvel(this.playerHandle, player.velocity);
+    lift.unloadSpeed = slopeRad < EXIT_FLAT_SLOPE_RAD ? 0 : EXIT_SPEED_MS;
+
+    const from = lift.unloadFrom;
+    from.x = player.position.x;
+    from.y = player.position.y;
+    from.z = player.position.z;
+    lift.unloadFromYaw = player.yaw;
+    const dist = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+    lift.unloadTicks = Math.min(
+      UNLOAD_MAX_TICKS,
+      Math.max(UNLOAD_MIN_TICKS, Math.round(dist / (UNLOAD_PACE_MS * FIXED_DT))),
+    );
+    lift.unloadTicksLeft = lift.unloadTicks;
+    lift.playerChair = -1;
+    this.transport.chair = -1;
+    this.transport.phase = 0;
     this.transport.status = 'DISEMBARKING';
     this.completedRides.push({
       liftId: lift.spec.id,
       rideTicks: Math.max(0, tick - lift.rideStartTick),
     });
+  }
+
+  /**
+   * One tick of the slide off the chair; true once the rider is at the exit
+   * with the exit velocity. The drop from the seat to the snow takes the
+   * first part of the slide, the turn onto the exit heading all of it.
+   */
+  private slideOff(lift: LiftRuntime, player: PlayerState): boolean {
+    lift.unloadTicksLeft -= 1;
+    const t = 1 - Math.max(0, lift.unloadTicksLeft) / lift.unloadTicks;
+    const done = lift.unloadTicksLeft <= 0;
+    const e = t * t * (3 - 2 * t);
+    const d = Math.min(1, t / UNLOAD_DROP_SHARE);
+    const drop = d * d * (3 - 2 * d);
+    const from = lift.unloadFrom;
+    const to = lift.unloadTo;
+    const x = from.x + (to.x - from.x) * e;
+    const y = from.y + (to.y - from.y) * drop;
+    const z = from.z + (to.z - from.z) * e;
+    let dyaw = lift.unloadYaw - lift.unloadFromYaw;
+    dyaw -= Math.round(dyaw / (2 * Math.PI)) * 2 * Math.PI;
+    player.yaw = lift.unloadFromYaw + dyaw * e;
+    if (done) {
+      player.velocity.x = Math.sin(lift.unloadYaw) * lift.unloadSpeed;
+      player.velocity.y = 0;
+      player.velocity.z = -Math.cos(lift.unloadYaw) * lift.unloadSpeed;
+    } else {
+      // What the body actually does this tick: the camera and the rider's
+      // animation read it.
+      player.velocity.x = (x - player.position.x) / FIXED_DT;
+      player.velocity.y = 0;
+      player.velocity.z = (z - player.position.z) / FIXED_DT;
+    }
+    player.position.x = x;
+    player.position.y = y;
+    player.position.z = z;
+    this.faceBoard(player);
+    this.transport.phase = t;
+    this.physics.setTranslation(this.playerHandle, player.position);
+    this.physics.setLinvel(this.playerHandle, player.velocity);
+    return done;
   }
 
   /**

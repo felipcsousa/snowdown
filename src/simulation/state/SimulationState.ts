@@ -55,6 +55,8 @@ export function copySimulationState(dst: SimulationState, src: SimulationState):
   dst.transport.status = src.transport.status;
   dst.transport.liftId = src.transport.liftId;
   dst.transport.rideProgress = src.transport.rideProgress;
+  dst.transport.phase = src.transport.phase;
+  dst.transport.chair = src.transport.chair;
   dst.transport.speedScale = src.transport.speedScale;
   dst.transport.speedScaleTarget = src.transport.speedScaleTarget;
 }

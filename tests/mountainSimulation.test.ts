@@ -81,10 +81,11 @@ describe('Integração Simulation + montanha contínua (via runScenario)', () =>
       }
       return snap;
     };
-    // 250 ticks seria demais: o exit sintético está 70 m acima do terreno
-    // plano e o player terminaria EM QUEDA REAL. 170 ticks cobre embarque
-    // (t90) + boarding (72) + skip + desembarque + 2 ticks de checagem.
-    const result = runScenario(scenarioAt('spawn-lift-base', 170, input), {
+    // Embarque (t90) + boarding (72) + skip + o deslize de desembarque (até
+    // 160 ticks) + 2 ticks de checagem. Mais que isso seria demais: o exit
+    // sintético está 70 m acima do terreno plano e o player terminaria EM
+    // QUEDA REAL.
+    const result = runScenario(scenarioAt('spawn-lift-base', 328, input), {
       physics: new StubPhysicsWorld(),
       mountain: definition,
     });
