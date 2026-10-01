@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { TrimeshDesc } from '../../../physics/PhysicsWorld';
 import type { PinePeakMountain } from '../../../simulation/mountain/pinepeak/pinepeakMountain';
-import type { LiftChairView, WorldVisuals } from '../../Renderer';
+import type { LiftChairView, WorldFocus, WorldVisuals } from '../../Renderer';
 import { buildPinePeakTerrain } from './pinepeakTerrainMesh';
 import { renderQuality } from '../../quality';
 import { CABLE_GAP_M, PinePeakLiftVisuals } from './pinepeakLifts';
@@ -17,7 +17,16 @@ import { buildJibs, buildKickers, buildTokens } from './pinepeakFeaturesMesh';
 import { placeMountainLanguage } from './mountainLanguage';
 import { buildMountainLanguage, type MountainLanguageVisuals } from './mountainLanguageMesh';
 import type { PinePeakLibrary } from './pinepeakLibrary';
-import { buildCrowd, type CrowdVisuals } from './pinepeakCrowd';
+import { buildCrowd, type CrowdPlan, type CrowdVisuals } from './pinepeakCrowd';
+import {
+  nodeDepartures,
+  nodeStanders,
+  nodeStrollers,
+  nodeTraffic,
+  pisteHazards,
+} from './pinepeakNodes';
+import { LiftDepartures } from './pinepeakLiftDepartures';
+import { LiftTraffic } from './pinepeakLiftTraffic';
 import {
   buildPlazaLife,
   buildVillage,
@@ -197,6 +206,29 @@ export interface PinePeakWorldVisuals extends WorldVisuals {
   applyLibrary(library: PinePeakLibrary): void;
 }
 
+/** Riders per top station already strapping in when the session starts: the
+ *  summit is where the player begins, so it gets a few more. */
+const TOP_SEED = { summit: 5, other: 2 };
+
+/**
+ * Everyone who stands, strolls, queues, rides and gets off on this mountain:
+ * the layouts of pinepeakNodes with their simulations started.
+ */
+function planCrowd(mountain: PinePeakMountain): CrowdPlan {
+  const { pistes, kickers = [], jibs = [] } = mountain.definition;
+  const hazards = pisteHazards({ kickers, jibs, props: placeMountainLanguage(mountain) });
+  return {
+    standers: nodeStanders(ambientBlocksStanding),
+    strollers: nodeStrollers(),
+    traffic: nodeTraffic(pistes, hazards).map((layout, i) => new LiftTraffic(layout, 101 + i)),
+    departures: nodeDepartures(pistes).map((layout, i) => {
+      const top = new LiftDepartures(layout, 211 + i);
+      top.seed(layout.liftId === 'summit-express' ? TOP_SEED.summit : TOP_SEED.other);
+      return top;
+    }),
+  };
+}
+
 /**
  * Assembles every PinePeak visual behind the renderer's WorldVisuals seam.
  * Each layer is its own module; this file only composes them.
@@ -209,7 +241,7 @@ export function buildPinePeakWorld(
   const root = new THREE.Group();
   root.name = 'pinepeak-world';
   const disposers: Array<() => void> = [];
-  const updaters: Array<(camera: THREE.Camera) => void> = [];
+  const updaters: Array<(camera: THREE.Camera, focus: WorldFocus) => void> = [];
 
   const terrain = buildPinePeakTerrain(mountain.terrain);
   root.add(terrain.group);
@@ -239,7 +271,15 @@ export function buildPinePeakWorld(
   let village = buildVillage(scenery.village);
   root.add(village.group);
   disposers.push(() => village.dispose());
-  const life = buildPlazaLife(heightAt, ambientBlocksStanding);
+  // Shown as low-poly placeholders until the rider GLB lands and the crowd mounts.
+  const crowdPlan = planCrowd(mountain);
+  const life = buildPlazaLife(heightAt, [
+    ...crowdPlan.standers,
+    ...crowdPlan.strollers.map((s) => ({ x: s.stops[0]!.x, z: s.stops[0]!.z, yaw: 0 })),
+    ...crowdPlan.traffic.flatMap((t) =>
+      t.queue().map((r) => ({ x: r.x, z: r.z, yaw: Math.atan2(r.dirX, r.dirZ) })),
+    ),
+  ]);
   root.add(life.group);
   disposers.push(() => life.dispose());
   // Chimney smoke, window glow, string lights and the ambient props.
@@ -250,7 +290,7 @@ export function buildPinePeakWorld(
   updaters.push((camera) => ambience.update(camera));
   let crowd: CrowdVisuals | null = null;
   let crowdBoard: THREE.Object3D | null = null;
-  updaters.push((camera) => crowd?.update(camera));
+  updaters.push((camera, focus) => crowd?.update(camera, focus));
   disposers.push(() => crowd?.dispose());
 
   const furniture = buildPisteFurniture(
@@ -330,7 +370,7 @@ export function buildPinePeakWorld(
     setCollectedTokens: (ids) => tokens.setCollected(ids),
     setCharacter(template) {
       if (crowd || disposed) return;
-      crowd = buildCrowd(template, life.people, heightAt);
+      crowd = buildCrowd(template, crowdPlan, heightAt, (id) => liftVisuals.get(id) ?? null);
       if (crowdBoard) crowd.setBoardModel(crowdBoard);
       root.add(crowd.group);
       life.hidePeople();
@@ -381,8 +421,11 @@ export function buildPinePeakWorld(
     },
     // Core footprint + headroom above the summit (derived, never duplicated).
     bounds: { ...CORE_BOUNDS, minY: 0, maxY: SUMMIT_Y + 60 },
-    update(camera) {
-      for (const u of updaters) u(camera);
+    update(camera, focus) {
+      for (const u of updaters) u(camera, focus);
+    },
+    cheer(x, z, size) {
+      crowd?.cheer(x, z, size);
     },
     dispose() {
       disposed = true;

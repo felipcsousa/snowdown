@@ -58,3 +58,13 @@ Pare na zona de embarque e aperte `F`. Durante a subida, `G` acelera o lift
 e `H` pula até o topo. `T` alterna dia, fim de tarde e manhã. `#low` reduz
 a qualidade visual; `#golden` e `#morning` escolhem a luz inicial. Opções de
 diagnóstico ficam em [desenvolvimento e assets](DEVELOPMENT.md).
+
+## Outros riders
+
+A montanha tem gente: riders descem as cinco pistas, fazem fila nos
+teleféricos, sobem nas cadeiras e saem pela rampa no topo. Iniciantes ficam
+mais na pista verde, descem devagar em curvas derrapadas e caem de vez em
+quando; os avançados carvam rápido e arriscam grabs e 360s. Todos desviam do
+jogador com antecedência e nunca colidem: são cenário vivo, sem efeito em
+tempo, pontuação ou física. Na vila, quem está parado acompanha o jogador com
+a cabeça, acena e comemora manobras bem aterrissadas por perto.

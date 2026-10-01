@@ -48,6 +48,12 @@ export interface LiftChairView {
   update(poses: readonly ChairPose[]): void;
 }
 
+/** Who the world's inhabitants pay attention to: the player's rider. */
+export interface WorldFocus {
+  position: { x: number; y: number; z: number };
+  speedMs: number;
+}
+
 /**
  * A fully-assembled procedural world (PinePeak): the bundle builds every
  * object; the renderer only mounts it, feeds chair poses and calls the
@@ -64,7 +70,9 @@ export interface WorldVisuals {
     minZ: number;
     maxZ: number;
   };
-  update?(camera: THREE.Camera): void;
+  update?(camera: THREE.Camera, focus: WorldFocus): void;
+  /** A trick was landed at (x, z), `size` 0..1: crowds may react. */
+  cheer?(x: number, z: number, size: number): void;
   /** Hides collected pickups (game layer owns the collected set). */
   setCollectedTokens?(ids: ReadonlySet<number>): void;
   /** The skinned rider is ready (its GLB scene, clips on `.animations`):
@@ -102,6 +110,8 @@ export class Renderer {
   private readonly camera: ChaseCamera;
   private readonly debugGizmos = new DebugGizmos();
   private readonly interpolated: Vec3 = { x: 0, y: 0, z: 0 };
+  /** The rider as the world's inhabitants see it (same vector, live). */
+  private readonly worldFocus: WorldFocus = { position: this.interpolated, speedMs: 0 };
   private readonly seatForward: Vec3 = { x: 0, y: 0, z: -1 };
   private readonly seatRight: Vec3 = { x: 1, y: 0, z: 0 };
   private readonly seatUp: Vec3 = { x: 0, y: 1, z: 0 };
@@ -288,7 +298,8 @@ export class Renderer {
         onLift: current.transport.status === 'ON_LIFT',
         onFoot: player.onFoot,
         boarding:
-          current.transport.status === 'LIFT_BOARDING' || current.transport.status === 'DISEMBARKING',
+          current.transport.status === 'LIFT_BOARDING' ||
+          current.transport.status === 'DISEMBARKING',
       },
       this.collisionProbe ?? undefined,
     );
@@ -348,7 +359,8 @@ export class Renderer {
       this.overviewEnabled && this.overviewCamera ? this.overviewCamera : this.camera.camera;
     const elapsed = performance.now() / 1000;
     this.sky?.follow(camera, elapsed);
-    this.world?.update?.(camera);
+    this.worldFocus.speedMs = speed;
+    this.world?.update?.(camera, this.worldFocus);
     this.driftClouds?.update(elapsed);
     this.birds?.update(elapsed);
     this.snowfall?.update(
@@ -557,6 +569,11 @@ export class Renderer {
     }
     this.overviewEnabled = enabled;
     this.fogRestore.setEnabled(enabled);
+  }
+
+  /** A trick was landed (`size` 0..1): whoever stands near the rider reacts. */
+  cheerCrowd(size: number): void {
+    this.world?.cheer?.(this.interpolated.x, this.interpolated.z, size);
   }
 
   /** Per-frame chair sync (simulation poses, same order/count). Distance-gated

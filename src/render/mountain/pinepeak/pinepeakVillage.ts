@@ -1,7 +1,5 @@
 import * as THREE from 'three';
 import { surfaceCoordinates, applyVillageSurfaces } from './villageSurfaces';
-import type { CrowdPerson } from './pinepeakCrowd';
-import { nodePeople } from './pinepeakNodes';
 import { PROP_SCALE } from './pinepeakScale';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
@@ -737,6 +735,13 @@ export function plazaLampPositions(): Array<{ x: number; z: number; ring: 'inner
 
 const JACKETS = [0xe8412c, 0x2f6fe0, 0xf2b705, 0x2fae4e, 0x8e44ad, 0xff7a1a, 0x1abc9c, 0xf5f5f5];
 
+/** Where a placeholder figure stands and which way it faces. */
+export interface PlazaSpot {
+  x: number;
+  z: number;
+  yaw: number;
+}
+
 /**
  * Plaza life: warm street lamps around the square and the people of the
  * arrival-area nodes (pinepeakNodes: fire pit, café terraces, lift queues) as
@@ -745,12 +750,10 @@ const JACKETS = [0xe8412c, 0x2f6fe0, 0xf2b705, 0x2fae4e, 0x8e44ad, 0xff7a1a, 0x1
  */
 export function buildPlazaLife(
   groundY: (x: number, z: number) => number,
-  /** Spots a standing figure must not take (café tables, the fire pit…). */
-  blocked: (x: number, z: number) => boolean = () => false,
+  /** Where the crowd stands at first (the rider clones take over from here). */
+  spots: readonly PlazaSpot[],
 ): {
   group: THREE.Group;
-  /** Where people stand (the rider-clone crowd reuses these spots). */
-  people: CrowdPerson[];
   /** Hides the placeholder figures once the rider crowd is mounted. */
   hidePeople(): void;
   dispose(): void;
@@ -813,8 +816,7 @@ export function buildPlazaLife(
   const jacketGeo = new THREE.BoxGeometry(0.44, 0.62, 0.28);
   jacketGeo.translate(0, 1.1, 0);
   jacketGeo.deleteAttribute('uv');
-  const nodes = nodePeople(blocked);
-  const people = nodes.map((p, i) => ({ ...p, color: JACKETS[i % JACKETS.length]! }));
+  const people = spots.map((p, i) => ({ ...p, color: JACKETS[i % JACKETS.length]! }));
   const bodyMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.7,
@@ -843,7 +845,6 @@ export function buildPlazaLife(
 
   return {
     group,
-    people: nodes,
     hidePeople() {
       bodies.visible = false;
       jackets.visible = false;
