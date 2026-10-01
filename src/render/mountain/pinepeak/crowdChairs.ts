@@ -192,7 +192,7 @@ export class ChairLine {
   }
 }
 
-/** The seated riders of every lift, drawn as instances of one frozen pose. */
+/** Seated riders, with independently phased skeletal poses on instanced meshes. */
 export class Passengers {
   private readonly meshes: THREE.InstancedMesh[] = [];
   private readonly geometry: THREE.BufferGeometry | null;
@@ -201,6 +201,11 @@ export class Passengers {
   private readonly seat = new THREE.Matrix4();
   private readonly scratch = new THREE.Matrix4();
   private boardsUsed = 0;
+  private elapsed = 0;
+  private morph: THREE.Mesh | null = null;
+  private readonly feet: THREE.Vector3[] = [];
+  private readonly foot = new THREE.Vector3();
+  private readonly animatedDangle = new THREE.Matrix4();
 
   /** How many board slots the passengers need. */
   static readonly SLOTS = PASSENGERS_PER_JACKET * JACKETS.length;
@@ -215,8 +220,24 @@ export class Passengers {
     const seated = rig.bake('seated');
     this.geometry = seated?.geometry ?? null;
     if (!seated) return;
+    this.feet.push(seated.frontFoot.clone().applyMatrix4(rig.bodyLocal));
+    // Sample the authored seated skeleton, then interpolate per instance on
+    // the GPU: hips stay on the seat while neck, spine and knees move.
+    seated.geometry.morphAttributes.position = [];
+    seated.geometry.morphAttributes.normal = [];
+    for (const phase of [0.25, 0.5, 0.75]) {
+      const pose = rig.bake('seated', phase);
+      if (!pose) continue;
+      this.feet.push(pose.frontFoot.clone().applyMatrix4(rig.bodyLocal));
+      seated.geometry.morphAttributes.position.push(pose.geometry.getAttribute('position').clone());
+      seated.geometry.morphAttributes.normal.push(pose.geometry.getAttribute('normal').clone());
+      pose.geometry.dispose();
+    }
+    this.morph = new THREE.Mesh(seated.geometry, rig.materials[0]);
     for (const material of rig.materials) {
       const mesh = new THREE.InstancedMesh(seated.geometry, material, PASSENGERS_PER_JACKET);
+      // Allocate morph rows at capacity before visibility changes count.
+      mesh.setMorphAt(0, this.morph);
       mesh.count = 0;
       mesh.castShadow = false;
       // Instances ride chairs all along the line: no one sphere bounds them.
@@ -237,7 +258,8 @@ export class Passengers {
   }
 
   /** Draws whoever is riding up, on the chairs near the camera. */
-  draw(lines: readonly ChairLine[], sight: Sight): void {
+  draw(lines: readonly ChairLine[], sight: Sight, dt: number): void {
+    this.elapsed += dt;
     for (const mesh of this.meshes) mesh.count = 0;
     let used = 0;
     if (this.meshes.length > 0) {
@@ -247,19 +269,40 @@ export class Passengers {
             const mesh = this.meshes[seat.jacket % this.meshes.length]!;
             if (mesh.count >= PASSENGERS_PER_JACKET) continue;
             seatMatrix(feed, chair, seat.side, this.seat);
+            const phase =
+              ((((this.elapsed / 4 + chair * 0.618 + seat.side * 0.17) % 1) + 1) % 1) *
+              this.feet.length;
+            const from = Math.floor(phase);
+            const to = (from + 1) % this.feet.length;
+            const t = phase - from;
+            const influences = this.morph?.morphTargetInfluences;
+            if (influences && this.morph) {
+              influences.fill(0);
+              if (from > 0) influences[from - 1] = 1 - t;
+              if (to > 0) influences[to - 1] = t;
+              mesh.setMorphAt(mesh.count, this.morph);
+            }
+            this.foot.copy(this.feet[from]!).lerp(this.feet[to]!, t).sub(this.feet[0]!);
+            this.animatedDangle.copy(this.dangle);
+            this.animatedDangle.elements[12]! += this.foot.x;
+            this.animatedDangle.elements[13]! += this.foot.y;
+            this.animatedDangle.elements[14]! += this.foot.z;
             mesh.setMatrixAt(
               mesh.count++,
               this.scratch.multiplyMatrices(this.seat, this.rig.bodyLocal),
             );
             if (used >= Passengers.SLOTS) continue;
             const slot = this.slot0 + used++;
-            this.boards.place(slot, this.scratch.multiplyMatrices(this.seat, this.dangle));
+            this.boards.place(slot, this.scratch.multiplyMatrices(this.seat, this.animatedDangle));
             this.boards.colour(slot, seat.board);
           }
         }
       }
     }
-    for (const mesh of this.meshes) mesh.instanceMatrix.needsUpdate = true;
+    for (const mesh of this.meshes) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.morphTexture) mesh.morphTexture.needsUpdate = true;
+    }
     for (let i = used; i < this.boardsUsed; i++) this.boards.hide(this.slot0 + i);
     this.boardsUsed = used;
   }

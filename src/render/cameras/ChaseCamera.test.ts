@@ -90,3 +90,25 @@ describe('ChaseCamera — mira durante a descida (regressão do bug do horizonte
     }
   }, 60000);
 });
+
+it('does not lift the lens onto a start gate when its footprint crosses underneath', () => {
+  const camera = new ChaseCamera(16 / 9);
+  const reference = new ChaseCamera(16 / 9);
+  for (let frame = 0; frame < 180; frame++) {
+    const input: CameraFrameInput = {
+      position: { x: 0, y: 0.85, z: -frame * 0.15 },
+      velocity: { x: 0, y: 0, z: -9 },
+      yaw: 0,
+      grounded: true,
+      airtimeSec: 0,
+      edgeAngleDeg: 0,
+      groundPoint: { x: 0, y: 0, z: -frame * 0.15 },
+    };
+    const ground = (origin: { y: number }) => origin.y;
+    const scenery = (origin: { y: number; z: number }, dir: { y: number }) =>
+      dir.y < -0.9 && Math.abs(origin.z + 10) < 0.5 ? origin.y - 5 : null;
+    camera.update(1 / 60, input, scenery, ground);
+    reference.update(1 / 60, input, () => null, ground);
+    expect(camera.camera.position.distanceTo(reference.camera.position)).toBeLessThan(1e-6);
+  }
+});

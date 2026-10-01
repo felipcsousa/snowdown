@@ -70,7 +70,11 @@ export class ObstacleColliderBuilder {
   }
 
   build(): TrimeshDesc {
-    return { positions: new Float32Array(this.positions), indices: new Uint32Array(this.indices) };
+    return {
+      positions: new Float32Array(this.positions),
+      indices: new Uint32Array(this.indices),
+      querySurface: 'obstacle',
+    };
   }
 }
 

@@ -422,6 +422,7 @@ export class SnowboarderAvatar {
         }
       }
     }
+    this.bones.restore();
     this.mixer.update(dt);
     if (!this.footOffset) this.measureFootOffset();
     this.applyBodyLayer();

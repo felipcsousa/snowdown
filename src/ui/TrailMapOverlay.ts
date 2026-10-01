@@ -5,6 +5,8 @@
  * map canvas and the legend data come from the app layer.
  */
 
+import { icon } from './icons';
+import { MenuNavigation } from './MenuNavigation';
 import { escapeHtml } from './escapeHtml';
 
 export type LegendBadge = 'green' | 'blue' | 'red' | 'black' | 'orange';
@@ -12,6 +14,9 @@ export type LegendBadge = 'green' | 'blue' | 'red' | 'black' | 'orange';
 export interface TrailMapLegend {
   pistes: Array<{
     name: string;
+    access?: string;
+    targets?: string;
+    start?: { x: number; z: number };
     badge: LegendBadge;
     lengthKm: number;
     avgDeg: number;
@@ -28,7 +33,7 @@ export interface TrailMapSource {
   toPixel(x: number, z: number): { x: number; y: number };
 }
 
-const MEDAL = { gold: '🥇', silver: '🥈', bronze: '🥉' } as const;
+const MEDAL = { gold: icon('medal'), silver: icon('medal'), bronze: icon('medal') } as const;
 
 export class TrailMapOverlay {
   private readonly root: HTMLDivElement;
@@ -37,6 +42,9 @@ export class TrailMapOverlay {
   private readonly legendEl: HTMLDivElement;
   private source: TrailMapSource | null = null;
   private open = false;
+  private selected = -1;
+  private navigation: MenuNavigation | null = null;
+  private previousFocus: HTMLElement | null = null;
   private readonly onKey = (e: KeyboardEvent): void => {
     if (e.code === 'KeyM' && !e.repeat) {
       e.preventDefault();
@@ -50,6 +58,7 @@ export class TrailMapOverlay {
     parent: HTMLElement,
     private readonly getSource: () => TrailMapSource | null,
     private readonly getLegend: () => TrailMapLegend,
+    private readonly onChange?: (open: boolean) => void,
   ) {
     this.root = document.createElement('div');
     this.root.className = 'trailmap';
@@ -62,7 +71,14 @@ export class TrailMapOverlay {
     this.legendEl.className = 'trailmap-legend';
     const card = document.createElement('div');
     card.className = 'trailmap-card';
-    card.append(this.mapBox, this.legendEl);
+    const close = document.createElement('button');
+    close.className = 'map-close';
+    close.textContent = 'Fechar mapa · Esc';
+    close.addEventListener('click', () => this.toggle());
+    card.append(this.mapBox, this.legendEl, close);
+    this.root.setAttribute('role', 'dialog');
+    this.root.setAttribute('aria-modal', 'true');
+    this.root.setAttribute('aria-label', 'Mapa da montanha');
     this.root.append(card);
     parent.appendChild(this.root);
     window.addEventListener('keydown', this.onKey);
@@ -77,12 +93,25 @@ export class TrailMapOverlay {
     if (this.open && !this.source) {
       this.source = this.getSource();
       if (this.source) {
+        this.mapBox.style.setProperty(
+          '--map-ratio',
+          String(this.source.canvas.width / this.source.canvas.height),
+        );
         this.source.canvas.className = 'trailmap-canvas';
         this.mapBox.append(this.source.canvas, this.marker);
       }
     }
     if (this.open) this.renderLegend();
     this.root.style.display = this.open ? 'flex' : 'none';
+    if (this.open) {
+      this.previousFocus = document.activeElement as HTMLElement;
+      this.navigation = new MenuNavigation(this.root, () => this.toggle());
+    } else {
+      this.navigation?.dispose();
+      this.navigation = null;
+      this.previousFocus?.focus();
+    }
+    this.onChange?.(this.open);
   }
 
   /** Per-frame: rider marker (cheap — only while open). */
@@ -96,6 +125,7 @@ export class TrailMapOverlay {
   }
 
   dispose(): void {
+    this.navigation?.dispose();
     window.removeEventListener('keydown', this.onKey);
     this.root.remove();
   }
@@ -104,18 +134,21 @@ export class TrailMapOverlay {
     const legend = this.getLegend();
     const rows = legend.pistes
       .map(
-        (p) => `<div class="tm-row">
+        (
+          p,
+          index,
+        ) => `<button type="button" class="tm-row tm-piste ${this.selected === index ? 'is-selected' : ''}" data-piste="${index}" aria-pressed="${this.selected === index}">
           <span class="ghud-badge badge-${p.badge}"></span>
           <span class="tm-name">${escapeHtml(p.name)}</span>
           <span class="tm-meta">${p.lengthKm.toFixed(1)} km · ${Math.round(p.avgDeg)}°</span>
-          <span class="tm-best">${p.best ? `${p.medal ? MEDAL[p.medal] + ' ' : ''}${p.best}` : '—'}</span>
-        </div>`,
+          <span class="tm-best">${p.best ? `${p.medal ? MEDAL[p.medal] + ' ' : ''}${p.best}` : 'Sem recorde'}</span>
+        </button>`,
       )
       .join('');
     const lifts = legend.lifts
       .map(
         (l) => `<div class="tm-row tm-lift">
-          <span class="tm-lift-icon">⛷</span>
+          <span class="tm-lift-icon">${icon('lift')}</span>
           <span class="tm-name">${escapeHtml(l.name)}</span>
           <span class="tm-meta">${Math.round(l.lengthM).toLocaleString('en-US')} m · ~${l.rideMin.toFixed(1)} min</span>
         </div>`,
@@ -126,9 +159,29 @@ export class TrailMapOverlay {
       <div class="tm-sub">PINEPEAK MOUNTAIN RESORT</div>
       <div class="tm-section">Pistas · melhor tempo</div>
       ${rows}
+      <div class="tm-selection" aria-live="polite">${this.selected >= 0 && legend.pistes[this.selected] ? `<strong>${escapeHtml(legend.pistes[this.selected]!.name)}</strong><p>${escapeHtml(legend.pistes[this.selected]!.access ?? '')}</p><p>${escapeHtml(legend.pistes[this.selected]!.targets ?? '')}</p>` : 'Escolha uma pista para ver os alvos e o lift mais próximo.'}</div>
       <div class="tm-section">Teleféricos</div>
       ${lifts}
-      <div class="tm-foot">Pontos <strong>${legend.score.toLocaleString('en-US')}</strong> · ${legend.flakes}</div>
+      <div class="tm-foot">Pontos <strong>${legend.score.toLocaleString('en-US')}</strong> · ${icon('flake')} ${escapeHtml(legend.flakes.replace('❄ ', ''))}</div>
       <div class="tm-hint">M ou Esc para fechar</div>`;
+    this.legendEl.querySelectorAll<HTMLButtonElement>('[data-piste]').forEach((button) =>
+      button.addEventListener('click', () => {
+        this.selected = Number(button.dataset.piste);
+        this.renderLegend();
+        this.legendEl.querySelector<HTMLButtonElement>(`[data-piste="${this.selected}"]`)?.focus();
+        const start = legend.pistes[this.selected]?.start;
+        if (start && this.source) {
+          const pixel = this.source.toPixel(start.x, start.z);
+          const marker =
+            this.mapBox.querySelector<HTMLElement>('.trailmap-destination') ??
+            document.createElement('div');
+          marker.className = 'trailmap-destination';
+          marker.setAttribute('aria-label', 'Largada selecionada');
+          marker.style.left = `${(pixel.x / this.source.canvas.width) * 100}%`;
+          marker.style.top = `${(pixel.y / this.source.canvas.height) * 100}%`;
+          this.mapBox.append(marker);
+        }
+      }),
+    );
   }
 }

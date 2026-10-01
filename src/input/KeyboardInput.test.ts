@@ -149,3 +149,18 @@ describe('KeyboardInput — rampa analógica (ataque/release)', () => {
     expect(input.sample(1 / 60).moveRight).toBe(0);
   });
 });
+
+describe('KeyboardInput — menu boundaries', () => {
+  it('drops held keys, latched jumps and smoothed movement when pausing', () => {
+    const { input, target } = makeInput();
+    target.press('KeyD');
+    input.sample(1);
+    target.press('Space');
+    input.reset();
+    const resumed = input.sample();
+    expect(resumed.moveRight).toBe(0);
+    expect(resumed.jump).toBe(false);
+    target.press('KeyD');
+    expect(input.sample(1).moveRight).toBe(1);
+  });
+});

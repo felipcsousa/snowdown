@@ -1,3 +1,5 @@
+import { MaterialAudio } from './MaterialAudio';
+import type { Preferences } from '../ui/preferences';
 import {
   rideAudioMix,
   type RideAudioInput,
@@ -38,6 +40,9 @@ interface AudioGraph {
   master: GainNode;
   duck: GainNode;
   fx: GainNode;
+  world: GainNode;
+  ride: GainNode;
+  ui: GainNode;
   carve: Voice;
   iceRing: Voice;
   edgePan: StereoPannerNode;
@@ -68,6 +73,78 @@ const T_WORLD = 0.6;
 
 export class RideAudio {
   private graph: AudioGraph | null = null;
+  private materials: MaterialAudio | null = null;
+  private volumes = { master: 0.8, effects: 0.85, ambience: 0.65, ui: 0.55 };
+  private paused = false;
+  private lastCueAt = new Map<string, number>();
+  private cueVoices = 0;
+
+  setPreferences(p: Preferences): void {
+    this.volumes = p;
+    this.applyVolumes();
+  }
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+    this.applyVolumes();
+  }
+  private applyVolumes(): void {
+    const g = this.graph;
+    if (!g) return;
+    const now = g.ctx.currentTime;
+    g.master.gain.setTargetAtTime(this.volumes.master, now, 0.04);
+    g.fx.gain.setTargetAtTime(this.paused ? 0 : this.volumes.effects, now, 0.05);
+    g.ride.gain.setTargetAtTime(this.paused ? 0 : this.volumes.effects, now, 0.08);
+    g.world.gain.setTargetAtTime(this.volumes.ambience * (this.paused ? 0.2 : 1), now, 0.1);
+    g.ui.gain.setTargetAtTime(this.volumes.ui, now, 0.03);
+  }
+  suspend(): void {
+    if (this.graph) void this.graph.ctx.suspend().catch(() => {});
+  }
+  cue(
+    name: 'focus' | 'confirm' | 'back' | 'pickup' | 'trick' | 'medal' | 'record' | 'start' | 'fail',
+  ): void {
+    const g = this.graph;
+    if (!g || g.ctx.state !== 'running' || this.cueVoices > 12) return;
+    const now = g.ctx.currentTime;
+    const cooldown = name === 'focus' ? 0.07 : name === 'pickup' ? 0.12 : 0.3;
+    if (now - (this.lastCueAt.get(name) ?? -10) < cooldown) return;
+    this.lastCueAt.set(name, now);
+    const notes: Record<typeof name, number[]> = {
+      focus: [520],
+      confirm: [440, 660],
+      back: [440, 330],
+      pickup: [880, 1175],
+      trick: [587, 880],
+      medal: [440, 554, 660, 880],
+      record: [523, 659, 784, 1046],
+      start: [330, 440, 660],
+      fail: [180, 140],
+    };
+    const celebratory = name === 'medal' || name === 'record';
+    if (celebratory) this.duckFor(g, now, 0.55, 0.4);
+    notes[name].forEach((hz, i) => {
+      const oscillator = g.ctx.createOscillator();
+      const envelope = g.ctx.createGain();
+      const at = now + i * (celebratory ? 0.1 : 0.045);
+      const duration = name === 'focus' ? 0.055 : celebratory ? 0.45 : 0.16;
+      oscillator.type = name === 'fail' ? 'triangle' : 'sine';
+      oscillator.frequency.setValueAtTime(hz, at);
+      oscillator.frequency.exponentialRampToValueAtTime(hz * 0.99, at + duration);
+      envelope.gain.setValueAtTime(0, at);
+      envelope.gain.linearRampToValueAtTime(name === 'focus' ? 0.035 : 0.12, at + 0.006);
+      envelope.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+      oscillator.connect(envelope).connect(g.ui);
+      this.cueVoices++;
+      oscillator.onended = () => {
+        oscillator.disconnect();
+        envelope.disconnect();
+        this.cueVoices--;
+      };
+      oscillator.start(at);
+      oscillator.stop(at + duration + 0.02);
+    });
+  }
+
   private surface: SurfaceMix = { powder: 0, packed: 1, ice: 0 };
   private stepPhase = 0;
   private towerNear = false;
@@ -77,13 +154,16 @@ export class RideAudio {
   /** Must be called from a user-gesture path (mode selection). */
   ensureStarted(): void {
     if (this.graph) {
-      void this.graph.ctx.resume();
+      if (this.graph.ctx.state !== 'running') void this.graph.ctx.resume().catch(() => {});
       return;
     }
     const Ctor = window.AudioContext;
     if (!Ctor) return; // no WebAudio: stay silent, everything else keeps working
     try {
       this.graph = buildGraph(new Ctor());
+      this.materials = new MaterialAudio(this.graph.ctx, this.graph.ride, this.graph.fx);
+      this.applyVolumes();
+      void this.graph.ctx.resume().catch(() => {});
     } catch {
       this.graph = null; // audio unavailable: feature degrades to off
     }
@@ -97,7 +177,8 @@ export class RideAudio {
     const g = this.graph;
     if (!g) return;
     const now = g.ctx.currentTime;
-    g.master.gain.setTargetAtTime(enabled ? 0.9 : 0, now, 0.1);
+    g.ride.gain.setTargetAtTime(enabled && !this.paused ? this.volumes.effects : 0, now, 0.1);
+    this.materials?.update(input, enabled && !this.paused);
     this.surface = input.surface;
     const m = rideAudioMix(input);
     this.last = m;
@@ -185,6 +266,7 @@ export class RideAudio {
     const g = this.graph;
     if (!enabled || !g) return;
     const s = Math.min(1, Math.max(0, strength01));
+    this.materials?.landing(s);
     const now = g.ctx.currentTime;
     const { powder, ice } = this.surface;
     if (sketchy) {
@@ -482,7 +564,9 @@ export class RideAudio {
   }
 
   dispose(): void {
-    void this.graph?.ctx.close();
+    this.materials?.dispose();
+    this.materials = null;
+    void this.graph?.ctx.close().catch(() => {});
     this.graph = null;
   }
 }
@@ -539,7 +623,11 @@ function buildGraph(ctx: AudioContext): AudioGraph {
   master.gain.value = 0.9;
   master.connect(comp);
   const duck = ctx.createGain();
-  duck.connect(master);
+  const ride = ctx.createGain();
+  ride.connect(master);
+  const ui = ctx.createGain();
+  ui.connect(master);
+  duck.connect(ride);
   const fx = ctx.createGain();
   fx.connect(master);
   const world = ctx.createGain();
@@ -651,6 +739,9 @@ function buildGraph(ctx: AudioContext): AudioGraph {
     master,
     duck,
     fx,
+    world,
+    ride,
+    ui,
     carve,
     iceRing,
     edgePan,

@@ -31,6 +31,7 @@ export class RapierPhysicsAdapter implements PhysicsWorld {
   private world: RAPIER.World | null = null;
   private readonly bodies = new Map<BodyHandle, InternalBody>();
   private nextHandle = 1;
+  private readonly groundColliders = new Set<number>();
 
   constructor(private readonly gravity: Vec3) {}
 
@@ -183,13 +184,20 @@ export class RapierPhysicsAdapter implements PhysicsWorld {
     colliderDesc.setFriction(0).setRestitution(0);
     const collider = world.createCollider(colliderDesc, body);
 
+    if (desc.querySurface !== 'obstacle') this.groundColliders.add(collider.handle);
     const handle = this.nextHandle;
     this.nextHandle += 1;
     this.bodies.set(handle, { body, collider });
     return handle;
   }
 
-  raycast(origin: Vec3, dir: Vec3, maxDist: number, exclude?: BodyHandle): RayHit | null {
+  raycast(
+    origin: Vec3,
+    dir: Vec3,
+    maxDist: number,
+    exclude?: BodyHandle,
+    surface?: 'ground',
+  ): RayHit | null {
     const world = this.assertWorld();
     const ray = new RAPIER.Ray(origin, dir);
     const excluded = exclude !== undefined ? this.bodies.get(exclude)?.collider : undefined;
@@ -201,7 +209,7 @@ export class RapierPhysicsAdapter implements PhysicsWorld {
       undefined,
       excluded,
       undefined,
-      undefined,
+      surface === 'ground' ? (collider) => this.groundColliders.has(collider.handle) : undefined,
     );
     if (!hit) return null;
     return {
@@ -214,5 +222,6 @@ export class RapierPhysicsAdapter implements PhysicsWorld {
     this.world?.free();
     this.world = null;
     this.bodies.clear();
+    this.groundColliders.clear();
   }
 }

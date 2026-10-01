@@ -29,7 +29,7 @@ export async function hitJump(
   lipSpeed: number;
   launchVy: number;
 }> {
-  const { mountain, obstacles } = world();
+  const { mountain, obstacles, rideable } = world();
   const physics = new RapierPhysicsAdapter(GRAVITY);
   await physics.init();
   try {
@@ -40,7 +40,7 @@ export async function hitJump(
     // Start moving ALONG the slope (a horizontal launch would leave the snow).
     const fall =
       mountain.terrain.heightAt(sx + k.dirX, sz + k.dirZ) - mountain.terrain.heightAt(sx, sz);
-    const setup = createPinePeakWorld(mountain, obstacles);
+    const setup = createPinePeakWorld(mountain, obstacles, rideable);
     const speed = opts.speedMs ?? DESIGN_MS[k.size];
     const sim = new Simulation({
       physics,

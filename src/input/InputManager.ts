@@ -82,6 +82,15 @@ export class InputManager {
     return snapshot;
   }
 
+  reset(): void {
+    this.previousJump = this.previousSkate = this.previousInteract = false;
+    this.previousLiftSpeed = this.previousLiftSkip = false;
+    this.owner = null;
+    this.ownerIdleSec = 0;
+    for (const key of SMOOTHED_FIELDS) this.smooth[key] = 0;
+    for (const source of this.sources) source.reset?.();
+  }
+
   dispose(): void {
     for (const source of this.sources) source.dispose?.();
     this.sources.length = 0;

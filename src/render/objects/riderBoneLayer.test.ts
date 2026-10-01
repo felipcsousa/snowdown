@@ -76,3 +76,53 @@ describe('RiderBoneLayer contacts', () => {
     });
   });
 });
+
+it('does not accumulate procedural rotations over constant cached clip tracks', () => {
+  const { root, nodes, layer } = rig();
+  const mixer = new THREE.AnimationMixer(root);
+  const tracks = Array.from(nodes.values()).flatMap((bone) => [
+    new THREE.QuaternionKeyframeTrack(`${bone.name}.quaternion`, [0, 1], [0, 0, 0, 1, 0, 0, 0, 1]),
+    new THREE.VectorKeyframeTrack(
+      `${bone.name}.position`,
+      [0, 1],
+      [...bone.position.toArray(), ...bone.position.toArray()],
+    ),
+  ]);
+  mixer.clipAction(new THREE.AnimationClip('constant-tuck', 1, tracks)).play();
+  const pose = {
+    weight: 1,
+    compressM: 0.15,
+    hipNoseM: 0.03,
+    hipToeM: 0.04,
+    fold: 0.45,
+    twist: 0.12,
+    bend: 0.05,
+    headRoll: 0.03,
+    headYaw: 0.2,
+    headNod: 0.05,
+    armFront: 0.1,
+    armRear: 0.1,
+    armSwing: 0.1,
+    boardFlexM: 0,
+    boardFlexBias: 0,
+    boardTwist: 0,
+  };
+  mixer.update(1 / 60);
+  layer.apply(pose, 1, 1);
+  const expected = Array.from(nodes.values()).map((bone) => ({
+    position: bone.position.clone(),
+    quaternion: bone.quaternion.clone(),
+  }));
+  for (let frame = 0; frame < 600; frame++) {
+    layer.restore();
+    mixer.update(1 / 60);
+    layer.apply(pose, 1, 1);
+  }
+  Array.from(nodes.values()).forEach((bone, i) => {
+    expect(bone.position.distanceTo(expected[i]!.position)).toBeLessThan(1e-6);
+    expect(bone.quaternion.angleTo(expected[i]!.quaternion)).toBeLessThan(1e-6);
+  });
+  layer.restore();
+  mixer.update(1 / 60);
+  expect(nodes.get('Spine01')!.quaternion.angleTo(new THREE.Quaternion())).toBeLessThan(1e-6);
+});

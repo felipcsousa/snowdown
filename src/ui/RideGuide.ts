@@ -1,0 +1,60 @@
+import type { InputSnapshot } from '../simulation/state/InputSnapshot';
+
+/** First-ride hints advance from actual input, and never compete with a contextual prompt. */
+export class RideGuide {
+  private root = document.createElement('div');
+  private stage = 0;
+  private age = 0;
+  private finished = false;
+  constructor(parent: HTMLElement) {
+    try {
+      this.finished = localStorage.getItem('pinepeak.guide') === 'done';
+    } catch {
+      /* session only */
+    }
+    this.root.className = 'ride-guide';
+    this.root.hidden = true;
+    parent.append(this.root);
+  }
+  update(input: InputSnapshot, dt: number, contextualPrompt: boolean): void {
+    if (this.finished) return;
+    this.age += Math.min(dt, 0.1);
+    const completed =
+      this.stage === 0
+        ? Math.abs(input.moveRight) > 0.2
+        : this.stage === 1
+          ? input.jumpPressed
+          : this.age > 6;
+    if (completed || this.age > 12) {
+      this.stage++;
+      this.age = 0;
+      this.root.hidden = true;
+      if (this.stage > 2) {
+        this.finished = true;
+        try {
+          localStorage.setItem('pinepeak.guide', 'done');
+        } catch {
+          /* session only */
+        }
+        return;
+      }
+    }
+    const pad = document.body.dataset.inputDevice === 'gamepad';
+    const messages = pad
+      ? [
+          'Use o stick esquerdo para fazer curvas',
+          'A para saltar · stick para girar no ar',
+          'Menu para pausar · encontre pistas e lifts no mapa',
+        ]
+      : [
+          'A / D para fazer curvas',
+          'Espaço para saltar · A / D para girar no ar',
+          'M abre o mapa · Esc pausa a descida',
+        ];
+    this.root.textContent = messages[this.stage]!;
+    this.root.hidden = contextualPrompt || this.age < 1.5;
+  }
+  dispose(): void {
+    this.root.remove();
+  }
+}

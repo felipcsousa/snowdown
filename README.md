@@ -11,9 +11,10 @@ npm ci
 npm run dev
 ```
 
-Abra o endereço mostrado pelo Vite. Escolha **Simple** (`1`) ou **Pro** (`2`)
-no menu. O seletor Regular/Goofy define o pé da frente; `G` alterna a escolha
-no menu. `#simple` e `#pro` iniciam diretamente no modo correspondente.
+Abra o endereço mostrado pelo Vite. Escolha **Jogar**, selecione **Assistido**
+ou **Pro** e escolha Regular/Goofy para definir o pé da frente.
+Os menus aceitam teclado e gamepad. **Esc** ou **Menu** abre a pausa, com
+mapa, última descida, controles e configurações persistidas de áudio e HUD. `#simple` e `#pro` iniciam diretamente no modo correspondente.
 
 | Ação                                      | Teclado       |
 | ----------------------------------------- | ------------- |

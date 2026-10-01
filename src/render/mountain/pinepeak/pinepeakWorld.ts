@@ -104,6 +104,7 @@ export interface PinePeakScenery {
   /** Chalet specs + their collider boxes (computed once, shared by both). */
   village: VillageBuilding[];
   obstacles: TrimeshDesc;
+  rideable: TrimeshDesc;
 }
 
 /** Buildings never stand on (or within 10 m of) a groomed piste. */
@@ -193,8 +194,9 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
   // Station piers, raised volume and cabin (placement shared with the visuals).
   addStationColliders(builder, mountain.definition.lifts, CABLE_GAP_M);
   const kickers = kickerColliders(mountain.kickers, mountain.terrain.heightAt);
-  builder.addTrimesh(kickers);
-  builder.addTrimesh(jibColliders(mountain.jibs, mountain.terrain.heightAt));
+  const park = new ObstacleColliderBuilder();
+  park.addTrimesh(kickers);
+  park.addTrimesh(jibColliders(mountain.jibs, mountain.terrain.heightAt));
   builder.addTrimesh(netColliders(mountain.nets, mountain.terrain.heightAt));
   // Snowboard racks are solid: the same spots the visuals bake (see
   // pinepeakBoardRacks.ts), seated the same way.
@@ -252,6 +254,7 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
     beacons,
     berms: enclosure.berms,
     obstacles: builder.build(),
+    rideable: { ...park.build(), querySurface: 'ground' },
   };
 }
 

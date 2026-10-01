@@ -653,7 +653,7 @@ def clip_stand(t):
         hip=(0.014 * wave(t, 1), 0.0, 0.004 * wave(t, 2)),
         hipR=(0.0, 0.05 * wave(t, 1), 0.0),
         spine=(0.02 * wave(t, 2, 0.2), -0.03 * wave(t, 1), 0.08 * wave(t, 1, 0.3)),
-        head=(0.05 * wave(t, 2, 0.1), 0.0, 0.55 * wave(t, 1, 0.15)),
+        head=(0.05 * wave(t, 2, 0.1), 0.0, 0.30 * wave(t, 1, 0.15)),
         armL=(0.04 * wave(t, 1), 0.08 * wave(t, 1, 0.5), 0.0),
         armR=(0.04 * wave(t, 1, 0.5), 0.08 * wave(t, 1), 0.0),
     )
@@ -765,11 +765,11 @@ def clip_walk_carry(t):
     p["footL"] = feet["L"]
     p["footR"] = feet["R"]
     # hips: bob twice per cycle, sway over the stance foot, slight yaw
-    p["hip"] = (0.018 * math.sin(2 * math.pi * t), -0.008, -0.018 - 0.010 * math.cos(4 * math.pi * t))
+    p["hip"] = (0.018 * math.sin(2 * math.pi * t), -0.008, -0.018 - 0.007 * math.cos(4 * math.pi * t))
     p["hipR"] = (0.0, 0.0, 0.075 * math.sin(2 * math.pi * t))
     p["spine"] = (0.08, 0.0, -0.06 * math.sin(2 * math.pi * t))
     # free (left) arm swings against the left leg; head steady, looking ahead
-    p["armL"] = (1.20, 0.35 * math.sin(2 * math.pi * t + math.pi), 0.0)
+    p["armL"] = (1.20, 0.25 * math.sin(2 * math.pi * t + math.pi), 0.0)
     p["elbowL"] = 0.35 + 0.15 * max(0.0, math.sin(2 * math.pi * t + math.pi))
     p["head"] = (0.05, 0.0, 0.04 * math.sin(2 * math.pi * t))
     p["kneeL"] = (0.0, -0.1, 0.0)
@@ -782,7 +782,7 @@ def clip_stand_carry(t):
         CARRY_BASE,
         hip=(0.008 * wave(t, 1), 0.0, 0.004 * wave(t, 2)),
         spine=(0.02 * wave(t, 2, 0.2), 0.0, 0.06 * wave(t, 1, 0.3)),
-        head=(0.04 * wave(t, 2, 0.1), 0.0, 0.45 * wave(t, 1, 0.15)),
+        head=(0.04 * wave(t, 2, 0.1), 0.0, 0.26 * wave(t, 1, 0.15)),
         armL=(0.04 * wave(t, 1), 0.08 * wave(t, 1, 0.5), 0.0),
     )
 
@@ -792,8 +792,8 @@ def clip_seated(t):
         SEATED,
         footL=(0.0, 0.03 * wave(t), 0.01 * wave(t)),
         footR=(0.0, 0.03 * wave(t, 1, 0.5), 0.01 * wave(t, 1, 0.5)),
-        head=(0.05 * wave(t, 1, 0.2), 0.0, 0.35 * wave(t, 0.5)),
-        spine=(0.0, 0.0, 0.06 * wave(t, 0.5, 0.1)),
+        head=(0.05 * wave(t, 1, 0.2), 0.0, 0.18 * wave(t, 1)),
+        spine=(0.0, 0.0, 0.035 * wave(t, 1, 0.1)),
     )
 
 

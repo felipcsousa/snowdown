@@ -99,6 +99,12 @@ export class KeyboardInput implements InputSource {
     return actions;
   }
 
+  reset(): void {
+    this.pressed.clear();
+    this.latched.clear();
+    for (const key of RAMP_FIELDS) this.ramp[key] = 0;
+  }
+
   dispose(): void {
     this.target.removeEventListener('keydown', this.onKeyDown);
     this.target.removeEventListener('keyup', this.onKeyUp);

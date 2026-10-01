@@ -21,11 +21,13 @@ import { LiftPath } from '../src/simulation/mountain/LiftPath';
  * exit ON the snow and ride away downhill — for every lift.
  */
 
-let cached: { mountain: PinePeakMountain; obstacles: TrimeshDesc } | null = null;
-function world(): { mountain: PinePeakMountain; obstacles: TrimeshDesc } {
+let cached: { mountain: PinePeakMountain; obstacles: TrimeshDesc; rideable: TrimeshDesc } | null =
+  null;
+function world(): { mountain: PinePeakMountain; obstacles: TrimeshDesc; rideable: TrimeshDesc } {
   if (!cached) {
     const mountain = buildPinePeakMountain();
-    cached = { mountain, obstacles: placePinePeakScenery(mountain).obstacles };
+    const scenery = placePinePeakScenery(mountain);
+    cached = { mountain, obstacles: scenery.obstacles, rideable: scenery.rideable };
   }
   return cached;
 }
@@ -33,7 +35,7 @@ function world(): { mountain: PinePeakMountain; obstacles: TrimeshDesc } {
 describe('PinePeak chairlifts', () => {
   for (const liftId of ['summit-express', 'pine-lift', 'ridge-lift']) {
     it(`${liftId}: board → ride → disembark → ride away`, { timeout: 120_000 }, async () => {
-      const { mountain, obstacles } = world();
+      const { mountain, obstacles, rideable } = world();
       const def = mountain.definition;
       const lift = def.lifts.find((l) => l.id === liftId)!;
       const zone = regionById(def, lift.boardingRegionId)!;
@@ -41,7 +43,7 @@ describe('PinePeak chairlifts', () => {
       const physics = new RapierPhysicsAdapter(GRAVITY);
       await physics.init();
       try {
-        const setup = createPinePeakWorld(mountain, obstacles);
+        const setup = createPinePeakWorld(mountain, obstacles, rideable);
         const start = {
           x: zone.position.x,
           y: mountain.terrain.heightAt(zone.position.x, zone.position.z) + 1,

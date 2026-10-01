@@ -55,6 +55,8 @@ export function buildGameHudModel(ctx: GameHudContext): GameHudModel {
 
   return {
     speedKmh: speed * 3.6,
+    condition: p.condition,
+    onFoot: p.onFoot,
     score: ctx.score,
     combo: ctx.combo,
     tokensGot: ctx.tokensGot,

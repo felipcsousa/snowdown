@@ -1,3 +1,5 @@
+import { PreferenceStore } from '../ui/preferences';
+import { PresentationMenu } from '../ui/PresentationMenu';
 import { GamepadInput } from '../input/GamepadInput';
 import { SKATE_PULSE_DECAY } from '../render/objects/riderAnimation';
 import { InputManager } from '../input/InputManager';
@@ -135,6 +137,55 @@ export class GameApp {
   private renderer: Renderer | null = null;
   private controlMode: ControlMode = 'simple';
   private readonly audio = new RideAudio();
+  private readonly preferences = new PreferenceStore();
+  private presentationMenu: PresentationMenu | null = null;
+  private paused = false;
+  private menuPadHeld = false;
+  private inputBlockedUntilRelease = false;
+  private readonly onPresentationKey = (e: KeyboardEvent): void => {
+    document.body.dataset.inputDevice = 'keyboard';
+    if (!this.simulation || e.repeat) return;
+    this.audio.ensureStarted();
+    if (e.code === 'Escape' && !this.game?.mapOpen && !this.presentationMenu?.visible) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      this.openPause();
+    } else if (this.presentationMenu?.visible || this.game?.mapOpen) {
+      // Menu-owned shortcuts must not reach gameplay or developer controls.
+      if (
+        e.code !== 'Escape' &&
+        e.code !== 'KeyM' &&
+        e.code !== 'Tab' &&
+        !e.code.startsWith('Arrow') &&
+        e.code !== 'Enter' &&
+        e.code !== 'Space'
+      )
+        e.stopImmediatePropagation();
+    }
+  };
+  private openPause(): void {
+    this.resultOverlay?.hide();
+    this.game?.closeMap();
+    this.setPaused(true);
+    this.presentationMenu?.show();
+  }
+  private setPaused(paused: boolean): void {
+    this.paused = paused;
+    this.clock.reset();
+    this.input?.reset();
+    this.audio.setPaused(paused);
+    this.inputBlockedUntilRelease = true;
+    document.body.classList.toggle('game-paused', paused);
+  }
+  private resume(): void {
+    this.resultOverlay?.hide();
+    this.presentationMenu?.hide();
+    this.game?.closeMap();
+    this.setPaused(false);
+    this.audio.ensureStarted();
+    this.audio.cue('back');
+  }
+
   private readonly edgeChanges = new EdgeChangeDetector();
   /** Base areas the crowd murmur comes from (lift boarding, run finishes). */
   private crowdSpots: CrowdSpot[] = [];
@@ -202,7 +253,11 @@ export class GameApp {
     // not burst-step through the past. maxSubSteps=5 already caps overload
     // throughput at 5×60 Hz = 300 ticks/s (sim slows instead of catching up),
     // but a focus gap should not spend that budget replaying hidden time.
-    if (document.hidden) this.clock.reset();
+    if (document.hidden) {
+      this.clock.reset();
+      this.audio.suspend();
+      if (this.simulation) this.openPause();
+    }
   };
 
   constructor(private readonly container: HTMLElement) {
@@ -214,6 +269,8 @@ export class GameApp {
       : null;
     this.debugControls.onExportTelemetry = () => downloadTelemetryJson(this.recorder);
     window.addEventListener('keydown', this.onRestartKey);
+    window.addEventListener('keydown', this.onPresentationKey, true);
+    this.audio.setPreferences(this.preferences.value);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
   }
 
@@ -226,21 +283,51 @@ export class GameApp {
     void this.pinepeakLibraryOnce().catch((error: unknown) => {
       console.warn('GameApp: pinepeak library warm-up falhou (tenta de novo no Play)', error);
     });
-    this.modeMenu = new ModeMenu(this.container, (mode) => void this.beginRun(mode));
+    this.modeMenu = new ModeMenu(
+      this.container,
+      (mode) => void this.beginRun(mode),
+      this.preferences,
+      (name) => {
+        this.audio.ensureStarted();
+        this.audio.setPreferences(this.preferences.value);
+        this.audio.cue(name);
+      },
+    );
   }
 
   async beginRun(mode: ControlMode): Promise<void> {
     if (this.runStarted) return;
     this.runStarted = true;
+    this.audio.ensureStarted();
+    this.audio.setPreferences(this.preferences.value);
     try {
       await this.start(mode);
       // The title screen covers the world bake; it fades once we can ride.
       this.modeMenu?.dispose();
       this.modeMenu = null;
     } catch (error) {
-      document.title =
-        'STG-ERR: ' + String((error && (error as Error).message) || error).slice(0, 120);
-      throw error;
+      console.error('PinePeak: falha ao preparar a montanha', error);
+      this.runStarted = false;
+      cancelAnimationFrame(this.rafHandle);
+      this.presentationMenu?.dispose();
+      this.presentationMenu = null;
+      this.resultOverlay?.dispose();
+      this.resultOverlay = null;
+      this.game?.dispose();
+      this.game = null;
+      this.input?.dispose();
+      this.input = null;
+      this.minimap?.dispose();
+      this.minimap = null;
+      this.speedLines?.dispose();
+      this.speedLines = null;
+      this.renderer?.dispose();
+      this.renderer = null;
+      this.physics?.dispose();
+      this.physics = null;
+      this.simulation = null;
+      this.modeMenu?.showError();
+      if (!this.modeMenu) throw error;
     }
   }
 
@@ -251,7 +338,31 @@ export class GameApp {
     this.physics = new RapierPhysicsAdapter(GRAVITY);
     this.renderer = new Renderer(this.container);
     this.renderer.setStance(loadStance());
-    this.resultOverlay = new ResultOverlay(this.container);
+    this.resultOverlay = new ResultOverlay(this.container, () => {
+      if (this.paused) this.resume();
+      else this.audio.cue('back');
+    });
+    this.presentationMenu = new PresentationMenu(this.container, this.preferences, {
+      resume: () => this.resume(),
+      map: () => {
+        this.presentationMenu?.hide();
+        this.game?.toggleMap();
+      },
+      result: () => {
+        this.presentationMenu?.hide();
+        this.resultOverlay?.showLast();
+      },
+      hasResult: () => this.resultOverlay?.hasLast ?? false,
+      title: () => {
+        location.hash = '';
+        location.reload();
+      },
+      changed: () => {
+        this.audio.setPreferences(this.preferences.value);
+        this.audio.cue('confirm');
+      },
+      cue: (name) => this.audio.cue(name),
+    });
 
     // Character GLB loads in parallel with the mountain bundle; the priority
     // chain keeps the primitive fallback rider on total failure (avatar
@@ -262,6 +373,7 @@ export class GameApp {
       library: this.pinepeakLibraryOnce(),
       baked: await this.pinepeakBakeOnce(),
     });
+    this.modeMenu?.setStage('Preparando os equipamentos…');
     const definition = bundle.definition;
 
     this.boardingZones = resolveBoardingZones(definition);
@@ -275,6 +387,11 @@ export class GameApp {
       stance: loadStance(),
       definition,
       content: bundle.game,
+      onMapChange: (open) => {
+        this.setPaused(open);
+        this.audio.cue(open ? 'confirm' : 'back');
+      },
+      onFeedback: (tone) => this.audio.cue(tone === 'info' ? 'start' : tone),
     });
     this.minimapPistes = definition.pistes.map((piste) => ({
       id: piste.id,
@@ -287,6 +404,7 @@ export class GameApp {
     }));
     stage('world-setup');
 
+    this.modeMenu?.setStage('Preparando a neve e as pistas…');
     await this.physics.init();
     stage('physics-init');
     this.simulation = new Simulation({
@@ -308,6 +426,16 @@ export class GameApp {
       const hit = this.physics?.raycast(origin, dir, maxDist, this.simulation?.playerBody);
       return hit ? hit.distance : null;
     });
+    this.renderer.setGroundClearanceProbe((origin, dir, maxDist) => {
+      const hit = this.physics?.raycast(
+        origin,
+        dir,
+        maxDist,
+        this.simulation?.playerBody,
+        'ground',
+      );
+      return hit ? hit.distance : null;
+    });
     stage('renderer-world');
     // Progressive: the ride starts on the primitive rider; the rigged GLB
     // swaps in whenever it lands (the crowd follows it).
@@ -315,6 +443,7 @@ export class GameApp {
       console.warn('GameApp: personagem não carregou; avatar primitivo mantido', error);
     });
     // Compile every material in parallel before the first frame (no hitch).
+    this.modeMenu?.setStage('Ajustando a luz da montanha…');
     await this.renderer.precompile();
     stage('character');
     this.speedLines = new SpeedLines(this.container);
@@ -377,6 +506,8 @@ export class GameApp {
     this.disposed = true;
     cancelAnimationFrame(this.rafHandle);
     window.removeEventListener('keydown', this.onRestartKey);
+    window.removeEventListener('keydown', this.onPresentationKey, true);
+    this.presentationMenu?.dispose();
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.modeMenu?.dispose();
     this.resultOverlay?.dispose();
@@ -398,6 +529,35 @@ export class GameApp {
     const frameDeltaSec = (nowMs - this.lastFrameMs) / 1000;
     this.lastFrameMs = nowMs;
     this.perf.beginFrame(nowMs);
+
+    const pad = [...navigator.getGamepads()].find((p) => p?.connected);
+    const menuPressed = pad?.buttons[9]?.pressed ?? false;
+    if (menuPressed && !this.menuPadHeld) {
+      if (this.paused) this.resume();
+      else this.openPause();
+    }
+    if (pad && (pad.buttons.some((b) => b.pressed) || pad.axes.some((a) => Math.abs(a) > 0.3)))
+      document.body.dataset.inputDevice = 'gamepad';
+    this.menuPadHeld = menuPressed;
+    if (this.paused || document.hidden) {
+      this.clock.reset();
+      this.input.reset();
+      this.perf.endFrame(frameDeltaSec * 1000);
+      return;
+    }
+    // Require release of gameplay buttons after dismissing a menu.
+    if (this.inputBlockedUntilRelease) {
+      const held =
+        pad?.buttons.some((b, i) => i !== 9 && b.pressed) ||
+        pad?.axes.some((a) => Math.abs(a) > 0.3);
+      if (held) {
+        this.input.reset();
+        this.clock.reset();
+        this.perf.endFrame(frameDeltaSec * 1000);
+        return;
+      }
+      this.inputBlockedUntilRelease = false;
+    }
 
     // --- Simulation (fixed timestep) ---
     const simStart = performance.now();
@@ -423,7 +583,9 @@ export class GameApp {
       const { runSystem, liftSystem } = mountain;
       for (const run of runSystem.completed) {
         this.session.recordRun(run);
-        this.resultOverlay?.show(run, this.game?.onRunFinished(run));
+        const result = this.game?.onRunFinished(run);
+        this.resultOverlay?.show(run, result);
+        this.audio.cue(result?.newRecord ? 'record' : result?.medal ? 'medal' : 'confirm');
       }
       runSystem.completed.length = 0;
       for (const ride of liftSystem.completedRides) {
@@ -482,15 +644,15 @@ export class GameApp {
     const player = this.simulation.state.player;
     const speedKmh = Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z) * 3.6;
     const impact = detectImpact(this.simulation.previousState.player, player);
-    // F-key "wind" toggle is the audio switch (all layers).
-    const audioOn = this.debugControls.feedback.wind;
+    // Player audio preferences are independent of developer wind controls.
+    const audioOn = true;
     if (impact) {
       // ONE dispatch per effect: addImpact drives the shake, addLandingDip the
       // dip — the old double addImpact double-counted both channels.
-      if (this.debugControls.feedback.shake) {
+      if (this.debugControls.feedback.shake && !this.preferences.value.reducedMotion) {
         this.renderer.addImpact(impact.verticalSpeedMs);
       }
-      if (this.debugControls.feedback.landingImpulse) {
+      if (this.debugControls.feedback.landingImpulse && !this.preferences.value.reducedMotion) {
         this.renderer.addLandingDip(impact.verticalSpeedMs);
       }
       this.audio.landing(
@@ -501,7 +663,11 @@ export class GameApp {
       rumble(Math.min(1, impact.verticalSpeedMs / 10), 120);
     }
     this.updateAudio(audioOn, frameDeltaSec);
-    this.speedLines?.update(this.debugControls.feedback.speedLines, speedKmh, frameDeltaSec);
+    this.speedLines?.update(
+      this.debugControls.feedback.speedLines && !this.preferences.value.reducedMotion,
+      speedKmh,
+      frameDeltaSec,
+    );
 
     // --- Game layer (session/HUD/trail map) + technical UI ---
     this.game?.update(this.simulation, frameDeltaSec);
