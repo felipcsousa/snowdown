@@ -341,7 +341,15 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
   // reads the slope excess (stamped − natural) off these two grids. `live` is
   // the same buffer the stamps below mutate, so it always reflects the final
   // surface.
-  gullyGrids = { live: h, natural: h.slice(), cols, rows, cellSize, originX: CORE_BOUNDS.minX, originZ: CORE_BOUNDS.minZ };
+  gullyGrids = {
+    live: h,
+    natural: h.slice(),
+    cols,
+    rows,
+    cellSize,
+    originX: CORE_BOUNDS.minX,
+    originZ: CORE_BOUNDS.minZ,
+  };
 
   const sample = (x: number, z: number): number => terrainHeightAt(grid, x, z);
 
@@ -511,8 +519,7 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
         groomDirZ[k] = (b.z - a.z) / len;
         // Signed lateral offset from the corridor's centre line at the
         // winning sample — the stripe phase itself (see groomPhase).
-        groomPhase[k] =
-          ((cx - s.x) * (b.z - a.z) - (cz - s.z) * (b.x - a.x)) / len;
+        groomPhase[k] = ((cx - s.x) * (b.z - a.z) - (cz - s.z) * (b.x - a.x)) / len;
         if (corridor.pisteIndex >= 0 && g > 0.5) grid.groomed[k] = corridor.pisteIndex + 1;
       }
       const clear = 1 - smoothstep(corridor.halfWidth + 5, corridor.halfWidth + 12, d);
@@ -688,7 +695,13 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
         // Eased start (flat on the apron), then a steady grade.
         const drop = t < ease ? (slope * t * t) / (2 * ease) : slope * (t - ease / 2);
         h[k] = mix(h[k]!, rampY - drop, wgt);
-        groomTo(k, lateral * (1 - smoothstep(length * 0.7, length, t)), un.heading.x, un.heading.z, w);
+        groomTo(
+          k,
+          lateral * (1 - smoothstep(length * 0.7, length, t)),
+          un.heading.x,
+          un.heading.z,
+          w,
+        );
         clearing[k] = Math.max(clearing[k]!, lateral);
       },
     );
@@ -921,7 +934,6 @@ export function padGullyMask(x: number, z: number): number {
   const r = Math.round((z - originZ) / cellSize);
   if (c < 1 || r < 1 || c >= cols - 1 || r >= rows - 1) return 0;
   const excess =
-    slopeDegAt(live, cols, rows, cellSize, c, r) -
-    slopeDegAt(natural, cols, rows, cellSize, c, r);
+    slopeDegAt(live, cols, rows, cellSize, c, r) - slopeDegAt(natural, cols, rows, cellSize, c, r);
   return smoothstep(4, 10, excess);
 }

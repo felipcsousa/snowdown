@@ -1,3 +1,4 @@
+import { Box3, Vector3 } from 'three';
 import { expect, it } from 'vitest';
 import { ObstacleColliderBuilder } from './pinepeakColliders';
 import { addLanguageColliders } from './pinepeakLanguageColliders';
@@ -14,8 +15,12 @@ it('keeps ground-level gate passages open while adding solid uprights and cabins
   expect(low.every(([x, z]) => Math.hypot(x! - 10, z! - 20) > 4.6)).toBe(true);
   const plan: PropPlacement[] = [{ kind: 'timingHut', x: 5, z: 8, yaw: 0 }];
   const cabins = buildTimingCabins(plan, () => 100);
-  expect(cabins.group.children[0]!.position.y).toBe(100);
-  expect(cabins.group.children[0]!.children.length).toBeGreaterThan(25);
+  // Baked: one mesh per material, standing on the ground at the hut's spot.
+  expect(cabins.group.children.length).toBeLessThanOrEqual(5);
+  const bounds = new Box3().setFromObject(cabins.group);
+  expect(bounds.min.y).toBeCloseTo(100, 1);
+  expect(bounds.getCenter(new Vector3()).x).toBeCloseTo(5, 0);
+  expect(bounds.getCenter(new Vector3()).z).toBeCloseTo(8, 0);
   const hut = new ObstacleColliderBuilder();
   addLanguageColliders(hut, plan, () => 100);
   expect(hut.build().indices.length).toBe(36);

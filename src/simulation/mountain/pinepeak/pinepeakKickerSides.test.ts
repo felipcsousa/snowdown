@@ -14,13 +14,21 @@ const mountain = buildPinePeakMountain();
 const kickers = mountain.definition.kickers!;
 const heightAt = mountain.terrain.heightAt;
 
-const acrossOf = (k: { origin: { x: number; z: number }; dirX: number; dirZ: number }, x: number, z: number): number =>
-  -(x - k.origin.x) * k.dirZ + (z - k.origin.z) * k.dirX;
-const travelOf = (k: { origin: { x: number; z: number }; dirX: number; dirZ: number }, x: number, z: number): number =>
-  (x - k.origin.x) * k.dirX + (z - k.origin.z) * k.dirZ;
+const acrossOf = (
+  k: { origin: { x: number; z: number }; dirX: number; dirZ: number },
+  x: number,
+  z: number,
+): number => -(x - k.origin.x) * k.dirZ + (z - k.origin.z) * k.dirX;
+const travelOf = (
+  k: { origin: { x: number; z: number }; dirX: number; dirZ: number },
+  x: number,
+  z: number,
+): number => (x - k.origin.x) * k.dirX + (z - k.origin.z) * k.dirZ;
 /** The landing flares a little wider than the ramp (mesh invariant since 358541c). */
-const flareOf = (k: { length: number; deckLength: number; landingLength: number }, t: number): number =>
-  t > k.length ? 1 + 0.15 * Math.min(1, (t - k.length) / jumpTailM(k)) : 1;
+const flareOf = (
+  k: { length: number; deckLength: number; landingLength: number },
+  t: number,
+): number => (t > k.length ? 1 + 0.15 * Math.min(1, (t - k.length) / jumpTailM(k)) : 1);
 
 describe('kicker banks sit on the snow and wind front-facing (08c)', () => {
   it('every bank triangle faces up and away from the jump axis (FrontSide-safe)', () => {
@@ -30,9 +38,21 @@ describe('kicker banks sit on the snow and wind front-facing (08c)', () => {
         const a = indices[ti]! * 3;
         const b = indices[ti + 1]! * 3;
         const c = indices[ti + 2]! * 3;
-        const u = [positions[b]! - positions[a]!, positions[b + 1]! - positions[a + 1]!, positions[b + 2]! - positions[a + 2]!];
-        const w = [positions[c]! - positions[a]!, positions[c + 1]! - positions[a + 1]!, positions[c + 2]! - positions[a + 2]!];
-        const n = [u[1]! * w[2]! - u[2]! * w[1]!, u[2]! * w[0]! - u[0]! * w[2]!, u[0]! * w[1]! - u[1]! * w[0]!];
+        const u = [
+          positions[b]! - positions[a]!,
+          positions[b + 1]! - positions[a + 1]!,
+          positions[b + 2]! - positions[a + 2]!,
+        ];
+        const w = [
+          positions[c]! - positions[a]!,
+          positions[c + 1]! - positions[a + 1]!,
+          positions[c + 2]! - positions[a + 2]!,
+        ];
+        const n = [
+          u[1]! * w[2]! - u[2]! * w[1]!,
+          u[2]! * w[0]! - u[0]! * w[2]!,
+          u[0]! * w[1]! - u[1]! * w[0]!,
+        ];
         // ny > 0: no back-facing bank under FrontSide (the 08b bug). Holds for
         // the toe too, even where it lies on laterally rising ground.
         expect(n[1], `${k.id} tri ${ti / 3} ny`).toBeGreaterThan(0);
@@ -109,8 +129,14 @@ describe('kicker banks sit on the snow and wind front-facing (08c)', () => {
         // Design band 35–55° (run = 0.85–0.96 × SHOULDER_RUN). Piste crossfall
         // modulates the apparent edge→seat angle a couple of degrees, so the
         // assert gives it that much slack on both ends.
-        expect(deg, `${k.id} station t=${t.toFixed(1)} side=${Math.sign(across)}`).toBeGreaterThanOrEqual(33);
-        expect(deg, `${k.id} station t=${t.toFixed(1)} side=${Math.sign(across)}`).toBeLessThanOrEqual(56);
+        expect(
+          deg,
+          `${k.id} station t=${t.toFixed(1)} side=${Math.sign(across)}`,
+        ).toBeGreaterThanOrEqual(33);
+        expect(
+          deg,
+          `${k.id} station t=${t.toFixed(1)} side=${Math.sign(across)}`,
+        ).toBeLessThanOrEqual(56);
       }
     }
   });
@@ -152,7 +178,14 @@ describe('kicker banks sit on the snow and wind front-facing (08c)', () => {
       });
       for (let r = 0; r < rows.length - 1; r++) {
         for (let c = 0; c < REF_COLS - 1; c++) {
-          indices.push(rows[r]![c]!, rows[r]![c + 1]!, rows[r + 1]![c]!, rows[r]![c + 1]!, rows[r + 1]![c + 1]!, rows[r + 1]![c]!);
+          indices.push(
+            rows[r]![c]!,
+            rows[r]![c + 1]!,
+            rows[r + 1]![c]!,
+            rows[r]![c + 1]!,
+            rows[r + 1]![c + 1]!,
+            rows[r + 1]![c]!,
+          );
         }
       }
       const mesh = kickerMesh(k, heightAt);

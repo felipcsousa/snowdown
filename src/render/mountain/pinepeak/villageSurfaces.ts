@@ -49,16 +49,23 @@ export function createSurfaceAtlas(): THREE.DataTexture {
         let tone = 1,
           height = 0.5;
         if (kind === 0) {
-          const warp = Math.sin(u * Math.PI * 2) * 0.09 + Math.sin(u * Math.PI * 6) * 0.018;
-          const grain = Math.sin((v * 12 + warp * 5) * Math.PI * 2);
-          const knot = Math.exp(-((u - 0.36) ** 2 * 140 + (v - 0.57) ** 2 * 230));
-          const rings = Math.sin(Math.hypot((u - 0.36) * 3, (v - 0.57) * 7) * 35);
-          const joint = (v * 6) % 1 < 0.022;
-          const weather = Math.sin(u * Math.PI * 4) * Math.sin(v * Math.PI * 2);
-          tone = joint
-            ? 0.68
-            : 0.86 + grain * 0.085 + fine * 0.045 - knot * (0.13 + rings * 0.07) + weather * 0.035;
-          height = joint ? 0.24 : 0.5 + grain * 0.1 - knot * 0.08;
+          // Sawn boards: six long courses per tile, each its own tone, with
+          // a straight fine grain running along the board. (The old tile
+          // warped one grain across the whole wall, which read as a smear
+          // rather than as timber; butt joints made it read as brickwork.)
+          const course = Math.floor(v * 6);
+          const within = (v * 6) % 1;
+          const board = noise(course * 7.3, 3.1);
+          const seam = within < 0.03 || within > 0.985;
+          const shift = (u + board * 0.73) % 1;
+          const streak = Math.sin(
+            (within * 9 + board * 6) * Math.PI * 2 + Math.sin(u * 6.283) * 0.35,
+          );
+          const knot = Math.exp(-((shift - 0.3) ** 2 * 900 + (within - 0.55) ** 2 * 40));
+          tone = seam
+            ? 0.74
+            : 0.86 + (board - 0.5) * 0.16 + streak * 0.04 + fine * 0.035 - knot * 0.14;
+          height = seam ? 0.22 : 0.52 + streak * 0.06 - knot * 0.06 + (within - 0.5) * 0.08;
         } else if (kind === 1) {
           const row = Math.floor(v * 4),
             offset = (row % 2) * 0.5;
@@ -123,6 +130,14 @@ export function applyVillageSurfaces(material: THREE.MeshStandardMaterial): THRE
         if (vSurfaceKind > 0.5) diffuseColor.rgb *= villageSample(vSurfaceUv).rgb;`,
       )
       .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        // Snow all around throws light back up: a wall in the shade of its own
+        // eaves is lit by the ground, not black. Without this the shaded timber
+        // crushed and every balcony and beam became a silhouette.
+        reflectedLight.indirectDiffuse *= vec3(1.55, 1.62, 1.75);`,
+      )
+      .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         if (vSurfaceKind > 0.5) roughnessFactor = clamp(roughnessFactor + (villageSample(vSurfaceUv).a - 0.5) * 0.22, 0.2, 1.0);`,
@@ -138,6 +153,6 @@ export function applyVillageSurfaces(material: THREE.MeshStandardMaterial): THRE
         }`,
       );
   };
-  material.customProgramCacheKey = () => 'village-surfaces-v2';
+  material.customProgramCacheKey = () => 'village-surfaces-v3';
   return atlas;
 }

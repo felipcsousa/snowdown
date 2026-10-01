@@ -143,6 +143,12 @@ export interface TrafficEnv {
   chairAtLoad: boolean;
   /** The player is at the gate: nobody boards or steps up meanwhile. */
   hold: boolean;
+  /** The chair at the loading point is the player's: one rider from the
+   *  loading line gets on with them, whatever `hold` says. */
+  share?: boolean;
+  /** The player has just started boarding: with the loading line empty, the
+   *  rider standing ready at the front of the maze steps up to go with them. */
+  invite?: boolean;
   /** May a rider drop in at the top of this route right now (out of sight)? */
   /** `s` is how far down the route (m): 0 is its top, where riders normally
    *  drop in; when that is being watched they join further down instead. */
@@ -425,22 +431,33 @@ export class LiftTraffic {
     this.boarded.length = 0;
     this.sortLine();
 
-    if (env.chairAtLoad && !env.hold) {
+    if (env.chairAtLoad && (!env.hold || env.share)) {
       let stillLoading = false;
       for (const r of riders) {
         if (r.phase !== 'load') continue;
-        if (r.toGo <= -this.loadDist + 0.15) {
+        if (env.share && this.boarded.length > 0) stillLoading = true;
+        // Sharing the player's chair: close enough is on (they hurry over).
+        else if (env.share || r.toGo <= -this.loadDist + 0.15) {
           this.boarded.push({ id: r.id, side: r.side });
           this.recycle(r);
         } else stillLoading = true;
       }
       // The line that stood ready steps up behind the chair that just left.
-      if (!stillLoading && this.rng.next() < layout.boardChance) {
+      if (!stillLoading && !env.hold && this.rng.next() < layout.boardChance) {
         for (const r of order) {
           if (r.phase !== 'maze' || r.toGo > 0.1 || r.speed > 0) break;
           r.phase = 'load';
           r.react = -1;
         }
+        this.sortLine();
+      }
+    }
+
+    if (env.invite && !riders.some((r) => r.phase === 'load')) {
+      const front = order[0];
+      if (front && front.phase === 'maze' && front.toGo <= 0.1 && front.speed === 0) {
+        front.phase = 'load';
+        front.react = -1;
         this.sortLine();
       }
     }

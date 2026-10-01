@@ -112,3 +112,59 @@ it('does not lift the lens onto a start gate when its footprint crosses undernea
     expect(camera.camera.position.distanceTo(reference.camera.position)).toBeLessThan(1e-6);
   }
 });
+
+describe('ChaseCamera — obstrução entre o rider e a lente', () => {
+  const DT = 1 / 60;
+  const SPEED = 22;
+
+  /** Straight run down a 20° slope; returns the lens→rider distance per frame. */
+  function ride(frames: number, probe: (frame: number) => number | null): number[] {
+    const camera = new ChaseCamera(16 / 9);
+    const vy = -Math.sin(0.35) * SPEED;
+    const vz = -Math.cos(0.35) * SPEED;
+    const dists: number[] = [];
+    for (let f = 0; f < frames; f++) {
+      const position = { x: 0, y: vy * f * DT, z: vz * f * DT };
+      camera.update(
+        DT,
+        {
+          position,
+          velocity: { x: 0, y: vy, z: vz },
+          yaw: 0,
+          grounded: true,
+          airtimeSec: 0,
+          groundPoint: { x: 0, y: position.y - 0.9, z: position.z },
+          edgeAngleDeg: 0,
+        },
+        () => probe(f),
+        () => null,
+      );
+      dists.push(camera.camera.position.distanceTo(new THREE.Vector3(0, position.y, position.z)));
+    }
+    return dists;
+  }
+
+  function maxStep(dists: number[], from: number): number {
+    let max = 0;
+    for (let i = from + 1; i < dists.length; i++) {
+      max = Math.max(max, Math.abs(dists[i]! - dists[i - 1]!));
+    }
+    return max;
+  }
+
+  it('postes cruzando o raio por poucos frames não mexem na lente', () => {
+    const free = ride(600, () => null);
+    const poles = ride(600, (f) => (f % 40 < 3 ? 1.5 : null));
+    for (let i = 200; i < 600; i++) expect(poles[i]).toBeCloseTo(free[i]!, 6);
+  });
+
+  it('uma parede persistente aproxima a lente sem saltos', () => {
+    const free = ride(600, () => null);
+    const wall = ride(600, (f) => (f >= 300 && f < 420 ? 1.6 : null));
+    expect(wall[410]!).toBeLessThan(free[410]! - 1);
+    // Buzz + spring settle move the lens a few cm per frame; a dropped lead
+    // or a snapped spring would show up as a jump of metres.
+    expect(maxStep(wall, 200)).toBeLessThan(0.4);
+    expect(wall[599]!).toBeCloseTo(free[599]!, 1);
+  });
+});

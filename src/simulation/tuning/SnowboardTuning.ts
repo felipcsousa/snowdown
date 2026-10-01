@@ -265,10 +265,10 @@ export const DEFAULT_TUNING: SnowboardTuning = {
   fallImpactSpeedKeep: 0.55,
   fallSlideDampingPerSec: 3.2,
 
-  skateImpulseMs: 2,
+  skateImpulseMs: 2.8,
   skateMaxSpeedMs: 8,
   skateMaxSlopeDeg: 4,
-  skateCooldownSec: 0.7,
+  skateCooldownSec: 0.6,
 
   flatBaseYawAuthority: 0.35,
   edgeAuthorityRange: 0.65,

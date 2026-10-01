@@ -24,6 +24,18 @@ export interface InputTuning {
   keyboardReleaseMs: number;
   /** Idle grace (ms) before an owner device loses ownership to another. */
   ownershipHoldMs: number;
+  /** Touch stick travel (CSS px) for full deflection. */
+  touchStickRangePx: number;
+  /** Touch stick radius that reads as zero (thumb jitter). */
+  touchStickDeadzone: number;
+  /** Touch: below this rider speed (m/s) a forward stick also skates. */
+  touchSkateBelowMs: number;
+  /** Touch: stick travel that counts as "pushing forward". */
+  touchSkateStick: number;
+  /** Touch: one skate push every this often (ms), held this long (ms) — a
+   *  tap, never the hold that unstraps the board. */
+  touchSkatePeriodMs: number;
+  touchSkateHoldMs: number;
 }
 
 export const INPUT_TUNING: InputTuning = {
@@ -36,4 +48,10 @@ export const INPUT_TUNING: InputTuning = {
   keyboardAttackMs: 120,
   keyboardReleaseMs: 160,
   ownershipHoldMs: 250,
+  touchStickRangePx: 56,
+  touchStickDeadzone: 0.08,
+  touchSkateBelowMs: 6,
+  touchSkateStick: 0.45,
+  touchSkatePeriodMs: 620,
+  touchSkateHoldMs: 90,
 };

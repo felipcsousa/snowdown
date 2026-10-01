@@ -90,7 +90,9 @@ const FRAG_COLOR = /* glsl */ `
     float phase = vGPhase / 0.22;
     float fw = fwidth(phase);
     float stripe = 0.5 + 0.5 * cos(phase * 6.28318);
-    float aa = 1.0 - smoothstep(0.2, 0.45, fw);
+    // Fades out well before the stripes approach pixel pitch: past that
+    // they stop reading as corduroy and start beating against the raster.
+    float aa = 1.0 - smoothstep(0.1, 0.3, fw);
     float cord = mix(0.5, stripe, aa) - 0.5;
     float fade = 1.0 - smoothstep(90.0, 420.0, dist);
     diffuseColor.rgb *= 1.0 + cord * 0.065 * vGroom * fade;
@@ -103,9 +105,21 @@ const FRAG_COLOR = /* glsl */ `
       vec2 tf = fract(tc);
       float tri = ppHash(floor(tc) + (tf.x + tf.y < 1.0 ? vec2(0.0) : vec2(17.0, 31.0)));
       float tfade = 1.0 - smoothstep(250.0, 900.0, dist);
-      diffuseColor.rgb *= 1.0 + (tri - 0.5) * 0.13 * tfade;
+      // A groomed corridor is one machined sheet: the facet jitter and the
+      // cool hollows stay off-piste, where the low-poly relief lives.
+      float wild = 1.0 - 0.85 * vGroom;
+      diffuseColor.rgb *= 1.0 + (tri - 0.5) * 0.13 * tfade * wild;
       diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.82, 0.9, 1.1),
-                             smoothstep(0.3, 0.8, 1.0 - ppNoise(vWPos.xz / 45.0)) * 0.8 * tfade);
+                             smoothstep(0.3, 0.8, 1.0 - ppNoise(vWPos.xz / 45.0)) * 0.8 * tfade * wild);
+    }
+    // Wind drifts off the groom: crests stay bright, troughs lean blue. The
+    // same field the normal ripples use (FRAG_POWDER), so light and tone agree.
+    float driftNear = (1.0 - vGroom) * (1.0 - smoothstep(35.0, 140.0, dist));
+    if (driftNear > 0.01) {
+      float drift = ppNoise(vWPos.xz * vec2(0.9, 0.35)) - 0.5;
+      diffuseColor.rgb *= 1.0 + drift * 0.1 * driftNear;
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.9, 0.95, 1.05),
+                             clamp(-drift * 1.6, 0.0, 1.0) * driftNear);
     }
     // Ice patches read faintly blue-grey and glossy.
     float ice = ppIce(vWPos, normalize(vWNormal), vGroom);
@@ -138,7 +152,7 @@ const FRAG_POWDER = /* glsl */ `
   {
     float dist = length(vWPos - cameraPosition);
     float near = 1.0 - smoothstep(35.0, 140.0, dist);
-    float amp = 0.11 * (1.0 - vGroom) * near;
+    float amp = 0.17 * (1.0 - vGroom) * near;
     float cordAmp = vGroom * (1.0 - smoothstep(40.0, 160.0, dist));
     if (amp > 0.001 || cordAmp > 0.001) {
       vec3 wn = normalize((inverse(viewMatrix) * vec4(normal, 0.0)).xyz);
@@ -149,13 +163,22 @@ const FRAG_POWDER = /* glsl */ `
         float hx = ppNoise(q + vec2(e, 0.0));
         float hz = ppNoise(q + vec2(0.0, e));
         wn = normalize(wn + vec3(-(hx - h0), 0.0, -(hz - h0)) * amp / e);
+        // A finer crust over the drifts, only close to the lens: off the
+        // groom the snow is wind-worked, not a sheet of facets.
+        float crust = amp * (1.0 - smoothstep(10.0, 45.0, dist));
+        if (crust > 0.001) {
+          vec2 f = vWPos.xz * vec2(3.4, 1.9);
+          float f0 = ppNoise(f);
+          wn = normalize(wn + vec3(-(ppNoise(f + vec2(e, 0.0)) - f0), 0.0,
+                                   -(ppNoise(f + vec2(0.0, e)) - f0)) * crust * 0.9 / e);
+        }
       }
       if (cordAmp > 0.001) {
         vec2 gd = normalize(vGdir + vec2(1e-4));
         vec2 gp = vec2(-gd.y, gd.x);
         float ph = vGPhase / 0.22;
-        float ridge = -sin(ph * 6.28318) * (1.0 - smoothstep(0.2, 0.45, fwidth(ph)));
-        wn = normalize(wn + vec3(gp.x, 0.0, gp.y) * ridge * 0.10 * cordAmp);
+        float ridge = -sin(ph * 6.28318) * (1.0 - smoothstep(0.1, 0.3, fwidth(ph)));
+        wn = normalize(wn + vec3(gp.x, 0.0, gp.y) * ridge * 0.075 * cordAmp);
       }
       normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
     }
@@ -193,11 +216,11 @@ const FRAG_SPARKLE = /* glsl */ `
 // the snow keeps its facets instead of clipping to flat white.
 const FRAG_SHADE = /* glsl */ `
   reflectedLight.indirectDiffuse *= vec3(0.78, 0.89, 1.18);
-  reflectedLight.directDiffuse *= sunTint * 0.56;
+  reflectedLight.directDiffuse *= sunTint * 0.72;
   {
     // Grazing angles (the far slope) drift toward lavender like aerial haze.
     float graze = pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0);
-    vec3 cool = mix(vec3(1.0), vec3(0.78, 0.86, 1.08), graze * 0.7);
+    vec3 cool = mix(vec3(1.0), vec3(0.78, 0.86, 1.08), graze * 0.4);
     reflectedLight.directDiffuse *= cool;
     reflectedLight.indirectDiffuse *= cool;
   }
@@ -393,8 +416,16 @@ const FAR_EXTENT_M = 9500;
 const FAR_CELL_M = 70;
 const FAR_N = Math.floor((FAR_EXTENT_M * 2) / FAR_CELL_M) + 1;
 
+/** Far-mesh heights, filled on demand (the forest carpet asks for the same
+ *  vertices thousands of times). A memo of the PURE baseHeight field — no
+ *  per-world lifetime to own. NaN = not computed yet. */
+const farHeights = new Float32Array(FAR_N * FAR_N).fill(Number.NaN);
+
 /** Height of far-mesh vertex (c, r), including the sink under the core. */
 function farVertexHeight(c: number, r: number): number {
+  const k = r * FAR_N + c;
+  const known = farHeights[k]!;
+  if (!Number.isNaN(known)) return known;
   const x = -FAR_EXTENT_M + c * FAR_CELL_M;
   const z = -FAR_EXTENT_M + r * FAR_CELL_M;
   let y = baseHeight(x, z);
@@ -403,6 +434,23 @@ function farVertexHeight(c: number, r: number): number {
   const d = coreSignedDistance(x, z);
   if (d < -FAR_CELL_M * 1.5) y -= 60;
   else if (d < 0) y -= 3;
+  else if (d > 250) {
+    // The distant ranges sample a ridged noise every 70 m, and a crest that
+    // lands on one vertex stands up as a needle. Out past the resort's own
+    // walls each vertex leans on its surroundings: the ranges keep their
+    // height and their big shapes, the summits round off.
+    const reach = FAR_CELL_M * 1.6;
+    const around =
+      (baseHeight(x + reach, z) +
+        baseHeight(x - reach, z) +
+        baseHeight(x, z + reach) +
+        baseHeight(x, z - reach)) /
+      4;
+    const soften = 0.78 * smoothstep(250, 900, d);
+    // Only crests are pulled down; valleys keep their floor.
+    if (y > around) y += (around - y) * soften;
+  }
+  farHeights[k] = y;
   return y;
 }
 

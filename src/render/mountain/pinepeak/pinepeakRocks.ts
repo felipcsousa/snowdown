@@ -1,3 +1,4 @@
+import { applyDistanceShrink } from '../../distanceHaze';
 import { applyAssetSurface } from './assetSurfaces';
 import * as THREE from 'three';
 import type { PinePeakTerrain } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
@@ -188,7 +189,11 @@ export function placeRocks(
       const slopeDeg = Math.atan(Math.hypot(hx, hz) / (2 * grid.cellSize)) * 57.2958;
       const crag =
         smoothstep(26, 40, slopeDeg) + smoothstep(470, 600, terrain.heightAt(px, pz)) * 0.6;
-      const scatter = 0.05 + 0.06 * smoothstep(0.2, 0.6, fbm(px / 200, pz / 200, 2, 47));
+      // Loose boulders gather in fields with clean snow between them: an even
+      // sprinkle over every open face read as polka dots from across a valley.
+      const field = smoothstep(0.12, 0.42, fbm(px / 95, pz / 95, 2, 61));
+      const scatter =
+        0.012 + field * (0.16 + 0.1 * smoothstep(0.2, 0.6, fbm(px / 200, pz / 200, 2, 47)));
       if (hash01(ix, iz, 45) > Math.min(0.85, crag * 0.7 + scatter)) continue;
       const big = crag > 0.5 ? 2.5 + hash01(ix, iz, 49) * 5 : 1 + hash01(ix, iz, 49) * 2.2;
       const pick = hash01(ix, iz, 53);
@@ -299,6 +304,7 @@ export function buildRocks(rocks: readonly RockInstance[]): {
     roughness: 0.95,
   });
   applyAssetSurface(material, 'stone', 0.75);
+  applyDistanceShrink(material, 650, 1150);
   const meshes: THREE.InstancedMesh[] = [];
   const lods: Array<{
     low: THREE.InstancedMesh;

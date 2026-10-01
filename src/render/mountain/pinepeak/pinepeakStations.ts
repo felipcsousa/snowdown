@@ -1,9 +1,6 @@
 import * as THREE from 'three';
 import type { LiftDefinition } from '../../../simulation/mountain/MountainDefinition';
-import {
-  LIFT_HUB_AHEAD_M,
-  LIFT_STATION_HUB_BACK_M,
-} from '../../../simulation/mountain/LiftLoop';
+import { LIFT_HUB_AHEAD_M, LIFT_STATION_HUB_BACK_M } from '../../../simulation/mountain/LiftLoop';
 import { liftStationCentre } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import type { ObstacleColliderBuilder } from './pinepeakColliders';
 

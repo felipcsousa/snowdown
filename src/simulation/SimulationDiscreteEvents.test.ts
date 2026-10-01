@@ -189,8 +189,10 @@ describe('Eventos discretos — consumo exatamente uma vez (P12.1 A)', () => {
 
     const skip = neutral(seq++);
     skip.liftSkipPressed = true;
-    frame(sim, skip, 2); // skip no 1º tick; 2º tick é transição DISEMBARKING
-    frame(sim, neutral(seq++), 1);
+    frame(sim, skip, 2); // skip no 1º tick; daí o deslize de desembarque
+    for (let i = 0; i < 200 && sim.state.transport.status !== 'RIDING'; i++) {
+      frame(sim, neutral(seq++), 1);
+    }
     expect(sim.state.transport.status).toBe('RIDING');
     expect(sim.mountainSystems!.liftSystem.completedRides).toHaveLength(1);
   });
@@ -214,7 +216,7 @@ describe('Eventos discretos — invariância ao agrupamento de quadros', () => {
     for (let i = 0; i < 90; i++) frames.push({ kind: 'neutral' }); // boarding + subida
     frames.push({ kind: 'toggleSpeed' }); // G → 1x
     frames.push({ kind: 'skip' }); // H → topo
-    for (let i = 0; i < 10; i++) frames.push({ kind: 'neutral' });
+    for (let i = 0; i < 340; i++) frames.push({ kind: 'neutral' }); // deslize de desembarque
     return frames;
   }
 

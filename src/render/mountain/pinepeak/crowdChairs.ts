@@ -1,3 +1,4 @@
+import { isMobileTier } from '../../quality';
 import * as THREE from 'three';
 import type { Rng } from '../../../simulation/Rng';
 import type { ChairPose } from '../../../simulation/mountain/LiftSystem';
@@ -59,7 +60,7 @@ const FALLBACK_CHAIR_SEC = 5.5;
 /** Poses older than this are no longer where the chairs are (s). */
 const STALE_SEC = 1;
 /** Seated riders are drawn on the chairs within this radius (m). */
-const PASSENGER_RADIUS_M = 650;
+const PASSENGER_RADIUS_M = isMobileTier() ? 180 : 650;
 /** Most seated riders drawn at once, per jacket colour. */
 const PASSENGERS_PER_JACKET = 14;
 

@@ -1,7 +1,18 @@
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist/', 'node_modules/', 'coverage/', '.claude/worktrees/', '.dream-loop/', '.zcode/', 'out/', '.maestri/'] },
+  {
+    ignores: [
+      'dist/',
+      'node_modules/',
+      'coverage/',
+      '.claude/worktrees/',
+      '.dream-loop/',
+      '.zcode/',
+      'out/',
+      '.maestri/',
+    ],
+  },
   tseslint.configs.recommended,
   {
     rules: {

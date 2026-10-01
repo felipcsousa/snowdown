@@ -226,6 +226,23 @@ describe('LiftTraffic', () => {
     expect(run(traffic, 60, 5)).toBeGreaterThan(0);
   });
 
+  it('sends one rider up with the player and keeps the rest of the line waiting', () => {
+    const traffic = new LiftTraffic(layout(10), 5);
+    // A queue builds up behind the player standing at the gate.
+    run(traffic, 60, 5, { hold: true });
+    expect(traffic.queue().length).toBeGreaterThan(1);
+    // The player starts boarding: the front of the line steps up beside them…
+    traffic.step(DT, { ...open, hold: true, invite: true });
+    expect(traffic.riders.filter((r) => r.phase === 'load')).toHaveLength(1);
+    // …and gets on the player's chair; nobody else does.
+    const boarded = traffic.step(DT, { ...open, hold: true, share: true, chairAtLoad: true });
+    expect(boarded).toHaveLength(1);
+    expect(traffic.riders.some((r) => r.phase === 'load')).toBe(false);
+    expect(traffic.step(DT, { ...open, hold: true, share: true, chairAtLoad: true })).toHaveLength(
+      0,
+    );
+  });
+
   it('does not drop new riders in while the spawn is in view', () => {
     const traffic = new LiftTraffic(layout(10), 9);
     run(traffic, 400, 5, { canSpawn: () => false });

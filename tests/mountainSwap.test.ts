@@ -114,8 +114,10 @@ function scriptedLoop(definition: MountainDefinition, seedPiste: number): LoopTr
     liftSpeedToggle: false,
     liftSkipToTop: true,
   });
-  stepTo(boarding.position.x, boarding.position.z);
-  stepTo(boarding.position.x, boarding.position.z);
+  // …e o deslize da cadeira até o exit.
+  for (let i = 0; i < 200 && liftSystem.transport.status !== 'RIDING'; i++) {
+    stepTo(boarding.position.x, boarding.position.z);
+  }
   trace.liftRides = liftSystem.completedRides.length;
   trace.chairCount = liftSystem.chairCount(definition.lifts[0]!.id);
 

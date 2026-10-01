@@ -1,0 +1,90 @@
+/* ======================================================================
+   Phones. The menus are drawn for a monitor in fixed pixels; on a short
+   landscape screen every panel is scaled as one piece so nothing is cut,
+   and keyboard hints give way to the touch targets.
+   ====================================================================== */
+@media (max-height: 520px) {
+  .menu-content,
+  .presentation-panel,
+  .result-panel,
+  .menu-location {
+    zoom: 0.62;
+  }
+  .menu-content {
+    margin-top: 16px;
+    margin-bottom: 16px;
+  }
+}
+@media (max-height: 400px) {
+  .menu-content,
+  .presentation-panel,
+  .result-panel,
+  .menu-location {
+    zoom: 0.52;
+  }
+}
+/* The trail map sizes itself from the viewport height, so it is laid out
+   rather than scaled: map on the left at full height, pistes scroll beside. */
+@media (max-height: 520px) {
+  .trailmap {
+    padding: 8px;
+  }
+  .trailmap-card {
+    flex-direction: row;
+    overflow: hidden;
+    gap: 10px;
+    padding: 8px;
+    max-height: calc(100dvh - 16px);
+  }
+  .trailmap-map {
+    flex: 0 0 auto;
+    width: auto;
+    height: calc(100dvh - 32px);
+    aspect-ratio: var(--map-ratio, 1);
+  }
+  .trailmap-legend {
+    flex: 1 1 220px;
+    min-width: 0;
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    zoom: 0.8;
+    padding-bottom: 56px;
+  }
+  .trailmap .map-close {
+    position: absolute;
+    right: 14px;
+    bottom: 12px;
+    min-height: 40px;
+    padding: 8px 16px;
+    font-size: 17px;
+  }
+}
+@media (pointer: coarse) {
+  .menu-footnote {
+    display: none;
+  }
+}
+/* The mountain is a landscape game: ask for the turn instead of squeezing. */
+@media (pointer: coarse) and (orientation: portrait) {
+  body::after {
+    content: 'Gire o aparelho para jogar';
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: grid;
+    place-items: center;
+    padding: 32px;
+    background: #102431;
+    color: #f4f7fc;
+    font:
+      700 26px 'Barlow Condensed',
+      Barlow,
+      sans-serif;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    text-align: center;
+  }
+}
+/* Pro mode is not offered on touch devices: it needs separate edge and
+   weight inputs a touchscreen does not have (filtered in ModeMenu, which
+   also knows the stored selection). */

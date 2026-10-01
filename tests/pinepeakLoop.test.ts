@@ -267,6 +267,12 @@ describe('PinePeak unload exit', () => {
     expect(system.transport.status).toBe('ON_LIFT');
     system.update(80, FIXED_DT, player, { ...PRESS, interactPressed: false, liftSkipToTop: true });
     expect(system.transport.status).toBe('DISEMBARKING');
+    // Slides from the seat to the exit rather than appearing there.
+    let tick = 81;
+    while (system.transport.status === 'DISEMBARKING' && tick < 400) {
+      system.update(tick++, FIXED_DT, player, { ...PRESS, interactPressed: false });
+    }
+    expect(system.transport.status).toBe('RIDING');
     expect(player.position.x).toBeCloseTo(exit.position.x, 3);
     expect(player.position.z).toBeCloseTo(exit.position.z, 3);
   });

@@ -8,7 +8,7 @@ import {
 import { FIXED_DT } from '../simulation/config';
 import { formatSec } from '../simulation/format';
 import type { PisteInfo } from '../simulation/game/GameSession';
-import type { GameHudModel, MedalTarget } from './GameHud';
+import type { GameHudModel, HudTouchAction, MedalTarget } from './GameHud';
 
 /**
  * Pure mapping sim + game session → player HUD (the test surface for the
@@ -53,6 +53,8 @@ export function buildGameHudModel(ctx: GameHudContext): GameHudModel {
     };
   }
 
+  const prompt = promptLine(ctx, speed);
+
   return {
     speedKmh: speed * 3.6,
     condition: p.condition,
@@ -63,7 +65,8 @@ export function buildGameHudModel(ctx: GameHudContext): GameHudModel {
     tokensTotal: ctx.tokensTotal,
     run,
     location: locationLine(ctx, altitude),
-    prompt: promptLine(ctx, speed),
+    prompt: prompt.text,
+    promptAction: prompt.action,
     lift: liftProgress(ctx),
   };
 }
@@ -95,28 +98,34 @@ function locationLine(
   return { name: 'Montanha', badge: null, hint: alt };
 }
 
-function promptLine(ctx: GameHudContext, speed: number): string {
+function promptLine(
+  ctx: GameHudContext,
+  speed: number,
+): { text: string; action: HudTouchAction | null } {
   const { state, definition } = ctx;
   switch (state.transport.status) {
     case 'LIFT_BOARDING':
-      return 'Embarcando… segure firme!';
+      return { text: 'Embarcando… segure firme!', action: null };
     case 'ON_LIFT':
-      return `G  ${state.transport.speedScale > 1 ? 'velocidade normal' : 'acelerar'}   ·   H  pular para o topo`;
+      return {
+        text: `G  ${state.transport.speedScale > 1 ? 'velocidade normal' : 'acelerar'}   ·   H  pular para o topo`,
+        action: 'liftSkip',
+      };
     case 'DISEMBARKING':
-      return '';
+      return { text: '', action: null };
     case 'RIDING':
       break;
   }
-  if (state.player.condition === 'FALLEN') return 'Caiu! Levantando…';
+  if (state.player.condition === 'FALLEN') return { text: 'Caiu! Levantando…', action: null };
   const pos = state.player.position;
   for (const lift of definition.lifts) {
     const zone = definition.regions.find((r) => r.id === lift.boardingRegionId);
     if (!zone || !regionContains(zone, pos.x, pos.z)) continue;
     return speed < BOARD_SPEED_MS
-      ? `Aperte F para pegar o ${lift.name}`
-      : `Freie (Shift) para embarcar no ${lift.name}`;
+      ? { text: `Aperte F para pegar o ${lift.name}`, action: 'interact' }
+      : { text: `Freie (Shift) para embarcar no ${lift.name}`, action: null };
   }
-  return '';
+  return { text: '', action: null };
 }
 
 function liftProgress(ctx: GameHudContext): GameHudModel['lift'] {

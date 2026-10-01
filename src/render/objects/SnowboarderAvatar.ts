@@ -669,6 +669,11 @@ export class SnowboarderAvatar {
   }
 
   /** Chairlift: sit facing the travel direction, board hanging off the feet. */
+  /** 0..1 how far the rider has settled onto the seat. */
+  get seatBlend(): number {
+    return this.seated < 0.001 ? 0 : this.seated;
+  }
+
   setSeated(seated: boolean): void {
     this.seatedTarget = seated ? 1 : 0;
   }

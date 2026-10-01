@@ -1,6 +1,6 @@
 import { ForestLodBlend, forestDissolve } from './forestLodBlend';
 import { SceneryResidency, type ResidencyStats, type SceneryChunk } from './sceneryResidency';
-import { renderQuality } from '../../quality';
+import { renderQuality, isMobileTier } from '../../quality';
 import { applyAssetSurface } from './assetSurfaces';
 import { foliageMaterialContact } from './pinepeakFoliageMaterial';
 import type { FoliageTouch } from './pinepeakFoliageContact';
@@ -13,6 +13,8 @@ import { fbm, hash01, smoothstep } from '../../../simulation/mountain/pinepeak/n
 import { segmentDistance } from '../../../simulation/mountain/PisteTrackingSystem';
 import { CORE_BOUNDS, LAKE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import { farSurfaceHeight } from './pinepeakTerrainMesh';
+import { applyDistanceHaze } from '../../distanceHaze';
+import { simplifierReady, simplifyFlatGeometry } from '../../meshSimplify';
 
 /**
  * PinePeak forests: dense stands of low-poly, snow-tipped conifers on the
@@ -25,8 +27,16 @@ import { farSurfaceHeight } from './pinepeakTerrainMesh';
 
 const TILE_M = 300;
 /** LOD bands by distance to the tile's footprint (m). */
-const LOD_NEAR_M = 180;
-const LOD_MID_M = 650;
+/** Detail bands (m); the phone tier pulls both in (see quality.ts). */
+const LOD_NEAR_M = isMobileTier() ? 80 : 180;
+const LOD_MID_M = isMobileTier() ? 380 : 650;
+/** Inside the near band, only tiles this close draw the full conifer; the
+ *  rest draw its decimated twin. Bands are per 150 m tile, so without this a
+ *  pine 300 m away cost as much as the one beside the piste. */
+const NEAR_FULL_M = isMobileTier() ? 20 : 45;
+/** Triangles the twin keeps, and how far it may stray (fraction of height). */
+const LITE_RATIO = 0.32;
+const LITE_ERROR = 0.06;
 /** Past these the fog has swallowed the stand: the tile is not drawn. */
 const CULL_CORE_M = 4200;
 const CULL_FAR_M = 5200;
@@ -148,7 +158,13 @@ export function placeTrees(
       if (liftSegs.some(([ax, az, bx, bz]) => segmentDistance(x, z, ax, az, bx, bz) < 13)) continue;
       if (keepOut.some((o) => Math.hypot(x - o.x, z - o.z) < o.radius)) continue;
       if (hash01(c, r, 7) > density * 0.9) continue;
-      const scale = 0.75 + hash01(c, r, 9) * 0.7 + (1 - smoothstep(0, 450, y)) * 0.15;
+      // Glades: small openings inside a stand, so a wood is not one even
+      // carpet of trunks on a lattice.
+      if (density > 0.55 && fbm(x / 26, z / 26, 2, 87) < -0.22) continue;
+      // A stand has a profile: old tall trees in its heart, young ones
+      // thinning out toward the edge (and toward the pistes it frames).
+      const scale =
+        0.58 + density * 0.5 + hash01(c, r, 9) * 0.5 + (1 - smoothstep(0, 450, y)) * 0.15;
       core.push({ x, y: y - 0.25, z, scale });
     }
   }
@@ -197,6 +213,10 @@ interface Tile {
   maxZ: number;
   /** One InstancedMesh per near variant (empty for far-only tiles). */
   near: THREE.InstancedMesh[];
+  /** Which near silhouette each `near` mesh draws. */
+  nearVariant: number[];
+  /** Near meshes currently on the decimated twin. */
+  lite: boolean;
   mid: THREE.InstancedMesh | null;
   far: THREE.InstancedMesh;
   cullM: number;
@@ -267,6 +287,7 @@ export function buildForest(
   applyAssetSurface(material, 'pine', 1.6);
 
   const distantMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  applyDistanceHaze(distantMaterial, 500, 2200, 0.62);
   const detailChunks: SceneryChunk[] = [];
   const buckets = new Map<string, TreeInstance[]>();
   const keyOf = (t: TreeInstance, size = TILE_M): string =>
@@ -331,6 +352,7 @@ export function buildForest(
     far.receiveShadow = false;
     group.add(far);
     const near: THREE.InstancedMesh[] = [];
+    const nearVariant: number[] = [];
     let mid: THREE.InstancedMesh | null = null;
     const tile: Tile = {
       minX,
@@ -338,6 +360,8 @@ export function buildForest(
       minZ,
       maxZ,
       near,
+      nearVariant,
+      lite: false,
       mid,
       far,
       cullM: collidable ? CULL_CORE_M : CULL_FAR_M,
@@ -379,6 +403,7 @@ export function buildForest(
             mesh.visible = false;
             detailRoot.add(mesh);
             near.push(mesh);
+            nearVariant.push(v);
             tile.fades.push({ band: 0, fade: forestDissolve(mesh) });
           });
 
@@ -394,6 +419,8 @@ export function buildForest(
               tile.blend.reset();
               for (const mesh of near) mesh.dispose();
               near.length = 0;
+              nearVariant.length = 0;
+              tile.lite = false;
               mid?.dispose();
               mid = null;
               tile.mid = null;
@@ -467,6 +494,22 @@ export function buildForest(
     );
   };
 
+  // Decimated twins of the near conifers, built once the simplifier's WASM
+  // is up (a frame or two after load); until then every near tile is full.
+  let liteGeos: Array<THREE.BufferGeometry | null> | null = null;
+  const setDetail = (tile: Tile, lite: boolean): void => {
+    if (lite === tile.lite) return;
+    if (lite && !liteGeos) {
+      if (!simplifierReady()) return;
+      liteGeos = nearGeos.map((g) => simplifyFlatGeometry(g, LITE_RATIO, LITE_ERROR));
+    }
+    tile.near.forEach((mesh, i) => {
+      const v = tile.nearVariant[i]!;
+      mesh.geometry = (lite ? liteGeos![v] : null) ?? nearGeos[v]!;
+    });
+    tile.lite = lite;
+  };
+
   // Prewarm before the visible mid band; budget and delayed retirement remain bounded.
   const residency = new SceneryResidency(group, detailChunks, LOD_MID_M + 150, 5, 2, 100);
   return {
@@ -489,6 +532,7 @@ export function buildForest(
             const dc = tileDistance(child, cx, cz);
             const nearLimit = LOD_NEAR_M * (child.band === 0 ? 1.12 : 1);
             setBand(child, dc < nearLimit ? 0 : dc < LOD_MID_M ? 1 : 2, now);
+            if (child.near.length > 0) setDetail(child, dc > NEAR_FULL_M * (child.lite ? 1 : 1.25));
           }
         }
         sup.mode = mode;
@@ -504,6 +548,7 @@ export function buildForest(
       }
       // (midGeo is the library's, or farGeo when procedural)
       material.dispose();
+      for (const g of liteGeos ?? []) g?.dispose();
       for (const tile of tiles) {
         tile.fades.forEach(({ fade }) => fade.dispose());
         for (const mesh of tile.near) mesh.dispose();

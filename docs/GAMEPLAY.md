@@ -43,6 +43,17 @@ esquerdo dirige (eixo X) e distribui o peso (eixo Y); `A`/Cross faz o pop,
 teleférico e `RB`/R1 rema. Em Pro, `LT` e `RT` aplicam pressão no heel e no
 toe edge; o Simple ignora os gatilhos.
 
+## Toque (celular e tablet)
+
+Em telas de toque os controles aparecem sozinhos: a metade esquerda é um
+stick flutuante (arraste para curvar; para cima/baixo distribui o peso) e à
+direita ficam `Saltar` (segure para carregar o pop, solte para saltar),
+`Frear`, `Agachar` (grab no ar), `Remar` (segure para soltar a prancha) e
+`Lift`. `II` pausa e `Mapa` abre o mapa de pistas. Num notebook com tela de
+toque eles surgem no primeiro toque. Sem preferência salva, esses aparelhos
+começam na qualidade Desempenho, com um perfil próprio de celular (LODs e
+sombras mais curtos); a opção continua em Configurações.
+
 ## Truques e park
 
 Giros, flips, grabs e slides em boxes somam pontos. O jogo avalia rotação,
@@ -54,7 +65,9 @@ efeitos visuais reforçam velocidade e aterrissagens.
 
 ## Teleféricos e apresentação
 
-Pare na zona de embarque e aperte `F`. Durante a subida, `G` acelera o lift
+Pare na zona de embarque e aperte `F`: o rider desliza até a linha de carga,
+senta numa ponta da cadeira e quem estava pronto na fila sobe ao lado. No topo
+ele se levanta e desliza pela rampa de saída. Durante a subida, `G` acelera o lift
 e `H` pula até o topo. `T` alterna dia, fim de tarde e manhã. `#low` reduz
 a qualidade visual; `#golden` e `#morning` escolhem a luz inicial. Opções de
 diagnóstico ficam em [desenvolvimento e assets](DEVELOPMENT.md).

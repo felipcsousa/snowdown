@@ -897,9 +897,9 @@ button.primary-action:hover {
 }
 .ride-guide {
   position: absolute;
-  bottom: 32px;
-  left: 50%;
-  transform: translateX(-50%);
+  /* Beside the speed readout: the bottom centre belongs to the rider. */
+  bottom: 34px;
+  left: calc(28px + 150px * var(--hud-scale));
   background: #102431;
   color: #dce7eb;
   font:
@@ -917,6 +917,8 @@ button.primary-action:hover {
 }
 @media (max-width: 600px) {
   .ride-guide {
+    left: 50%;
+    transform: translateX(-50%);
     bottom: 90px;
     font-size: 13px;
     max-width: 80vw;

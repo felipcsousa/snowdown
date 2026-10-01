@@ -4,6 +4,9 @@ import { GamepadInput } from '../input/GamepadInput';
 import { SKATE_PULSE_DECAY } from '../render/objects/riderAnimation';
 import { InputManager } from '../input/InputManager';
 import { KeyboardInput } from '../input/KeyboardInput';
+import { TouchInput } from '../input/TouchInput';
+import { TouchControls } from '../ui/TouchControls';
+import { isTouchDevice } from '../render/quality';
 import { RapierPhysicsAdapter } from '../physics/RapierPhysicsAdapter';
 import { Renderer } from '../render/Renderer';
 import { RideAudio } from '../audio/RideAudio';
@@ -139,9 +142,15 @@ export class GameApp {
   private readonly audio = new RideAudio();
   private readonly preferences = new PreferenceStore();
   private presentationMenu: PresentationMenu | null = null;
+  private touchControls: TouchControls | null = null;
+  private touch: TouchInput | null = null;
   private paused = false;
   private menuPadHeld = false;
   private inputBlockedUntilRelease = false;
+  /** First finger on a touchscreen laptop: mount the on-screen controls. */
+  private readonly onFirstTouch = (): void => {
+    if (this.touch) this.mountTouch(this.touch);
+  };
   private readonly onPresentationKey = (e: KeyboardEvent): void => {
     document.body.dataset.inputDevice = 'keyboard';
     if (!this.simulation || e.repeat) return;
@@ -309,8 +318,12 @@ export class GameApp {
       console.error('PinePeak: falha ao preparar a montanha', error);
       this.runStarted = false;
       cancelAnimationFrame(this.rafHandle);
+      window.removeEventListener('touchstart', this.onFirstTouch);
       this.presentationMenu?.dispose();
       this.presentationMenu = null;
+      this.touchControls?.dispose();
+      this.touchControls = null;
+      this.touch = null;
       this.resultOverlay?.dispose();
       this.resultOverlay = null;
       this.game?.dispose();
@@ -449,7 +462,15 @@ export class GameApp {
     this.speedLines = new SpeedLines(this.container);
     this.audio.ensureStarted();
     stage('audio');
-    this.input = new InputManager([new KeyboardInput(window), new GamepadInput(navigator)]);
+    const touch = new TouchInput();
+    this.touch = touch;
+    this.input = new InputManager([new KeyboardInput(window), new GamepadInput(navigator), touch]);
+    // Phones get the on-screen controls up front; a touchscreen laptop gets
+    // them on the first finger. The listener is a field so dispose() (and a
+    // failed beginRun) can drop it — a stale one would mount controls around
+    // an input source nothing samples anymore.
+    if (isTouchDevice()) this.mountTouch(touch);
+    else window.addEventListener('touchstart', this.onFirstTouch, { once: true, passive: true });
     this.minimap = new Minimap(this.container);
     this.minimap.setLandmarks(bundle.game?.landmarks ?? []);
     stage('input');
@@ -501,13 +522,34 @@ export class GameApp {
     }
   }
 
+  private mountTouch(touch: TouchInput): void {
+    if (this.touchControls || this.disposed) return;
+    document.body.dataset.inputDevice = 'touch';
+    this.touchControls = new TouchControls(
+      this.container,
+      this.game?.promptElement ?? null,
+      touch,
+      {
+        pause: () => (this.paused ? this.resume() : this.openPause()),
+        map: () => this.game?.toggleMap(),
+      },
+    );
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     cancelAnimationFrame(this.rafHandle);
     window.removeEventListener('keydown', this.onRestartKey);
     window.removeEventListener('keydown', this.onPresentationKey, true);
+    window.removeEventListener('touchstart', this.onFirstTouch);
+    if (document.body.dataset.inputDevice === 'touch') {
+      delete document.body.dataset.inputDevice;
+    }
     this.presentationMenu?.dispose();
+    this.touchControls?.dispose();
+    this.touchControls = null;
+    this.touch = null;
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.modeMenu?.dispose();
     this.resultOverlay?.dispose();
@@ -542,6 +584,7 @@ export class GameApp {
     if (this.paused || document.hidden) {
       this.clock.reset();
       this.input.reset();
+      this.touchControls?.reset();
       this.perf.endFrame(frameDeltaSec * 1000);
       return;
     }
@@ -552,6 +595,7 @@ export class GameApp {
         pad?.axes.some((a) => Math.abs(a) > 0.3);
       if (held) {
         this.input.reset();
+        this.touchControls?.reset();
         this.clock.reset();
         this.perf.endFrame(frameDeltaSec * 1000);
         return;
@@ -671,8 +715,12 @@ export class GameApp {
 
     // --- Game layer (session/HUD/trail map) + technical UI ---
     this.game?.update(this.simulation, frameDeltaSec);
+    // The rider's speed decides the stick's auto-skate (a model concern: the
+    // view must not be the writer).
+    this.touch?.setSpeed(speedKmh / 3.6);
     const hudCtx = this.hudViewContext();
     this.hud.update(buildHudData(hudCtx));
+    this.touchControls?.update();
     if (this.debugOverlay.isVisible) {
       this.debugOverlay.update(buildDebugRows(hudCtx));
     }

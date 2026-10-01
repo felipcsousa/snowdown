@@ -65,9 +65,34 @@ describe('LiftSystem', () => {
 
     system.update(tick++, FIXED_DT, player, { ...NO_INPUT, liftSkipToTop: true });
     expect(system.transport.status).toBe('DISEMBARKING'); // skip cruza o gatilho no mesmo tick
-    system.update(tick++, FIXED_DT, player, NO_INPUT);
+    // Desce da cadeira deslizando até o exit: nada de teleporte.
+    const seat = { ...player.position };
+    let slideTicks = 0;
+    let maxStep = 0;
+    while (system.transport.status === 'DISEMBARKING' && slideTicks < 200) {
+      const before = { ...player.position };
+      system.update(tick++, FIXED_DT, player, NO_INPUT);
+      slideTicks++;
+      maxStep = Math.max(
+        maxStep,
+        Math.hypot(
+          player.position.x - before.x,
+          player.position.y - before.y,
+          player.position.z - before.z,
+        ),
+      );
+    }
     expect(system.transport.status).toBe('RIDING');
     expect(system.transport.liftId).toBeNull();
+    expect(slideTicks).toBeGreaterThanOrEqual(40);
+    const exitSpawn = definition.spawnPoints.find((spawn) => spawn.id === 'lift-exit')!;
+    const travel = Math.hypot(
+      exitSpawn.position.x - seat.x,
+      exitSpawn.position.y - seat.y,
+      exitSpawn.position.z - seat.z,
+    );
+    // Smoothstep peaks at 1.5× the mean step: no single tick jumps the gap.
+    expect(maxStep).toBeLessThan((travel / slideTicks) * 3 + 0.01);
 
     const exit = definition.spawnPoints.find((spawn) => spawn.id === 'lift-exit')!;
     expect(player.position.x).toBeCloseTo(exit.position.x, 3);

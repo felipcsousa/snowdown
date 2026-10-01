@@ -27,12 +27,14 @@ import { addSnowfall, type Snowfall } from './Snowfall';
 import { addBirds, type Birds } from './Birds';
 import { SnowSpray } from './objects/SnowSpray';
 import { SnowTrail } from './objects/SnowTrail';
+import { ContactShadow } from './objects/ContactShadow';
 import { RiderPresentation } from './objects/riderPresentation';
-import { PostFX } from './PostFX';
+import { PostFX, supportsPostFX } from './PostFX';
+import { installValleyMist } from './valleyMist';
 import type { Stance } from './stance';
 import { applySunTint, SUN_UNIFORM, timeOfDayFromHash, type TimeOfDay } from './timeOfDay';
 import { disposeObject3D } from './disposeObject3D';
-import { renderQuality } from './quality';
+import { isTouchDevice, renderQuality } from './quality';
 
 /** Optional debug visualization payload (gizmos read sim + input state). */
 export type DebugFrameData = Omit<DebugGizmoData, 'position'>;
@@ -47,14 +49,29 @@ export interface FrameVisuals {
 export interface LiftChairView {
   readonly centroid: THREE.Vector3;
   readonly syncRadiusM: number;
-  update(poses: readonly ChairPose[]): void;
+  /** `eye`: where the rider is (lifts may draw far chairs cheaper). */
+  update(poses: readonly ChairPose[], eye?: { x: number; z: number }): void;
 }
 
 /** The player's rider as the world sees it: who its inhabitants pay
  *  attention to, and what brushes through its foliage. */
 export interface WorldFocus extends FoliageRider {
   speedMs: number;
+  /** The lift the rider is getting on / riding, if any (crowds make room). */
+  lift: { id: string; status: 'boarding' | 'riding'; chair: number; progress: number } | null;
 }
+
+/** The rider's own place on a chair: one end of it (m off its middle, toward
+ *  the chair's right), so whoever boards with them takes the other end. */
+export const PLAYER_SEAT_SIDE_M = 0.52;
+/** Boarding: the rider skates to the loading line, then sits as the chair
+ *  comes in; getting off they stay seated for the first of the slide. */
+const BOARD_SIT_FROM = 0.84;
+const BOARD_SKATE_UNTIL = 0.6;
+const UNLOAD_SEATED_UNTIL = 0.15;
+/** Contact-shadow ground probe: straight down, this far (m). */
+const GROUND_PROBE_DOWN: Vec3 = { x: 0, y: -1, z: 0 };
+const GROUND_PROBE_MAX_M = 40;
 
 /**
  * A fully-assembled procedural world (PinePeak): the bundle builds every
@@ -121,10 +138,18 @@ export class Renderer {
     velocity: { x: 0, y: 0, z: 0 },
     speedMs: 0,
     active: false,
+    lift: null,
+  };
+  private readonly focusLift: NonNullable<WorldFocus['lift']> = {
+    id: '',
+    status: 'boarding',
+    chair: -1,
+    progress: 0,
   };
   private readonly seatForward: Vec3 = { x: 0, y: 0, z: -1 };
   private readonly seatRight: Vec3 = { x: 1, y: 0, z: 0 };
   private readonly seatUp: Vec3 = { x: 0, y: 1, z: 0 };
+  private readonly seatAt: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly resizeObserver: ResizeObserver;
   private containerSize = { width: 1, height: 1 };
   private readonly drawingSize = new THREE.Vector2();
@@ -176,8 +201,17 @@ export class Renderer {
     brake: 0,
   };
   private readonly sprayVelocity = new THREE.Vector3();
+  private readonly contactShadow = new ContactShadow();
+  private readonly shadowDir = new THREE.Vector3();
+  private readonly shadowRight = new THREE.Vector3();
+  private readonly shadowUp = new THREE.Vector3();
+  private readonly shadowTarget = new THREE.Vector3();
+  private readonly shadowGround = new THREE.Vector3();
+  private readonly shadowForward = new THREE.Vector3();
 
   constructor(private readonly container: HTMLElement) {
+    // Before anything compiles: every fogged material gets the valley mist.
+    installValleyMist();
     try {
       this.gl = new THREE.WebGLRenderer({
         antialias: true,
@@ -214,6 +248,7 @@ export class Renderer {
     this.sky = addSky(this.scene, this.gl);
     this.scene.add(this.spray.points);
     this.scene.add(this.trail.mesh);
+    this.scene.add(this.contactShadow.mesh);
     if (renderQuality() !== 'low') this.snowfall = addSnowfall(this.scene);
 
     this.avatar = new SnowboarderAvatar();
@@ -222,9 +257,16 @@ export class Renderer {
     this.camera = new ChaseCamera(1);
     this.scene.add(this.debugGizmos.group);
 
-    // Bloom + grade + speed blur; `#low` keeps the direct render path.
-    this.postFX =
-      renderQuality() === 'low' ? null : new PostFX(this.gl, this.scene, this.camera.camera);
+    // Post chain: bloom + grade + speed blur on "Alta"; one graded output
+    // pass on "Desempenho" and on phones; none without a float colour buffer.
+    this.postFX = supportsPostFX(this.gl)
+      ? new PostFX(
+          this.gl,
+          this.scene,
+          this.camera.camera,
+          renderQuality() === 'low' ? 'lite' : 'full',
+        )
+      : null;
 
     this.readContainerSize();
     this.applySize();
@@ -251,7 +293,11 @@ export class Renderer {
     const player = current.player;
     // On the chair the board frame is stale (no snowboard physics): pose the
     // rider from the chair heading and sit them down.
-    const seated = current.transport.status === 'ON_LIFT';
+    const transport = current.transport;
+    const seated =
+      transport.status === 'ON_LIFT' ||
+      (transport.status === 'LIFT_BOARDING' && transport.phase > BOARD_SIT_FROM) ||
+      (transport.status === 'DISEMBARKING' && transport.phase < UNLOAD_SEATED_UNTIL);
     if (seated) {
       const yaw = player.yaw;
       this.seatForward.x = Math.sin(yaw);
@@ -260,8 +306,17 @@ export class Renderer {
       this.seatRight.z = Math.sin(yaw);
     }
     this.avatar.setSeated(seated);
+    const side = PLAYER_SEAT_SIDE_M * this.avatar.seatBlend;
+    this.seatAt.x = this.interpolated.x + this.seatRight.x * side;
+    this.seatAt.y = this.interpolated.y;
+    this.seatAt.z = this.interpolated.z + this.seatRight.z * side;
+    // Two pushes with the back foot on the way to the loading line.
+    const boardingSkate =
+      transport.status === 'LIFT_BOARDING' && transport.phase < BOARD_SKATE_UNTIL
+        ? 1 - (((transport.phase / BOARD_SKATE_UNTIL) * 2) % 1)
+        : 0;
     this.avatar.setPose(
-      this.interpolated,
+      side > 0 ? this.seatAt : this.interpolated,
       seated ? this.seatRight : player.boardLateral,
       seated ? this.seatUp : player.boardUp,
       seated ? this.seatForward : player.boardForward,
@@ -284,7 +339,7 @@ export class Renderer {
       {
         brake: input?.brake ?? 0,
         tuck: input?.tuck ?? 0,
-        skatePulse: input?.skate ?? 0,
+        skatePulse: Math.max(input?.skate ?? 0, boardingSkate),
         steer: input?.steer ?? 0,
         fore: input?.fore ?? 0,
       },
@@ -367,6 +422,7 @@ export class Renderer {
     ts.skid = player.board.skidRatio;
     ts.brake = fb.trailBrake;
     this.trail.update(frameDeltaSec, ts);
+    this.updateContactShadow(player, ts.point, ts.normal, seated);
 
     const camera =
       this.overviewEnabled && this.overviewCamera ? this.overviewCamera : this.camera.camera;
@@ -375,6 +431,20 @@ export class Renderer {
     this.worldFocus.speedMs = speed;
     this.worldFocus.velocity = player.velocity;
     this.worldFocus.active = current.transport.status === 'RIDING' && player.condition === 'RIDING';
+    const focusLift = this.focusLift;
+    const liftStatus =
+      transport.status === 'LIFT_BOARDING'
+        ? 'boarding'
+        : transport.status === 'ON_LIFT'
+          ? 'riding'
+          : null;
+    if (liftStatus && transport.liftId) {
+      focusLift.id = transport.liftId;
+      focusLift.status = liftStatus;
+      focusLift.chair = transport.chair;
+      focusLift.progress = transport.phase;
+      this.worldFocus.lift = focusLift;
+    } else this.worldFocus.lift = null;
     this.world?.update?.(camera, this.worldFocus);
     this.driftClouds?.update(elapsed);
     this.birds?.update(elapsed);
@@ -431,6 +501,7 @@ export class Renderer {
     this.rig.hemisphere.intensity = profile.hemisphere.intensity * tod.hemiScale;
     this.rig.fog.color.setHex(tod.horizon);
     this.gl.toneMappingExposure = profile.exposure * tod.exposureScale;
+    this.postFX?.setTone(tod.grade, tod.sunDir);
   }
 
   /** Applies a mountain's presentation profile (lighting + chase framing).
@@ -605,7 +676,7 @@ export class Renderer {
       const c = worldLift.centroid;
       const r = worldLift.syncRadiusM;
       const d2 = (c.x - this.interpolated.x) ** 2 + (c.z - this.interpolated.z) ** 2;
-      if (d2 < r * r) worldLift.update(poses);
+      if (d2 < r * r) worldLift.update(poses, this.interpolated);
       return;
     }
   }
@@ -665,14 +736,51 @@ export class Renderer {
     this.gl.domElement.remove();
   }
 
+  /** Rider decal: on the snow while riding, on the landing spot in the air
+   *  (one downward ground ray per airborne frame). */
+  private updateContactShadow(
+    player: Readonly<SimulationState['player']>,
+    contact: THREE.Vector3,
+    normal: THREE.Vector3,
+    seated: boolean,
+  ): void {
+    let heightM = 0;
+    let visible = !seated;
+    this.shadowGround.copy(contact);
+    if (visible && !player.grounded) {
+      const drop = this.groundClearanceProbe?.(
+        this.interpolated,
+        GROUND_PROBE_DOWN,
+        GROUND_PROBE_MAX_M,
+      );
+      if (typeof drop === 'number') {
+        heightM = drop;
+        this.shadowGround.set(this.interpolated.x, this.interpolated.y - drop, this.interpolated.z);
+      } else {
+        visible = false;
+      }
+    }
+    this.shadowForward.set(player.boardForward.x, player.boardForward.y, player.boardForward.z);
+    this.contactShadow.update(this.shadowGround, normal, this.shadowForward, heightM, visible);
+  }
+
   /** Keeps the shadow frustum around the player. */
   private updateSun(target: Vec3): void {
-    this.sun.position.set(
-      target.x + this.sunOffset.x,
-      target.y + this.sunOffset.y,
-      target.z + this.sunOffset.z,
-    );
-    this.sun.target.position.set(target.x, target.y, target.z);
+    // Snap the volume to whole shadow texels in light space: a frustum that
+    // glides with the rider resamples every static shadow edge each frame,
+    // and at speed the whole slope's shadows shimmer.
+    const cam = this.sun.shadow.camera;
+    const texel = (cam.right - cam.left) / this.sun.shadow.mapSize.x;
+    const dir = this.shadowDir.copy(this.sunOffset).normalize();
+    const right = this.shadowRight.set(0, 1, 0).cross(dir).normalize();
+    const up = this.shadowUp.crossVectors(dir, right);
+    const t = this.shadowTarget.set(target.x, target.y, target.z);
+    const r = Math.round(t.dot(right) / texel) * texel;
+    const u = Math.round(t.dot(up) / texel) * texel;
+    const d = t.dot(dir);
+    t.set(0, 0, 0).addScaledVector(right, r).addScaledVector(up, u).addScaledVector(dir, d);
+    this.sun.position.copy(t).add(this.sunOffset);
+    this.sun.target.position.copy(t);
     this.sun.target.updateMatrixWorld();
   }
 
@@ -680,6 +788,7 @@ export class Renderer {
     this.avatar.dispose();
     this.spray.dispose();
     this.trail.dispose();
+    this.contactShadow.dispose();
     this.driftClouds?.dispose();
     this.driftClouds = null;
     this.birds?.dispose();
@@ -741,7 +850,13 @@ export class Renderer {
   }
 
   private applySize(): void {
-    const basePixelRatio = Math.min(window.devicePixelRatio, renderQuality() === 'low' ? 1 : 2);
+    // `low` renders at 1× on desktop; a phone's CSS pixels are too coarse for
+    // that (a 3× panel would show a ~400p image), so touch devices get 1.5×.
+    const lowRatio = isTouchDevice() ? 1.5 : 1;
+    const basePixelRatio = Math.min(
+      window.devicePixelRatio,
+      renderQuality() === 'low' ? lowRatio : 2,
+    );
     const pixelRatio = Math.max(0.5, basePixelRatio * this.resScale);
     this.gl.setPixelRatio(pixelRatio);
     this.gl.setSize(this.containerSize.width, this.containerSize.height, false);

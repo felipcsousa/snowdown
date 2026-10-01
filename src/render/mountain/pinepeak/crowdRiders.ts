@@ -54,6 +54,9 @@ const JOIN_CLEAR_M = 320;
 const JOIN_BEHIND_M = 70;
 /** The player this close to a loading point has the gate to themselves (m). */
 const GATE_HOLD_M = 3.4;
+/** The chair crossing the loading point this late in the player's boarding
+ *  hold is the one they sit on (LiftSystem times it to the end of the hold). */
+const SHARE_FROM_PROGRESS = 0.8;
 /** Lean into a carved turn at full edge (rad). */
 const CARVE_BANK = 0.34;
 /** A strapped rider's head already looks down the board, this far left (rad). */
@@ -261,9 +264,22 @@ export function buildRiders(
     const player = focus.position;
     const atLoad = line.sync(chairs(layout.liftId), dt);
     for (const { seat, yaw } of line.arrived()) getOff(lane, seat, yaw);
+    // The player takes one end of their chair; whoever stood ready on the
+    // loading line takes the other. Everyone else waits for the next one.
+    const ride = focus.lift?.id === layout.liftId ? focus.lift : null;
+    const share =
+      ride !== null &&
+      atLoad !== null &&
+      (ride.status === 'boarding'
+        ? ride.progress > SHARE_FROM_PROGRESS
+        : ride.chair === atLoad.chair);
     const boarded = traffic.step(dt, {
       chairAtLoad: atLoad !== null,
-      hold: Math.hypot(player.x - layout.load.x, player.z - layout.load.z) < GATE_HOLD_M,
+      hold:
+        ride?.status === 'boarding' ||
+        Math.hypot(player.x - layout.load.x, player.z - layout.load.z) < GATE_HOLD_M,
+      share,
+      invite: ride?.status === 'boarding' && ride.progress < 0.5,
       canSpawn: (route, s) => {
         if (s === 0) {
           const top = lane.spawns[route]!;
@@ -288,7 +304,7 @@ export function buildRiders(
       hide(view);
       if (chair === null) continue;
       // A single rider takes either end of the chair.
-      const side = b.side !== 0 ? b.side : rng.next() < 0.5 ? 1 : -1;
+      const side = share ? -1 : b.side !== 0 ? b.side : rng.next() < 0.5 ? 1 : -1;
       if (!seen) {
         line.board(chair, { side, jacket: view.jacket, board: view.board });
         continue;
