@@ -120,6 +120,12 @@ describe('RiderPresentation — fall side and landing pulse', () => {
 });
 
 describe('RiderPresentation — feedback scalars', () => {
+  it('walking cadence ignores vertical descent speed', () => {
+    const pres = new RiderPresentation();
+    const walker = riding(1.2, { onFoot: true, velocity: { x: 0, y: -3, z: -1.2 } });
+    expect(pres.frame(walker, walker, false, INPUT, DT).anim.speedMs).toBeCloseTo(1.2);
+  });
+
   it('spray needs ground and straps: nothing on foot or airborne', () => {
     const pres = new RiderPresentation();
     const carving = riding(12);

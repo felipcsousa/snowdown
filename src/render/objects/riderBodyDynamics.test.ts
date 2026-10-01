@@ -46,6 +46,28 @@ function landing(impactVy: number, airSec = 0.8, afterSec = 1.5) {
 }
 
 describe('RiderBodyDynamics', () => {
+  it('reset reproduces a fresh rider, including history, events and style phase', () => {
+    const body = new RiderBodyDynamics(3);
+    run(body, { edgeDeg: 35, speedMs: 24 }, 1);
+    run(body, { grounded: false, vy: -10, spinRad: 2, airtimeSec: 0.5 }, 0.8);
+    body.reset();
+    expect(body.events).toEqual({ landed: 0, popped: false, edgeChange: false });
+    const fresh = new RiderBodyDynamics(3);
+    for (let i = 0; i < 20; i++) {
+      expect(body.update(cruise, DT)).toEqual(fresh.update(cruise, DT));
+    }
+  });
+
+  it('resuming riding does not treat inactive motion as a pop or landing', () => {
+    const body = new RiderBodyDynamics();
+    run(body, { active: false, grounded: false, vy: -12 }, 1);
+    body.update(cruise, DT);
+    expect(body.events.landed).toBe(0);
+    run(body, { active: false }, 1);
+    body.update({ ...cruise, grounded: false, vy: 5, airtimeSec: 0.4 }, DT);
+    expect(body.events.popped).toBe(false);
+  });
+
   it('heel and toe carves produce clearly different bodies', () => {
     const toe = settled({ edgeDeg: 35, edgePressure: 1, speedMs: 14 });
     const heel = settled({ edgeDeg: -35, edgePressure: 1, speedMs: 14 });

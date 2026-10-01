@@ -388,13 +388,13 @@ GRAB_TAIL = merge(AIR, {
 # Method: front hand grabs the heel edge between the feet, back arched and
 # chest opened to the sky, rear arm thrown out.
 GRAB_METHOD = merge(AIR, {
-    "hip": (0.0, 0.020, -0.380),
+    "hip": (0.0, 0.030, -0.340),
     "hipR": (-0.10, 0.0, 0.30),
-    "spine": (0.60, 0.0, 0.60),
-    "head": (0.10, 0.0, 0.80),
+    "spine": (-0.25, 0.0, 0.60),
+    "head": (-0.10, 0.0, 0.65),
     "handL": (0.080, 0.070, 0.150),
     "handLW": 1.0,
-    "armR": (0.05, -0.20, 0.0),
+    "armR": (-0.15, -0.40, -0.20),
     "elbowR": 0.3,
 })
 
@@ -611,13 +611,15 @@ def clip_skate(t):
     )
 
 
-def keyed(poses):
+def keyed(poses, impact=False):
     """poses: [(t, pose)] sorted; returns f(t) with smoothstep interpolation."""
     def f(t):
-        for (t0, p0), (t1, p1) in zip(poses, poses[1:]):
+        for i, ((t0, p0), (t1, p1)) in enumerate(zip(poses, poses[1:])):
             if t <= t1:
                 u = 0.0 if t1 == t0 else (t - t0) / (t1 - t0)
-                u = u * u * (3 - 2 * u)
+                # A falling body accelerates into contact; the rebound and
+                # recovery use smooth stops. No pause just above the snow.
+                u = u * u if impact and i == 1 else u * u * (3 - 2 * u)
                 return lerp_pose(p0, p1, u)
         return poses[-1][1]
     return f
@@ -625,11 +627,11 @@ def keyed(poses):
 
 clip_fall = keyed([
     (0.00, STANCE),
-    (0.30, FALL_TIP),
-    (0.70, FALL_DOWN),
-    (0.82, add(FALL_DOWN, hip=(0.0, 0.02, 0.02), spine=(-0.12, 0.0, 0.0))),
+    (0.18, FALL_TIP),
+    (0.60, FALL_DOWN),
+    (0.76, add(FALL_DOWN, hip=(0.0, 0.01, 0.012), spine=(-0.10, 0.0, 0.0))),
     (1.00, FALL_REST),
-])
+], impact=True)
 
 clip_recover = keyed([
     (0.00, FALL_REST),
@@ -654,11 +656,11 @@ def clip_stand(t):
 
 clip_fall_toe = keyed([
     (0.00, STANCE),
-    (0.30, FALL_TOE_TIP),
-    (0.70, FALL_TOE_DOWN),
-    (0.82, add(FALL_TOE_DOWN, hip=(0.0, -0.02, 0.02), spine=(0.10, 0.0, 0.0))),
+    (0.18, FALL_TOE_TIP),
+    (0.60, FALL_TOE_DOWN),
+    (0.76, add(FALL_TOE_DOWN, hip=(0.0, -0.01, 0.012), spine=(0.08, 0.0, 0.0))),
     (1.00, FALL_TOE_REST),
-])
+], impact=True)
 
 clip_recover_toe = keyed([
     (0.00, FALL_TOE_REST),
@@ -711,19 +713,26 @@ def clip_shake(t):
             armR=(0.15 * fade * math.sin(2 * math.pi * 4 * u + 2.0), 0.0, 0.0),
             hip=(0.0, 0.0, 0.01 * fade * math.sin(2 * math.pi * 8 * u)),
         )
+    # End on the exact riding pose so control returning does not pop the hips.
+    if t > 0.85:
+        u = min(1.0, (t - 0.85) / 0.15)
+        p = lerp_pose(p, STANCE, u * u * (3 - 2 * u))
     return p
 
 
 # On foot, board carried at the right side (runtime parents the board to
 # R_Hand): feet back under the hips, right arm down holding the board edge.
 CARRY_BASE = merge(STAND, {
-    "armR": (1.30, 0.10, 0.0),
+    # Abduct the carrying arm: the hand must stay outside the thigh's swept
+    # volume rather than passing over the knee during the forward step.
+    "armR": (0.95, 0.10, 0.0),
     "elbowR": 0.30,
     "spine": (0.04, 0.0, 0.0),
     "hipR": (0.0, 0.0, 0.0),
 })
-# stride (model units ≈ 0.6 m per step at runtime scale); one cycle = 2 steps
-WALK_STEP = 0.34
+# At ~1.8x runtime scale, a 0.40-unit stance over 0.60 seconds is 1.2 m/s.
+# This must match WALK_CLIP_SPEED_MS in riderAnimation.ts.
+WALK_STEP = 0.40
 
 
 def clip_walk_carry(t):
@@ -735,19 +744,25 @@ def clip_walk_carry(t):
         if u < 0.6:  # stance: the planted boot slides back under the body
             v = u / 0.6
             y = -WALK_STEP / 2 + WALK_STEP * v
-            z = 0.0
+            heel = max(0.0, 1.0 - v / 0.22) ** 2
+            toe = max(0.0, (v - 0.72) / 0.28)
+            toe = toe * toe * (3 - 2 * toe)
+            roll = -0.16 * heel + 0.26 * toe
+            z = 0.008 * heel + 0.022 * toe
         else:  # swing: lift and reach forward (front = −Y)
             v = (u - 0.6) / 0.4
             e = v * v * (3 - 2 * v)
             y = WALK_STEP / 2 - WALK_STEP * e
-            z = 0.055 * math.sin(math.pi * v)
+            z = 0.075 * math.sin(math.pi * v) + 0.022 * (1 - v) + 0.008 * v
+            roll = 0.26 * (1 - e) - 0.16 * e
         feet[side] = (rest_x, y + 0.01, z)
+        p[f"foot{side}R"] = (roll, 0.0, 0.0)
     p["footL"] = feet["L"]
     p["footR"] = feet["R"]
     # hips: bob twice per cycle, sway over the stance foot, slight yaw
-    p["hip"] = (0.012 * math.cos(2 * math.pi * t), -0.005, -0.012 + 0.010 * math.cos(4 * math.pi * t))
-    p["hipR"] = (0.0, 0.0, 0.10 * math.sin(2 * math.pi * t))
-    p["spine"] = (0.06, 0.0, -0.08 * math.sin(2 * math.pi * t))
+    p["hip"] = (0.018 * math.sin(2 * math.pi * t), -0.008, -0.018 - 0.010 * math.cos(4 * math.pi * t))
+    p["hipR"] = (0.0, 0.0, 0.075 * math.sin(2 * math.pi * t))
+    p["spine"] = (0.08, 0.0, -0.06 * math.sin(2 * math.pi * t))
     # free (left) arm swings against the left leg; head steady, looking ahead
     p["armL"] = (1.20, 0.35 * math.sin(2 * math.pi * t + math.pi), 0.0)
     p["elbowL"] = 0.35 + 0.15 * max(0.0, math.sin(2 * math.pi * t + math.pi))

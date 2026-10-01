@@ -59,7 +59,6 @@ const _q4 = new THREE.Quaternion();
 const _q5 = new THREE.Quaternion();
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
-const _v3 = new THREE.Vector3();
 const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();
 const _vC = new THREE.Vector3();
@@ -114,14 +113,17 @@ function solveLeg(
   const c = modelPos(foot, root, _vC);
   const lab = b.distanceTo(a);
   const lcb = c.distanceTo(b);
-  const lat = THREE.MathUtils.clamp(target.distanceTo(a), 0.01, lab + lcb - 1e-3);
+  if (lab < 1e-6 || lcb < 1e-6) return;
+  const lat = THREE.MathUtils.clamp(
+    target.distanceTo(a),
+    Math.abs(lab - lcb) + 1e-6,
+    lab + lcb - 1e-6,
+  );
   const acos = (v: number): number => Math.acos(THREE.MathUtils.clamp(v, -1, 1));
   const ac = _v1.subVectors(c, a).normalize();
   const ab = _v2.subVectors(b, a).normalize();
-  const at = _v3.subVectors(target, a).normalize();
   const acAb0 = acos(ac.dot(ab));
   const baBc0 = acos(_vT.subVectors(a, b).normalize().dot(_vC.subVectors(c, b).normalize()));
-  const acAt0 = acos(ac.dot(at));
   const acAb1 = acos((lcb * lcb - lab * lab - lat * lat) / (-2 * lab * lat));
   const baBc1 = acos((lat * lat - lab * lab - lcb * lcb) / (-2 * lab * lcb));
   // Bend axis: the knee's current plane (fallback: knees bend toward the chest).
@@ -135,13 +137,15 @@ function solveLeg(
   const r0 = _q4.setFromAxisAngle(_vB, acAb1 - acAb0);
   _vB.copy(axis0).applyQuaternion(_q3.copy(bGR).invert());
   calf.quaternion.multiply(_q3.setFromAxisAngle(_vB, baBc1 - baBc0));
-  // Swing the whole leg onto the target.
-  const axis1 = _vC.crossVectors(ac, at);
-  if (axis1.lengthSq() > 1e-10) {
-    axis1.normalize().applyQuaternion(_q3.copy(aGR).invert());
-    r0.multiply(_q3.setFromAxisAngle(axis1, acAt0));
-  }
   thigh.quaternion.multiply(r0);
+  // Bend first, then swing the resulting ankle direction in model space.
+  // Combining the two rotations in the old order drifted off the binding
+  // whenever a hip shift took the target out of the original knee plane.
+  modelPos(thigh, root, _vA);
+  modelPos(foot, root, _vC);
+  _v1.subVectors(_vC, _vA).normalize();
+  _v2.subVectors(target, _vA).normalize();
+  rotateInModel(thigh, root, _q5.setFromUnitVectors(_v1, _v2));
   // Foot keeps its model-space orientation.
   foot.quaternion.copy(modelQuat(calf, root, _q1).invert().multiply(footQ));
 }

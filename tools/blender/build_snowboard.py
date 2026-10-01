@@ -115,36 +115,84 @@ def board(mats):
 
 
 def binding(mats):
-    """Blender frame: X across the board (−X toe side, +X heel side), Y along
-    the board, Z up. Origin at the deck top under the boot centre."""
+    """Compact curved binding, in metres: X toe/heel, Y width, Z up."""
+    from mathutils import Matrix
+
     bm = bmesh.new()
-    parts = []
+    order = ["B_BIND", "B_STRAP", "B_EDGE"]
 
-    def box(mat, c, s, rx=0.0):
-        before = set(bm.faces)
-        from mathutils import Matrix
+    def finish(faces, mat, smooth=False):
+        for face in faces:
+            face.material_index = order.index(mat)
+            face.smooth = smooth
 
-        m = Matrix.Translation(c) @ Matrix.Rotation(rx, 4, "Y") @ Matrix.Diagonal((*s, 1.0))
-        bmesh.ops.create_cube(bm, size=1.0, matrix=m)
-        parts.append((set(bm.faces) - before, mat))
+    def rounded_box(mat, center, size, radius=0.003):
+        old = set(bm.faces)
+        transform = Matrix.Translation(Vector(center)) @ Matrix.Diagonal((*size, 1.0))
+        verts = bmesh.ops.create_cube(bm, size=1.0, matrix=transform)["verts"]
+        edges = {edge for vertex in verts for edge in vertex.link_edges}
+        bmesh.ops.bevel(bm, geom=list(edges), offset=radius, segments=3, affect="EDGES")
+        finish(set(bm.faces) - old, mat)
 
-    # low base plate + slim sidewalls (the boot hides most of it)
-    box("B_BIND", Vector((0.01, 0, 0.008)), (0.25, 0.19, 0.016))
+    def shell(mat, across, rows, sample, thickness):
+        # Closed two-sided grid; rounded silhouettes come from the sampler.
+        layers = []
+        delta = Vector(thickness)
+        for layer in range(2):
+            layers.append([[bm.verts.new(Vector(sample(i / rows, j / across)) + layer * delta)
+                            for j in range(across + 1)] for i in range(rows + 1)])
+        faces = []
+        for layer in range(2):
+            grid = layers[layer]
+            for i in range(rows):
+                for j in range(across):
+                    corners = [grid[i][j], grid[i][j + 1], grid[i + 1][j + 1], grid[i + 1][j]]
+                    faces.append(bm.faces.new(corners if layer else corners[::-1]))
+        boundary = ([(0, j) for j in range(across + 1)] +
+                    [(i, across) for i in range(1, rows + 1)] +
+                    [(rows, j) for j in range(across - 1, -1, -1)] +
+                    [(i, 0) for i in range(rows - 1, 0, -1)])
+        for (i, j), (k, l) in zip(boundary, boundary[1:] + boundary[:1]):
+            faces.append(bm.faces.new([layers[0][i][j], layers[0][k][l], layers[1][k][l], layers[1][i][j]]))
+        finish(faces, mat, smooth=True)
+
+    # Rounded chassis, inset cushioned footbed and low side rails.
+    rounded_box("B_BIND", (0.01, 0, 0.009), (0.25, 0.19, 0.018), 0.005)
+    rounded_box("B_STRAP", (0.005, 0, 0.019), (0.225, 0.165, 0.006), 0.002)
     for side in (-1, 1):
-        box("B_BIND", Vector((0.03, side * 0.1, 0.035)), (0.2, 0.012, 0.045))
-    # highback: thin plate behind the heel, leaning back, with a spine rib
-    box("B_BIND", Vector((0.12, 0, 0.13)), (0.015, 0.17, 0.2), rx=-0.2)
-    box("B_STRAP", Vector((0.125, 0, 0.19)), (0.018, 0.05, 0.08), rx=-0.2)
-    # ankle strap over the instep + toe-cap strap (thin bands)
-    box("B_STRAP", Vector((0.01, 0, 0.12)), (0.045, 0.2, 0.022))
-    box("B_STRAP", Vector((-0.09, 0, 0.07)), (0.035, 0.19, 0.018))
-    bm.normal_update()
-    order = []
-    for faces, mat in parts:
-        if mat not in order:
-            order.append(mat)
-        for f in faces:
-            f.material_index = order.index(mat)
+        rounded_box("B_BIND", (0.035, side * 0.096, 0.032), (0.195, 0.014, 0.038), 0.005)
+
+    def highback(h, t):
+        side = 2 * t - 1
+        width = 0.087 - 0.015 * h
+        # Concave wings wrap around the heel; the crown is rounded and tapered.
+        return (0.116 + 0.026 * h - 0.027 * side * side,
+                width * side, 0.028 + h * (0.205 - 0.014 * side * side))
+
+    shell("B_BIND", 16, 10, highback, (0.007, 0, 0))
+    # Narrow rear support spine follows the highback rather than a tall box.
+    shell("B_STRAP", 4, 8,
+          lambda h, t: (0.124 + 0.023 * h, (2 * t - 1) * (0.018 - 0.006 * h), 0.055 + 0.16 * h),
+          (0.003, 0, 0))
+
+    def strap(center_x, width, crown, base):
+        def sample(u, t):
+            angle = (t - 0.5) * math.pi
+            # Broad padded bridge over the instep, dropping to each side rail.
+            return (center_x + (u - 0.5) * width,
+                    0.096 * math.sin(angle), base + crown * math.cos(angle))
+        shell("B_STRAP", 16, 2, sample, (0, 0, 0.005))
+
+    strap(0.005, 0.045, 0.092, 0.038)
+    strap(-0.085, 0.032, 0.040, 0.035)
+    # Small ratchet housings, metal levers and heel pivots, reused materials.
+    for x, z in ((0.005, 0.055), (-0.085, 0.047)):
+        rounded_box("B_BIND", (x, -0.101, z), (0.029, 0.016, 0.023), 0.004)
+        rounded_box("B_EDGE", (x, -0.111, z + 0.003), (0.019, 0.005, 0.011), 0.002)
+    for side in (-1, 1):
+        rounded_box("B_EDGE", (0.101, side * 0.089, 0.043), (0.014, 0.006, 0.014), 0.002)
+
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
     me = bpy.data.meshes.new("BINDING")
     bm.to_mesh(me)
     bm.free()
@@ -152,8 +200,6 @@ def binding(mats):
     bpy.context.scene.collection.objects.link(ob)
     for mat in order:
         me.materials.append(mats[mat])
-    for p in me.polygons:
-        p.use_smooth = False
     return ob
 
 
@@ -186,6 +232,7 @@ def export(objs):
         export_texcoords=False,
         export_yup=True,
     )
+    bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=BLEND_OUT)
 
 

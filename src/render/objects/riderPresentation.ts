@@ -115,7 +115,7 @@ export class RiderPresentation {
       airtimeSec: curr.airtimeSec,
       grabbing: curr.trickGrabSec > 0,
       grab: curr.trickGrab,
-      speedMs,
+      speedMs: curr.onFoot ? hv : speedMs,
       edgeAngleDeg: curr.board.edgeAngleDeg,
       edgePressure: curr.board.edgePressure,
       brake: input.brake,

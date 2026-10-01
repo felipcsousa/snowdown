@@ -3,6 +3,8 @@ import {
   RIDER_CLIPS,
   clipBlendRate,
   riderAnimTargets,
+  bodyPoseWeight,
+  clipPlaybackRate,
   type RiderAnimInput,
 } from './riderAnimation';
 
@@ -25,6 +27,63 @@ const base: RiderAnimInput = {
 const sum = (w: Record<string, number>): number => Object.values(w).reduce((a, b) => a + b, 0);
 
 describe('riderAnimTargets', () => {
+  it('walking eases continuously out of standing at low speed', () => {
+    const slow = riderAnimTargets({ ...base, onFoot: true, speedMs: 0.3 });
+    expect(slow.weights.walk_carry).toBeGreaterThan(0);
+    expect(slow.weights.walk_carry).toBeLessThan(1);
+    expect(slow.weights.walk_carry + slow.weights.stand_carry).toBeCloseTo(1);
+    expect(slow.loopRate).toBeCloseTo(0.3 / 1.2);
+    expect(riderAnimTargets({ ...base, onFoot: true, speedMs: 0 }).loopRate).toBe(0);
+  });
+
+  it('a fall owns the pose even if the previous on-foot flag remains set', () => {
+    const down = riderAnimTargets({
+      ...base,
+      onFoot: true,
+      condition: 'FALLEN',
+      conditionSec: 0.4,
+    });
+    expect(down.weights.fall).toBe(1);
+    expect(down.weights.walk_carry).toBe(0);
+  });
+
+  it('getting up blends into the shake before recovery ends', () => {
+    const end = riderAnimTargets({ ...base, condition: 'RECOVERING', conditionSec: 1.15 });
+    expect(end.weights.recover).toBeGreaterThan(0);
+    expect(end.weights.shake).toBeGreaterThan(0);
+    expect(end.weights.recover + end.weights.shake).toBeCloseTo(1);
+    expect(end.progress.shake).toBe(0);
+  });
+
+  it('releases a held grab to prepare for nearby snow on descent', () => {
+    const near = riderAnimTargets({
+      ...base,
+      grounded: false,
+      airtimeSec: 0.8,
+      grabbing: true,
+      grab: 'nose',
+      verticalSpeedMs: -6,
+      heightAboveGround: 0.5,
+    });
+    expect(near.weights.ride).toBeGreaterThan(0.8);
+    expect(near.weights.grab_nose).toBeLessThan(0.2);
+    expect(sum(near.weights)).toBeCloseTo(1);
+  });
+
+  it('authored contact poses exclude physics offsets proportionally during blends', () => {
+    const weights = riderAnimTargets(base).weights;
+    const poseWeight = () =>
+      bodyPoseWeight(new Map(RIDER_CLIPS.map((clip) => [clip, weights[clip]])));
+    expect(poseWeight()).toBe(1);
+    weights.ride = 0.25;
+    weights.grab = 0.75;
+    expect(poseWeight()).toBeCloseTo(0.25);
+    weights.ride = 0;
+    weights.grab = 0;
+    weights.fall_toe = 1;
+    expect(poseWeight()).toBe(0);
+  });
+
   it('weights always sum to 1 and are non-negative', () => {
     const cases: Array<Partial<RiderAnimInput>> = [
       {},
@@ -185,6 +244,15 @@ describe('riderAnimTargets', () => {
 });
 
 describe('clipBlendRate', () => {
+  it('one-shots hold their pose during fade-out and walking ignores loop noise', () => {
+    for (const clip of ['fall', 'fall_toe', 'recover', 'recover_toe', 'shake', 'skate'] as const) {
+      expect(clipPlaybackRate(clip, 1.4, 1.06)).toBe(0);
+    }
+    expect(clipPlaybackRate('walk_carry', 1.4, 1.06)).toBe(1.4);
+    expect(clipPlaybackRate('stand_carry', 0, 1.06)).toBe(1);
+    expect(clipPlaybackRate('ride', 1.4, 1.06)).toBeCloseTo(1.484);
+  });
+
   const riding = { condition: 'RIDING' as const, conditionSec: 5, grounded: true, speedMs: 10 };
 
   it('touchdown pulls out of the air far faster than takeoff blends in', () => {
