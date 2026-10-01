@@ -169,10 +169,26 @@ export class GameHud {
       this.hint.textContent = model.location.hint;
     }
 
-    const padActive = document.body.dataset.inputDevice === 'gamepad';
-    this.prompt.textContent = padActive
-      ? model.prompt.replace('Aperte F', 'Aperte Y').replace('Shift', 'B')
-      : model.prompt;
+    const device = document.body.dataset.inputDevice;
+    // Touch: an offer the player can act on becomes the one context button
+    // (TouchControls reads data-touch-action); the rest stays a plain line.
+    let touchAction = '';
+    let prompt = model.prompt;
+    if (device === 'gamepad') {
+      prompt = prompt.replace('Aperte F', 'Aperte Y').replace('Shift', 'B');
+    } else if (device === 'touch') {
+      if (prompt.startsWith('Aperte F para pegar o ')) {
+        touchAction = 'interact';
+        prompt = prompt.replace('Aperte F para pegar o ', 'Pegar o ');
+      } else if (prompt.startsWith('G  ')) {
+        touchAction = 'liftSkip';
+        prompt = 'Pular para o topo';
+      } else {
+        prompt = prompt.replace('Freie (Shift)', 'Puxe para trás');
+      }
+    }
+    this.prompt.textContent = prompt;
+    this.prompt.dataset.touchAction = touchAction;
     this.prompt.style.display = model.prompt ? 'block' : 'none';
 
     if (model.lift) {

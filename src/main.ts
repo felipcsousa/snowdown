@@ -1,6 +1,7 @@
 import './style.css';
 import './style/presentation.css';
 import './style/low-poly-menus.css';
+import './style/title-screen.css';
 import { GameApp } from './app/GameApp';
 import type { ControlMode } from './simulation/controls/ControlTypes';
 

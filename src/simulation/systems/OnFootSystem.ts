@@ -6,8 +6,9 @@ import type { PlayerState } from '../state/PlayerState';
 export const STRAP_HOLD_SEC = 0.5;
 /** Unstrapping is refused above this horizontal speed (m/s). */
 const STRAP_OUT_MAX_SPEED_MS = 3.5;
-/** Walking: forward / backward speed (m/s). */
-export const WALK_SPEED_MS = 1.7;
+/** On-foot speed (m/s): a brisk jog — at a 1.7 m/s stroll, crossing the
+ *  village plaza on foot took a minute of holding one key. */
+export const WALK_SPEED_MS = 3.6;
 /** Turn rate toward the stick direction (rad/s): about-face in ~0.45 s. */
 const WALK_TURN_RATE = 7;
 /** Stick magnitude below this is no walking intent. */
@@ -86,7 +87,7 @@ export class OnFootSystem {
     // Uphill component of the stride along the fall line (normal's slope).
     const n = player.groundNormal;
     const uphill = -(dirX * n.x + dirZ * n.z);
-    if (uphill > 0) speed *= Math.max(0, 1 - uphill * 2.4);
+    if (uphill > 0) speed *= Math.max(0.25, 1 - uphill * 1.8);
     const vy = Math.min(player.velocity.y, 0);
     this.physics.setLinvel(this.body, { x: dirX * speed, y: vy, z: dirZ * speed });
     player.board.edgeAngleDeg = 0;

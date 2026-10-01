@@ -59,7 +59,7 @@ export class PresentationMenu {
         this.page === 'settings'
           ? settingsMarkup(this.store)
           : this.page === 'controls'
-            ? controlsMarkup
+            ? controlsMarkup()
             : `<nav class="pause-actions">
       <button data-action="resume" class="primary-action">Continuar ${icon('arrow')}</button><button data-action="map">Mapa da montanha</button>
       <button data-action="result" ${this.actions.hasResult() ? '' : 'disabled'}>Última descida</button>

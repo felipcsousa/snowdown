@@ -1,0 +1,144 @@
+/* ======================================================================
+   Title screen. The backdrop is a film of PinePeak recorded from the game
+   renderer; the home page stays out of its way — wordmark and one action
+   low on the left, the two secondary pages as quiet text.
+   ====================================================================== */
+video.menu-art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #14263a;
+  filter: none;
+}
+.menu-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 100%;
+}
+.mode-menu[data-page='home'] .menu-stage {
+  align-items: flex-end;
+}
+
+/* Home: the picture carries the screen; only its foot is darkened. */
+.mode-menu[data-page='home'] .menu-shade {
+  background:
+    linear-gradient(0deg, rgba(8, 18, 30, 0.86), rgba(8, 18, 30, 0.38) 34%, transparent 62%),
+    linear-gradient(90deg, rgba(8, 18, 30, 0.32), transparent 55%);
+}
+.mode-menu[data-page='home'] .menu-content {
+  width: auto;
+  max-width: none;
+  margin: 0;
+  padding: 0 clamp(24px, 5vw, 72px) clamp(28px, 6vh, 64px);
+  gap: clamp(16px, 3vh, 30px);
+}
+.mode-menu[data-page='home'] .menu-brand {
+  margin: 0;
+}
+.mode-menu[data-page='home'] .brand-mark {
+  margin: 0;
+  font-size: clamp(12px, 1.5vw, 17px);
+  letter-spacing: 0.24em;
+  color: rgba(244, 247, 252, 0.86);
+}
+.mode-menu[data-page='home'] .brand-mark .ui-icon {
+  width: 1.5em;
+  height: 1.5em;
+}
+.mode-menu[data-page='home'] h1 {
+  margin: 6px 0 0;
+  font-size: clamp(64px, 12vw, 164px);
+  line-height: 0.9;
+  letter-spacing: 0.01em;
+  transform: skew(-6deg);
+  transform-origin: left bottom;
+  text-shadow:
+    0 0.04em 0 #3d6176,
+    0 0.07em 0 #112c40,
+    0 0.16em 0.3em rgba(0, 0, 0, 0.3);
+}
+.mode-menu[data-page='home'] .title-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 28px;
+  max-width: none;
+}
+.mode-menu[data-page='home'] .title-actions .primary-action {
+  min-width: min(300px, 70vw);
+  min-height: 64px;
+  font-size: 30px;
+}
+.title-secondary {
+  display: flex;
+  gap: 24px;
+}
+.title-actions button.link-action {
+  min-height: 44px;
+  padding: 0 2px;
+  background: none;
+  box-shadow: none;
+  clip-path: none;
+  color: rgba(244, 247, 252, 0.9);
+  font:
+    700 18px/1 'Barlow Condensed',
+    sans-serif;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  border-bottom: 2px solid rgba(244, 247, 252, 0.35);
+  border-radius: 0;
+}
+.title-actions button.link-action::before,
+.title-actions button.link-action::after {
+  content: none;
+}
+.title-actions button.link-action:hover,
+.title-actions button.link-action:focus-visible {
+  background: none;
+  color: #fff;
+  border-bottom-color: #f0915c;
+}
+.mode-menu[data-page='home'] .menu-footnote {
+  display: none;
+}
+
+/* The wordmark and the actions arrive after the picture. */
+@keyframes title-rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+.mode-menu[data-page='home'] .menu-brand {
+  animation: title-rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) 0.15s both;
+}
+.mode-menu[data-page='home'] .title-actions {
+  animation: title-rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) 0.4s both;
+}
+.reduce-motion .mode-menu .menu-brand,
+.reduce-motion .mode-menu .title-actions {
+  animation: none;
+}
+
+/* Phones in landscape: the home page is laid out, not scaled. */
+@media (max-height: 520px) {
+  .mode-menu[data-page='home'] .menu-content {
+    zoom: 1;
+    padding-bottom: calc(18px + env(safe-area-inset-bottom));
+    padding-left: calc(24px + env(safe-area-inset-left));
+    gap: 12px;
+  }
+  .mode-menu[data-page='home'] h1 {
+    font-size: clamp(54px, 22vh, 96px);
+  }
+  .mode-menu[data-page='home'] .title-actions .primary-action {
+    min-height: 52px;
+    min-width: 220px;
+    font-size: 24px;
+  }
+  .title-actions button.link-action {
+    font-size: 15px;
+  }
+}

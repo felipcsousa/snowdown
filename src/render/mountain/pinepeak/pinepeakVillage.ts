@@ -46,12 +46,17 @@ interface ChaletSpec {
 const WOODS = [0x7b4a2b, 0x8c5a35, 0x6a3f27, 0x94643d];
 const STONE = new THREE.Color(0x8d8f96);
 const SNOW = new THREE.Color(0xf3f7fc);
-const FASCIA = new THREE.Color(0x3c2a1f);
+const FASCIA = new THREE.Color(0x553a2a);
 const TRIM = new THREE.Color(0xe9dcc6);
 const SHUTTER = new THREE.Color(0x2f6b3f);
 /** Joinery, not a hole: a leaf in its own canopy's shade crushes FASCIA to
  *  black, and a black rectangle is not a door. */
 const DOOR = new THREE.Color(0x4a3020);
+/** Raised panels of a door leaf: lighter timber, not white card. */
+const DOOR_PANEL = new THREE.Color(0x7a5236);
+/** Lime render on a lodge's masonry floor, and its painted house sign. */
+const PLASTER = new THREE.Color(0xe6dccb);
+const SIGN = new THREE.Color(0x9c2f25);
 
 /** Glass, then the dark reveal around it. At forty metres the frame is what
  *  makes a window read as a window; bare glass is just a bright rectangle. */
@@ -241,6 +246,9 @@ function paneZ(
   }
   parts.push(box(0.06, WIN_H, FRAME_D * 0.8, x, y, zf + side * 0.02, TRIM));
   parts.push(box(WIN_W, 0.06, FRAME_D * 0.8, x, y, zf + side * 0.02, TRIM));
+  // A sill, and the snow that settled on it.
+  parts.push(box(WIN_W + 0.3, 0.07, 0.24, x, y - WIN_H / 2 - 0.1, zFace + side * 0.12, FASCIA));
+  parts.push(box(WIN_W + 0.26, 0.06, 0.2, x, y - WIN_H / 2 - 0.035, zFace + side * 0.12, SNOW));
   if (shutters) {
     for (const s of [-1, 1]) {
       parts.push(
@@ -294,7 +302,7 @@ function doorZ(
   const zf = zFace + 0.03;
   parts.push(box(w, h, 0.1, x, y0 + h / 2, zf, DOOR));
   for (const f of [0.28, 0.68]) {
-    parts.push(box(w * 0.66, h * 0.28, 0.06, x, y0 + h * f, zf + 0.04, TRIM));
+    parts.push(box(w * 0.66, h * 0.28, 0.06, x, y0 + h * f, zf + 0.04, DOOR_PANEL));
   }
   parts.push(box(0.09, 0.09, 0.07, x + w * 0.34, y0 + h * 0.46, zf + 0.06, TRIM));
   parts.push(box(w * 0.86, 0.09, 0.06, x, y0 + h * 0.88, zf + 0.04, TRIM));
@@ -323,7 +331,34 @@ function buildChalet(
   const parts: THREE.BufferGeometry[] = [];
   const win: THREE.BufferGeometry[] = [];
   parts.push(box(w + 0.4, 1.4, d + 0.4, 0, 0.3, 0, STONE));
-  parts.push(box(w, wallH, d, 0, 1 + wallH / 2, 0, wood));
+  if (spec.kind === 'lodge') {
+    // An alpine lodge is not one timber box: a rendered masonry ground floor
+    // carries the timber storeys, with a heavy beam where they meet.
+    parts.push(box(w, floorH, d, 0, 1 + floorH / 2, 0, PLASTER));
+    parts.push(box(w, wallH - floorH, d, 0, 1 + floorH + (wallH - floorH) / 2, 0, wood));
+    parts.push(box(w + 0.3, 0.34, d + 0.3, 0, 1 + floorH, 0, FASCIA));
+    for (let f = 2; f < spec.floors; f++) {
+      parts.push(box(w + 0.16, 0.16, d + 0.16, 0, 1 + floorH * f, 0, FASCIA));
+    }
+    // Corner posts: the frame the boards are hung on.
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        parts.push(
+          box(
+            0.34,
+            wallH - floorH,
+            0.34,
+            (sx * w) / 2,
+            1 + floorH + (wallH - floorH) / 2,
+            (sz * d) / 2,
+            FASCIA,
+          ),
+        );
+      }
+    }
+  } else {
+    parts.push(box(w, wallH, d, 0, 1 + wallH / 2, 0, wood));
+  }
   parts.push(gable(w, rise, d - 0.1, 1 + wallH, wood));
   parts.push(...roof(w, rise, d, 1 + wallH, 1.3));
   // Balcony across the front at the top floor. The lodge gets balcony bays
@@ -364,6 +399,9 @@ function buildChalet(
         }
         parts.push(box(0.18, 0.34, 0.9, wx - bw / 2 + 0.2, by - 0.28, d / 2 + 0.45, FASCIA));
         parts.push(box(0.18, 0.34, 0.9, wx + bw / 2 - 0.2, by - 0.28, d / 2 + 0.45, FASCIA));
+        // Snow lying on the rail and the deck: it has been snowing here.
+        parts.push(box(bw + 0.06, 0.1, 0.2, wx, by + 0.66, d / 2 + 1.25, SNOW));
+        parts.push(box(bw * 0.92, 0.07, 0.5, wx, by + 0.15, d / 2 + 0.95, SNOW));
       }
     }
     for (const side of [-1, 1] as const) {
@@ -382,6 +420,15 @@ function buildChalet(
     parts.push(box(7.8, 0.3, 1.5, 0, 1 + 4.3, d / 2 + 0.6, SNOW));
     for (const s of [-1, 1]) {
       paneZ(parts, win, s * 2.6, d / 2 + 1.1, 1 + 2.2, 1, false);
+    }
+    // The house sign over the door: a painted board on two brackets.
+    parts.push(box(4.6, 0.9, 0.14, 0, 1 + 5.35, d / 2 + 0.62, SIGN));
+    parts.push(box(4.9, 0.12, 0.2, 0, 1 + 5.86, d / 2 + 0.62, TRIM));
+    parts.push(box(4.9, 0.12, 0.2, 0, 1 + 4.84, d / 2 + 0.62, TRIM));
+    parts.push(box(4.7, 0.08, 0.3, 0, 1 + 5.96, d / 2 + 0.64, SNOW));
+    // Stone piers framing the entrance bay.
+    for (const s of [-1, 1]) {
+      parts.push(box(0.7, 4.2, 0.5, s * 3.75, 1 + 2.1, d / 2 + 0.95, STONE));
     }
   }
   doorZ(parts, 0, d / 2 + (lodge ? 1.1 : 0), 1, lodge ? 1.6 : 1.3, 2.2);
@@ -417,7 +464,9 @@ function buildChalet(
     surfaceCoordinates(part, material);
   }
   const body = mergeGeometries(parts)!;
-  const windows = mergeGeometries(win.map((g) => colored(g, new THREE.Color(0xffffff))))!;
+  // The panes keep the sky gradient skyGlass() painted: repainting them
+  // white here is what made the lodge's windows read as sheets of paper.
+  const windows = mergeGeometries(win)!;
   for (const g of [...parts, ...win]) g.dispose();
   const m = new THREE.Matrix4().compose(
     new THREE.Vector3(spec.x, groundY, spec.z),

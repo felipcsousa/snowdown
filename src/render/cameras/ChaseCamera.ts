@@ -58,6 +58,11 @@ function smoothstep(x: number, a: number, b: number): number {
  * terrain collision avoidance, speed FOV, subtle roll from the edge, landing
  * anticipation and data-driven impact shake/dip. Presentation only.
  */
+/** Look-target height over the rider's centre (m). At hip level the board
+ *  stays in frame at walking pace and on flats; aimed at the head the lens
+ *  sat level and cropped the rider at the knees. */
+const LOOK_HEIGHT_M = 0.7;
+
 export class ChaseCamera {
   readonly camera: THREE.PerspectiveCamera;
 
@@ -92,6 +97,10 @@ export class ChaseCamera {
   /** Eased 0..1 blend into the chairlift framing. */
   private liftBlend = 0;
   private snapped = false;
+  /** Smoothed free distance along rider→lens (m); NaN until first probed. */
+  private clearDist = Number.NaN;
+  /** How long the rider→lens ray has been continuously blocked (s). */
+  private blockedSec = 0;
   /** Critically damped 0..1 social-framing blend (+ velocity). */
   private social = 0;
   private socialVel = 0;
@@ -224,8 +233,10 @@ export class ChaseCamera {
       this.posVel.set(0, 0, 0);
       this.lookVel.set(0, 0, 0);
       this.snapped = true;
+      this.clearDist = Number.NaN;
+      this.blockedSec = 0;
       this.pos.copy(desired);
-      this.look.set(input.position.x, input.position.y + 1.1, input.position.z);
+      this.look.set(input.position.x, input.position.y + LOOK_HEIGHT_M, input.position.z);
     }
     // --- critically damped spring; Y uses a softer stiffness (vertical smoothing) ---
     this.integrateAxis(this.pos, this.posVel, desired, t.stiffnessH, t.stiffnessV, dt);
@@ -255,22 +266,6 @@ export class ChaseCamera {
       leadZ *= s;
     }
 
-    // --- collision avoidance along player→camera ---
-    if (probe) {
-      const origin: Vec3 = { x: input.position.x, y: input.position.y + 0.5, z: input.position.z };
-      const dx = this.pos.x - origin.x;
-      const dy = this.pos.y - origin.y;
-      const dz = this.pos.z - origin.z;
-      const len = Math.hypot(dx, dy, dz);
-      if (len > 0.5) {
-        const dir: Vec3 = { x: dx / len, y: dy / len, z: dz / len };
-        const hit = probe(origin, dir, len);
-        if (hit !== null) {
-          const keep = Math.max(0.5, hit * t.collisionKeepFraction);
-          this.pos.set(origin.x + dir.x * keep, origin.y + dir.y * keep, origin.z + dir.z * keep);
-        }
-      }
-    }
     // Ground clearance over the last contact point. While clamped, the Y
     // spring's downward recovery is killed — otherwise spring and clamp fight
     // at frame frequency and the lens bounces.
@@ -305,11 +300,52 @@ export class ChaseCamera {
       }
     }
 
+    // --- obstruction along player→lens ---
+    // Render-side only: the spring state is never clamped (snapping it to
+    // the hit point made the spring and the clamp fight). The ray runs to
+    // the lens AS RENDERED (spring + lead): probing the lagging spring state
+    // swept metres of slope behind the shot at speed, and dropping the lead
+    // on a hit jumped the lens by the whole follow lag. An occluder must
+    // also persist before the lens reacts — a gate pole or a trunk crossing
+    // the ray for a frame or two at speed is not a wall. The free distance
+    // then closes fast and reopens slowly, and squeezed against a wall the
+    // lens rises so it looks down over the rider.
+    let occX = 0;
+    let occY = 0;
+    let occZ = 0;
+    if (probe) {
+      const origin: Vec3 = { x: input.position.x, y: input.position.y + 0.9, z: input.position.z };
+      const dx = this.pos.x + leadX - origin.x;
+      const dy = this.pos.y - origin.y;
+      const dz = this.pos.z + leadZ - origin.z;
+      const len = Math.hypot(dx, dy, dz);
+      if (len > 0.5) {
+        const dir: Vec3 = { x: dx / len, y: dy / len, z: dz / len };
+        const hit = probe(origin, dir, len);
+        this.blockedSec = hit === null ? 0 : this.blockedSec + dt;
+        const blocked = hit !== null && this.blockedSec >= t.collisionHoldSec;
+        const target = blocked ? Math.max(t.collisionMinDist, hit * t.collisionKeepFraction) : len;
+        if (!Number.isFinite(this.clearDist)) this.clearDist = len;
+        const rate = target < this.clearDist ? t.collisionInRate : t.collisionOutRate;
+        this.clearDist += (target - this.clearDist) * Math.min(1, dt * rate);
+        // Never tracked beyond the shot itself: once the lens is free the
+        // next obstruction closes in from the framing distance, not from a
+        // stale longer one.
+        this.clearDist = Math.min(this.clearDist, len);
+        const squeeze = 1 - this.clearDist / len;
+        if (squeeze > 1e-3) {
+          occX = -dx * squeeze;
+          occY = -dy * squeeze + squeeze * t.collisionLift;
+          occZ = -dz * squeeze;
+        }
+      }
+    }
+
     // --- look target: position + look-ahead, pulled toward landing when airborne ---
     const la = Math.min(t.lookaheadMaxM, horizSpeed * t.lookaheadSec);
     const laX = horizSpeed > 0.5 ? (input.velocity.x / horizSpeed) * la : 0;
     const laZ = horizSpeed > 0.5 ? (input.velocity.z / horizSpeed) * la : 0;
-    this.tmpB.set(input.position.x + laX, input.position.y + 1.1, input.position.z + laZ);
+    this.tmpB.set(input.position.x + laX, input.position.y + LOOK_HEIGHT_M, input.position.z + laZ);
     // On steep terrain the flat look-ahead sits ABOVE the line of travel and
     // the player sinks to the bottom of the frame — at speed, aim along the
     // velocity instead so the view pitches with the slope.
@@ -368,9 +404,12 @@ export class ChaseCamera {
       Math.sin(this.buzzTime * 53 + 0.7) * buzz;
     // Rendered position = spring state + lead (output-only lag cancel).
     this.camera.position.set(
-      this.pos.x + leadX + shakeX,
-      this.pos.y - Math.max(-0.5, this.dip) + Math.sin(this.buzzTime * 63 + 2.1) * buzz * 0.7,
-      this.pos.z + leadZ + shakeZ,
+      this.pos.x + leadX + occX + shakeX,
+      this.pos.y +
+        occY -
+        Math.max(-0.5, this.dip) +
+        Math.sin(this.buzzTime * 63 + 2.1) * buzz * 0.7,
+      this.pos.z + leadZ + occZ + shakeZ,
     );
     this.camera.lookAt(this.look);
 

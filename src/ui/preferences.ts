@@ -1,3 +1,5 @@
+import { defaultQuality } from '../render/quality';
+
 export interface Preferences {
   master: number;
   effects: number;
@@ -32,7 +34,7 @@ export function normalizePreferences(raw: unknown): Preferences {
     hudScale: number('hudScale', 0.8, 1.2),
     minimap: typeof p.minimap === 'boolean' ? p.minimap : true,
     reducedMotion: typeof p.reducedMotion === 'boolean' ? p.reducedMotion : false,
-    quality: p.quality === 'low' ? 'low' : 'high',
+    quality: p.quality === 'low' || p.quality === 'high' ? p.quality : defaultQuality(),
   };
 }
 export class PreferenceStore {

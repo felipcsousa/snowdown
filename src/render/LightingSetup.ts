@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { HORIZON_COLOR, SUN_DIR } from './SkyDome';
-import { renderQuality } from './quality';
+import { isMobileTier, renderQuality } from './quality';
 
 /**
  * P12.4 — single home of the sun/sky/ambient/exposure/fog look (lighting &
@@ -71,15 +71,19 @@ export function setupLighting(
 
   const sun = new THREE.DirectionalLight(0xfffaf2, profile.sun.intensity);
   sun.castShadow = true;
-  const shadowSize = renderQuality() === 'low' ? 2048 : 4096;
+  // Phone tier: a 1024² map over ±130 m keeps the same texel density on the
+  // snow around the rider while the shadow pass draws a fraction of the slope.
+  const mobile = isMobileTier();
+  const shadowSize = mobile ? 1024 : renderQuality() === 'low' ? 2048 : 4096;
+  const shadowHalfM = mobile ? 130 : 340;
   sun.shadow.mapSize.set(shadowSize, shadowSize);
   // The shadow volume follows the player and covers the whole visible slope
   // (~340 m each way): 4096² over 680 m ≈ 6 texels/m at PCFSoft quality.
   sun.shadow.camera.near = 20;
-  sun.shadow.camera.left = -340;
-  sun.shadow.camera.right = 340;
-  sun.shadow.camera.top = 340;
-  sun.shadow.camera.bottom = -340;
+  sun.shadow.camera.left = -shadowHalfM;
+  sun.shadow.camera.right = shadowHalfM;
+  sun.shadow.camera.top = shadowHalfM;
+  sun.shadow.camera.bottom = -shadowHalfM;
   sun.shadow.bias = -0.00015;
   // ~2 shadow texels in world units: suppress grazing-angle acne without
   // detaching tower/board contact shadows.

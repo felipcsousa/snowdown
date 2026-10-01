@@ -1,6 +1,7 @@
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { applyAssetSurface } from './assetSurfaces';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { PropPlacement } from './mountainLanguage';
 
 /** Authored alpine timing cabin, dimensions shared with the obstacle bake. */
@@ -23,13 +24,21 @@ export function buildTimingCabins(
   applyAssetSurface(wood, 'wood', 0.8);
   applyAssetSurface(trim, 'metal', 2);
   applyAssetSurface(signal, 'metal', 2);
-  const geometries: THREE.BufferGeometry[] = [];
+  // Every cabin is ~30 boxes; drawn one by one that is hundreds of draw
+  // calls for a few thousand triangles. Baked per material instead.
+  const parts = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const local = new THREE.Matrix4();
+  const world = new THREE.Matrix4();
+  const euler = new THREE.Euler();
+  const quat = new THREE.Quaternion();
   for (const p of plan.filter((p) => p.kind === 'timingHut')) {
-    const cabin = new THREE.Group();
-    cabin.position.set(p.x, heightAt(p.x, p.z) + (p.lift ?? 0), p.z);
-    cabin.rotation.y = p.yaw;
-    cabin.scale.setScalar(p.scale ?? 1);
-    group.add(cabin);
+    const scale = p.scale ?? 1;
+    world.compose(
+      new THREE.Vector3(p.x, heightAt(p.x, p.z) + (p.lift ?? 0), p.z),
+      quat.setFromEuler(euler.set(0, p.yaw, 0)),
+      new THREE.Vector3(scale, scale, scale),
+    );
+    const cabinWorld = world.clone();
     const box = (
       w: number,
       h: number,
@@ -41,13 +50,15 @@ export function buildTimingCabins(
       roll = 0,
     ) => {
       const geometry = new RoundedBoxGeometry(w, h, d, 1, Math.min(0.025, w / 5, h / 5, d / 5));
-      geometries.push(geometry);
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.position.set(x, y, z);
-      mesh.rotation.z = roll;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      cabin.add(mesh);
+      local.compose(
+        new THREE.Vector3(x, y, z),
+        new THREE.Quaternion().setFromEuler(euler.set(0, 0, roll)),
+        new THREE.Vector3(1, 1, 1),
+      );
+      geometry.applyMatrix4(local.premultiply(cabinWorld));
+      let list = parts.get(material);
+      if (!list) parts.set(material, (list = []));
+      list.push(geometry);
     };
     box(2.2, 2.3, 1.8, 0, 1.15, 0, wood);
     box(2.34, 0.18, 1.94, 0, 0.09, 0, trim);
@@ -68,6 +79,17 @@ export function buildTimingCabins(
     box(0.08, 0.045, 0.17, -1.18, 1.03, 0.35, signal);
     box(0.33, 0.45, 0.08, 0.86, 0.58, 0.95, signal);
     box(0.11, 0.9, 0.11, 0.82, 2.94, -0.46, trim);
+  }
+  const geometries: THREE.BufferGeometry[] = [];
+  for (const [material, list] of parts) {
+    const merged = mergeGeometries(list);
+    for (const g of list) g.dispose();
+    if (!merged) continue;
+    geometries.push(merged);
+    const mesh = new THREE.Mesh(merged, material);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
   }
   return {
     group,

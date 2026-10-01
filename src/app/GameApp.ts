@@ -4,6 +4,8 @@ import { GamepadInput } from '../input/GamepadInput';
 import { SKATE_PULSE_DECAY } from '../render/objects/riderAnimation';
 import { InputManager } from '../input/InputManager';
 import { KeyboardInput } from '../input/KeyboardInput';
+import { TouchInput } from '../input/TouchInput';
+import { isTouchPrimary, TouchControls } from '../ui/TouchControls';
 import { RapierPhysicsAdapter } from '../physics/RapierPhysicsAdapter';
 import { Renderer } from '../render/Renderer';
 import { RideAudio } from '../audio/RideAudio';
@@ -139,6 +141,7 @@ export class GameApp {
   private readonly audio = new RideAudio();
   private readonly preferences = new PreferenceStore();
   private presentationMenu: PresentationMenu | null = null;
+  private touchControls: TouchControls | null = null;
   private paused = false;
   private menuPadHeld = false;
   private inputBlockedUntilRelease = false;
@@ -311,6 +314,8 @@ export class GameApp {
       cancelAnimationFrame(this.rafHandle);
       this.presentationMenu?.dispose();
       this.presentationMenu = null;
+      this.touchControls?.dispose();
+      this.touchControls = null;
       this.resultOverlay?.dispose();
       this.resultOverlay = null;
       this.game?.dispose();
@@ -449,7 +454,20 @@ export class GameApp {
     this.speedLines = new SpeedLines(this.container);
     this.audio.ensureStarted();
     stage('audio');
-    this.input = new InputManager([new KeyboardInput(window), new GamepadInput(navigator)]);
+    const touch = new TouchInput();
+    this.input = new InputManager([new KeyboardInput(window), new GamepadInput(navigator), touch]);
+    // Phones get the on-screen controls up front; a touchscreen laptop gets
+    // them on the first finger.
+    const mountTouch = (): void => {
+      if (this.touchControls || this.disposed) return;
+      document.body.dataset.inputDevice = 'touch';
+      this.touchControls = new TouchControls(this.container, touch, {
+        pause: () => (this.paused ? this.resume() : this.openPause()),
+        map: () => this.game?.toggleMap(),
+      });
+    };
+    if (isTouchPrimary()) mountTouch();
+    else window.addEventListener('touchstart', mountTouch, { once: true, passive: true });
     this.minimap = new Minimap(this.container);
     this.minimap.setLandmarks(bundle.game?.landmarks ?? []);
     stage('input');
@@ -508,6 +526,7 @@ export class GameApp {
     window.removeEventListener('keydown', this.onRestartKey);
     window.removeEventListener('keydown', this.onPresentationKey, true);
     this.presentationMenu?.dispose();
+    this.touchControls?.dispose();
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.modeMenu?.dispose();
     this.resultOverlay?.dispose();
@@ -671,6 +690,7 @@ export class GameApp {
 
     // --- Game layer (session/HUD/trail map) + technical UI ---
     this.game?.update(this.simulation, frameDeltaSec);
+    this.touchControls?.update(speedKmh / 3.6);
     const hudCtx = this.hudViewContext();
     this.hud.update(buildHudData(hudCtx));
     if (this.debugOverlay.isVisible) {

@@ -1,0 +1,14 @@
+{
+  "name": "Snowdown — PinePeak Mountain Resort",
+  "short_name": "Snowdown",
+  "description": "Snowboard pela montanha de PinePeak: cinco pistas, park, teleféricos e medalhas.",
+  "lang": "pt-BR",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#102431",
+  "theme_color": "#102431",
+  "categories": ["games", "sports"],
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

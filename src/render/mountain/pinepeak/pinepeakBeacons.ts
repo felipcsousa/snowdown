@@ -127,6 +127,30 @@ export function placeBeacons(
     { height: 30, flag: [5.5, 3.3], colors: [PLAZA_COLORS[0]!] },
   );
 
+  // The arrival avenue: past the finish arch the run-out was a hundred metres
+  // of blank snow before the square. Two lines of 9 m masts in the plaza's
+  // colours open from the arch toward the village and carry the eye (and the
+  // rider) in. Each mast takes the free spot nearest its place in the line,
+  // so the lines bend around the run-outs and the way to the Summit Express.
+  const archZ = VILLAGE.z + VILLAGE.radius * 0.72;
+  for (let k = 0; k < 6; k++) {
+    for (const side of [-1, 1]) {
+      // East of the arch riders peel off to the Summit Express: that line
+      // only begins once they are through.
+      if (side > 0 && k < 3) continue;
+      const want = { x: VILLAGE.x + side * (17 + k * 3.2), z: archZ - 18 - k * 15 };
+      const cands: XZ[] = [];
+      for (let dz = -6; dz <= 6; dz += 2) {
+        for (let dx = 0; dx <= 12; dx += 2) cands.push({ x: want.x + side * dx, z: want.z + dz });
+      }
+      take('avenue', want, cands, [VILLAGE_FIRE, VILLAGE_CAFE_EAST, VILLAGE_CAFE_WEST], 13, {
+        height: 9,
+        flag: [2.2, 1.3],
+        colors: [PLAZA_COLORS[(k + (side > 0 ? 2 : 0)) % PLAZA_COLORS.length]!],
+      });
+    }
+  }
+
   // Lift bases: two 12 m masts near the queue's far side, off the terrace.
   for (const lift of LIFTS) {
     const plan = liftLoadingPlan(lift);

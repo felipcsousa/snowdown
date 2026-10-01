@@ -43,6 +43,17 @@ esquerdo dirige (eixo X) e distribui o peso (eixo Y); `A`/Cross faz o pop,
 teleférico e `RB`/R1 rema. Em Pro, `LT` e `RT` aplicam pressão no heel e no
 toe edge; o Simple ignora os gatilhos.
 
+## Toque (celular e tablet)
+
+Em telas de toque os controles aparecem sozinhos: a metade esquerda é um
+stick flutuante (arraste para curvar; para cima/baixo distribui o peso) e à
+direita ficam `Saltar` (segure para carregar o pop, solte para saltar),
+`Frear`, `Agachar` (grab no ar), `Remar` (segure para soltar a prancha) e
+`Lift`. `II` pausa e `Mapa` abre o mapa de pistas. Num notebook com tela de
+toque eles surgem no primeiro toque. Sem preferência salva, esses aparelhos
+começam na qualidade Desempenho, com um perfil próprio de celular (LODs e
+sombras mais curtos); a opção continua em Configurações.
+
 ## Truques e park
 
 Giros, flips, grabs e slides em boxes somam pontos. O jogo avalia rotação,

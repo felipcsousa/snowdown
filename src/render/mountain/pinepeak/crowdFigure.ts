@@ -1,5 +1,7 @@
+import { isMobileTier } from '../../quality';
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { crowdLodGeometry, crowdLodIndex } from './crowdLod';
 import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
 import type { Rng } from '../../../simulation/Rng';
 import type { BoardSet } from './crowdBoards';
@@ -22,9 +24,13 @@ const RIDER_HEIGHT_M = 1.8 * PROP_SCALE;
 /** Animate only inside this radius (m) of the camera. */
 export const ANIMATE_RADIUS_M = 450;
 /** Hide a person beyond this (m): 10 k-tri skinned clones are not scenery. */
-const VISIBLE_RADIUS_M = 700;
+const VISIBLE_RADIUS_M = isMobileTier() ? 180 : 700;
 /** People within this radius cast shadows (m). */
 const SHADOW_RADIUS_M = 120;
+/** Past this a figure draws the simplified mesh (see crowdLod.ts); the gap
+ *  to LOD_NEAR_M keeps a figure at the threshold from flickering. */
+const LOD_FAR_M = 26;
+const LOD_NEAR_M = 21;
 /** People within this radius animate every frame; beyond, every other (m). */
 const FULL_RATE_RADIUS_M = 70;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -166,7 +172,8 @@ function bakePose(
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   const uv = src.getAttribute('uv');
   if (uv) geometry.setAttribute('uv', uv.clone());
-  if (src.index) geometry.setIndex(src.index.clone());
+  // Seated passengers hang overhead on the chairs: always the light index.
+  if (src.index) geometry.setIndex(crowdLodIndex(src) ?? src.index.clone());
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
   const frontFoot =
@@ -226,6 +233,8 @@ export class Figure {
   private shadows = true;
   /** Distance to the camera this frame (m): see `see`. */
   private dist = Infinity;
+  /** Drawing the simplified mesh. */
+  private lod = false;
   /** A gesture waiting for its cue (s from now; < 0: none). */
   private cue = -1;
   private cued = '';
@@ -332,6 +341,24 @@ export class Figure {
     if (cheers(size, distM, rng.next())) this.gesture('cheer', rng.range(0.1, 0.8));
   }
 
+  /** Full mesh up close, the shared simplified index beyond. */
+  private setDetail(full: boolean): void {
+    if (full !== this.lod) return;
+    for (const mesh of this.meshes) {
+      const source = (mesh.userData.crowdFull as THREE.BufferGeometry | undefined) ?? mesh.geometry;
+      if (full) {
+        mesh.geometry = source;
+        continue;
+      }
+      const light = crowdLodGeometry(source);
+      // Simplifier still starting: stay on the full mesh and ask again.
+      if (!light) return;
+      mesh.userData.crowdFull = source;
+      mesh.geometry = light;
+    }
+    this.lod = !full;
+  }
+
   /** Changes the jacket (a rider handed over from another figure keeps theirs). */
   setMaterial(material: THREE.Material): void {
     for (const mesh of this.meshes) mesh.material = material;
@@ -349,6 +376,7 @@ export class Figure {
       this.shadows = shadows;
       for (const mesh of this.meshes) mesh.castShadow = shadows;
     }
+    if (this.root.visible) this.setDetail(this.lod ? dist < LOD_NEAR_M : dist < LOD_FAR_M);
     return this.root.visible;
   }
 

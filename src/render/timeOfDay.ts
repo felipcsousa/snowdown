@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { HORIZON_COLOR, MID_COLOR, SUN_DIR, ZENITH_COLOR } from './SkyDome';
+import type { GradeTone } from './PostFX';
 
 /**
  * Time of day (presentation only): one preset recolours the sky dome, the
@@ -27,6 +28,8 @@ export interface TimeOfDay {
   hemiScale: number;
   /** × the profile's exposure. */
   exposureScale: number;
+  /** Split toning of the graded image (PostFX): shade and light multipliers. */
+  grade: GradeTone;
 }
 
 export const TIMES_OF_DAY: readonly TimeOfDay[] = [
@@ -43,6 +46,8 @@ export const TIMES_OF_DAY: readonly TimeOfDay[] = [
     hemiGround: 0xa9c6ea,
     hemiScale: 1,
     exposureScale: 1,
+    // Clean alpine noon: a breath of blue in the shade, barely warm light.
+    grade: { shadow: [0.95, 0.99, 1.06], highlight: [1.03, 1.01, 0.97] },
   },
   {
     // Low western sun: long raking shadows, warm light, rose horizon, the
@@ -56,9 +61,13 @@ export const TIMES_OF_DAY: readonly TimeOfDay[] = [
     mid: 0x7d9fd8,
     horizon: 0xf2c1a4,
     hemiSky: 0x9fb7ea,
-    hemiGround: 0xc9a79a,
+    // Bounce stays cool: a warm ground term multiplied by the snow's blue
+    // shade tint turned every shadow magenta.
+    hemiGround: 0xa3a6c6,
     hemiScale: 0.8,
     exposureScale: 1.05,
+    // The poster: deep blue shade against amber light.
+    grade: { shadow: [0.88, 0.95, 1.14], highlight: [1.1, 1.0, 0.86] },
   },
   {
     // Crisp early morning from the east: cool fill, pale lemon sun.
@@ -74,6 +83,8 @@ export const TIMES_OF_DAY: readonly TimeOfDay[] = [
     hemiGround: 0xa6bfe0,
     hemiScale: 0.95,
     exposureScale: 1.02,
+    // Cold and crisp, a lemon edge on the light.
+    grade: { shadow: [0.93, 0.99, 1.08], highlight: [1.03, 1.03, 0.95] },
   },
 ];
 

@@ -45,6 +45,10 @@ const SWAY_PITCH = 0.045;
 const SWAY_ROLL = 0.025;
 /** Beyond this distance chairs freeze (no per-frame upload). */
 export const PINEPEAK_CHAIR_SYNC_DIST_M = 1400;
+/** Chairs past this distance from the rider draw as the box stand-in: a
+ *  ~1.5k-triangle chair is a handful of pixels there, and a lift carries a
+ *  hundred of them through both the colour and the shadow pass. */
+const CHAIR_DETAIL_M = 170;
 
 function chairGeometry(): { geometry: THREE.BufferGeometry; materials: THREE.Material[] } {
   const parts: THREE.BufferGeometry[] = [];
@@ -79,6 +83,11 @@ export class PinePeakLiftVisuals {
   private readonly loop: LiftLoop;
   /** Every chair, on the one loop (simulation poses, same order/count). */
   private readonly chairs: THREE.InstancedMesh;
+  /** Box stand-ins for the chairs beyond CHAIR_DETAIL_M. */
+  private readonly farChairs: THREE.InstancedMesh;
+  /** World matrix of every chair by simulation index (crowd seats read it;
+   *  the two instanced meshes hold compacted near/far subsets). */
+  private readonly chairWorld: Float32Array;
   /** Spinning bullwheels (library only): rotation follows the rope phase. */
   private readonly bullwheels: THREE.Mesh[] = [];
   private lastPhase = Number.NaN;
@@ -407,6 +416,16 @@ export class PinePeakLiftVisuals {
     this.chairs.castShadow = true;
     this.chairs.frustumCulled = false;
     this.group.add(this.chairs);
+
+    const stand = chairGeometry();
+    stand.geometry.clearGroups();
+    for (const m of stand.materials.slice(1)) m.dispose();
+    this.disposables.push(stand.geometry, stand.materials[0]!);
+    this.farChairs = new THREE.InstancedMesh(stand.geometry, stand.materials[0]!, chairCount);
+    this.farChairs.count = 0;
+    this.farChairs.frustumCulled = false;
+    this.group.add(this.farChairs);
+    this.chairWorld = new Float32Array(chairCount * 16);
   }
 
   /** Polyline of the rope loop between two arcs (arcs sampled every ~0.6 m). */
@@ -443,9 +462,11 @@ export class PinePeakLiftVisuals {
    * boardable chair on the one rope loop) and spins the bullwheels by the
    * rope distance travelled since the last sync.
    */
-  update(poses: readonly ChairPose[]): void {
+  update(poses: readonly ChairPose[], eye?: { x: number; z: number }): void {
     const n = Math.min(poses.length, this.chairs.instanceMatrix.count);
     if (n === 0) return;
+    let near = 0;
+    let far = 0;
     this.lastPoses = poses;
     this.syncs++;
     const t = performance.now() / 1000;
@@ -458,10 +479,19 @@ export class PinePeakLiftVisuals {
       // rope at the GRIP, not at the seat.
       const rope = this.loop.poseAt(pose.arc - GRIP_LOCAL.z, this.sample).y;
       this.pos.set(pose.position.x, rope - CHAIR_ROPE_M, pose.position.z);
-      this.writeChair(this.chairs, i, t, i * 1.7);
+      this.composeChair(t, i * 1.7);
+      this.matrix.toArray(this.chairWorld, i * 16);
+      const detailed =
+        !eye ||
+        (pose.position.x - eye.x) ** 2 + (pose.position.z - eye.z) ** 2 <
+          CHAIR_DETAIL_M * CHAIR_DETAIL_M;
+      if (detailed) this.chairs.setMatrixAt(near++, this.matrix);
+      else this.farChairs.setMatrixAt(far++, this.matrix);
     }
-    this.chairs.count = n;
+    this.chairs.count = near;
+    this.farChairs.count = far;
     this.chairs.instanceMatrix.needsUpdate = true;
+    this.farChairs.instanceMatrix.needsUpdate = true;
 
     // Bullwheels turn with the ROPE: rope phase (cable distance), not chair
     // arc — chairs crawl through the terminals, the rope never does.
@@ -490,8 +520,7 @@ export class PinePeakLiftVisuals {
 
   /** World matrix of chair `index` as drawn, sway included. */
   chairMatrix(index: number, out: THREE.Matrix4): THREE.Matrix4 {
-    this.chairs.getMatrixAt(index, out);
-    return out;
+    return out.fromArray(this.chairWorld, index * 16);
   }
 
   /** Length of the up line and of the whole rope loop (m). */
@@ -503,9 +532,9 @@ export class PinePeakLiftVisuals {
     return this.loop.totalLength;
   }
 
-  /** Composes one chair: yaw from this.euler, a gentle pendulum sway about
+  /** Composes one chair into this.matrix: yaw from this.euler, a gentle pendulum sway about
    *  the grip (the grip itself stays on the cable). */
-  private writeChair(mesh: THREE.InstancedMesh, index: number, t: number, phase: number): void {
+  private composeChair(t: number, phase: number): void {
     this.yawQ.setFromEuler(this.euler);
     this.swayEuler.set(
       SWAY_PITCH * Math.sin(t * 1.25 + phase),
@@ -520,12 +549,12 @@ export class PinePeakLiftVisuals {
     this.pivot.copy(GRIP_LOCAL).applyQuaternion(this.quat);
     this.pos.sub(this.pivot);
     this.matrix.compose(this.pos, this.quat, this.one);
-    mesh.setMatrixAt(index, this.matrix);
   }
 
   dispose(): void {
     for (const d of this.disposables) d.dispose();
     this.chairs.dispose();
+    this.farChairs.dispose();
     this.group.removeFromParent();
   }
 }

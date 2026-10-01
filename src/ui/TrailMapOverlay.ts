@@ -5,6 +5,7 @@
  * map canvas and the legend data come from the app layer.
  */
 
+import { isTouchDevice } from '../render/quality';
 import { icon } from './icons';
 import { MenuNavigation } from './MenuNavigation';
 import { escapeHtml } from './escapeHtml';
@@ -39,6 +40,7 @@ export class TrailMapOverlay {
   private readonly root: HTMLDivElement;
   private readonly mapBox: HTMLDivElement;
   private readonly marker: HTMLDivElement;
+  private rider: { x: number; z: number; heading: number } | null = null;
   private readonly legendEl: HTMLDivElement;
   private source: TrailMapSource | null = null;
   private open = false;
@@ -73,7 +75,7 @@ export class TrailMapOverlay {
     card.className = 'trailmap-card';
     const close = document.createElement('button');
     close.className = 'map-close';
-    close.textContent = 'Fechar mapa · Esc';
+    close.textContent = isTouchDevice() ? 'Fechar mapa' : 'Fechar mapa · Esc';
     close.addEventListener('click', () => this.toggle());
     card.append(this.mapBox, this.legendEl, close);
     this.root.setAttribute('role', 'dialog');
@@ -101,7 +103,10 @@ export class TrailMapOverlay {
         this.mapBox.append(this.source.canvas, this.marker);
       }
     }
-    if (this.open) this.renderLegend();
+    if (this.open) {
+      this.renderLegend();
+      this.placeMarker();
+    }
     this.root.style.display = this.open ? 'flex' : 'none';
     if (this.open) {
       this.previousFocus = document.activeElement as HTMLElement;
@@ -114,9 +119,16 @@ export class TrailMapOverlay {
     this.onChange?.(this.open);
   }
 
-  /** Per-frame: rider marker (cheap — only while open). */
+  /** Per-frame: where the rider is. The map pauses the game while open, so
+   *  the pose is remembered and the marker placed when the map opens. */
   update(x: number, z: number, heading: number): void {
-    if (!this.open || !this.source) return;
+    this.rider = { x, z, heading };
+    if (this.open) this.placeMarker();
+  }
+
+  private placeMarker(): void {
+    if (!this.source || !this.rider) return;
+    const { x, z, heading } = this.rider;
     const p = this.source.toPixel(x, z);
     const c = this.source.canvas;
     this.marker.style.left = `${(p.x / c.width) * 100}%`;

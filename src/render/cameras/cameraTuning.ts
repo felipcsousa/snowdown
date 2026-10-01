@@ -147,6 +147,15 @@ export const CAMERA_TUNING = {
 
   /** Collision avoidance: keep this fraction of the free distance on hit. */
   collisionKeepFraction: 0.9,
+  /** The lens never comes closer to the rider than this (m). */
+  collisionMinDist: 1.3,
+  /** An occluder must block the ray this long (s) before the lens reacts. */
+  collisionHoldSec: 0.12,
+  /** 1/s — how fast the free distance closes on an obstruction / reopens. */
+  collisionInRate: 8,
+  collisionOutRate: 2.5,
+  /** Extra height (m) at full squeeze: the lens looks down over the rider. */
+  collisionLift: 1.5,
   /** Minimum camera height above the last ground contact (m): the lens must
    *  clear the rising snow behind it on steep groom. */
   groundClearance: 1.5,
@@ -190,7 +199,10 @@ export function socialTarget(ctx: {
   if (ctx.onLift || !ctx.grounded) return 0;
   if (ctx.onFoot || ctx.boarding) return 1;
   const s = SOCIAL_FRAMING;
-  const t = Math.min(1, Math.max(0, (ctx.speedKmh - s.fullBelowKmh) / (s.offAboveKmh - s.fullBelowKmh)));
+  const t = Math.min(
+    1,
+    Math.max(0, (ctx.speedKmh - s.fullBelowKmh) / (s.offAboveKmh - s.fullBelowKmh)),
+  );
   return 1 - t * t * (3 - 2 * t);
 }
 
