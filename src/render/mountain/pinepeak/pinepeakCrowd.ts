@@ -92,7 +92,7 @@ export function buildCrowd(
       stage.sight.aim(camera);
       riders.update(dt, focus);
       walkers.update(dt, focus);
-      passengers.draw(riders.lines, stage.sight);
+      passengers.draw(riders.lines, stage.sight, dt);
       stage.boards.flush();
     },
     setBoardModel(board) {

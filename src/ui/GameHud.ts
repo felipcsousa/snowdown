@@ -1,3 +1,4 @@
+import { icon } from './icons';
 import type { Toast } from '../simulation/game/GameSession';
 
 /**
@@ -18,6 +19,8 @@ export interface MedalTarget {
 
 export interface GameHudModel {
   speedKmh: number;
+  condition?: string;
+  onFoot?: boolean;
   score: number;
   combo: number;
   tokensGot: number;
@@ -31,7 +34,11 @@ export interface GameHudModel {
   lift: { name: string; progress: number } | null;
 }
 
-const MEDAL_ICON: Record<MedalTarget['medal'], string> = { gold: '🥇', silver: '🥈', bronze: '🥉' };
+const MEDAL_ICON: Record<MedalTarget['medal'], string> = {
+  gold: icon('medal'),
+  silver: icon('medal'),
+  bronze: icon('medal'),
+};
 
 export class GameHud {
   private readonly root: HTMLDivElement;
@@ -52,6 +59,9 @@ export class GameHud {
   private readonly liftName: HTMLSpanElement;
   private readonly shownToasts = new Set<number>();
   private lastKey = '';
+  private lastCombo = 1;
+  private flakesValue = '';
+  private timers = new Set<number>();
 
   constructor(parent: HTMLElement) {
     this.root = el('div', 'ghud');
@@ -71,7 +81,9 @@ export class GameHud {
     this.combo = el('span', 'ghud-combo');
     this.flakes = el('span', 'ghud-flakes');
     meta.append(this.flakes, this.combo);
-    scoreCard.append(this.score, meta);
+    const scoreLabel = el('span', 'ghud-label');
+    scoreLabel.textContent = 'PONTOS';
+    scoreCard.append(scoreLabel, this.score, meta);
 
     const speedCard = el('div', 'ghud-speed');
     this.speed = el('span', 'ghud-speed-value');
@@ -103,7 +115,28 @@ export class GameHud {
   update(model: GameHudModel): void {
     this.speed.textContent = `${Math.round(model.speedKmh)}`;
     this.score.textContent = model.score.toLocaleString('en-US');
-    this.flakes.textContent = `❄ ${model.tokensGot}/${model.tokensTotal}`;
+    const flakes = `${model.tokensGot}/${model.tokensTotal}`;
+    if (flakes !== this.flakesValue) {
+      this.flakesValue = flakes;
+      this.flakes.innerHTML = `${icon('flake')} ${flakes}`;
+    }
+    this.root.dataset.state =
+      model.condition && model.condition !== 'RIDING'
+        ? 'fallen'
+        : model.onFoot
+          ? 'walking'
+          : model.lift
+            ? 'lift'
+            : model.run
+              ? 'race'
+              : 'explore';
+    this.root.classList.toggle('has-combo', model.combo > 1);
+    if (model.combo > this.lastCombo) {
+      this.combo.classList.remove('combo-bump');
+      void this.combo.offsetWidth;
+      this.combo.classList.add('combo-bump');
+    }
+    this.lastCombo = model.combo;
     this.combo.textContent = model.combo > 1 ? `COMBO x${model.combo}` : '';
     this.combo.style.display = model.combo > 1 ? 'inline-block' : 'none';
 
@@ -112,13 +145,14 @@ export class GameHud {
       this.setBadge(model.run.badge);
       this.runName.textContent = model.run.name;
       this.runTime.textContent = model.run.time;
-      const key = model.run.targets.map((t) => `${t.medal}${t.live}`).join();
+      const target = model.run.targets.find((t) => t.live);
+      const key = target ? `${target.medal}${target.text}` : 'missed';
       if (key !== this.lastKey) {
         this.lastKey = key;
-        this.targets.innerHTML = model.run.targets
+        this.targets.innerHTML = (target ? [target] : [])
           .map(
             (t) =>
-              `<span class="ghud-target ${t.live ? '' : 'is-missed'}">${MEDAL_ICON[t.medal]} ${t.text}</span>`,
+              `<span class="ghud-target ${t.live ? '' : 'is-missed'}">${MEDAL_ICON[t.medal]} ${t.medal === 'gold' ? 'Ouro' : t.medal === 'silver' ? 'Prata' : 'Bronze'} · ${t.text}</span>`,
           )
           .join('');
       }
@@ -135,7 +169,10 @@ export class GameHud {
       this.hint.textContent = model.location.hint;
     }
 
-    this.prompt.textContent = model.prompt;
+    const padActive = document.body.dataset.inputDevice === 'gamepad';
+    this.prompt.textContent = padActive
+      ? model.prompt.replace('Aperte F', 'Aperte Y').replace('Shift', 'B')
+      : model.prompt;
     this.prompt.style.display = model.prompt ? 'block' : 'none';
 
     if (model.lift) {
@@ -149,23 +186,44 @@ export class GameHud {
 
   /** Pops new toasts (the session's queue is append-only; ids dedupe). */
   pushToasts(toasts: readonly Toast[]): void {
-    for (const toast of toasts) {
-      if (this.shownToasts.has(toast.id)) continue;
-      this.shownToasts.add(toast.id);
+    const priority = { medal: 5, trick: 4, fail: 3, info: 2, pickup: 1 };
+    const fresh = toasts.filter((toast) => !this.shownToasts.has(toast.id));
+    for (const toast of fresh) this.shownToasts.add(toast.id);
+    // The session queue is drained every frame; bound the dedupe history.
+    if (this.shownToasts.size > 256) this.shownToasts.clear();
+    const sorted = fresh.sort((a, b) => priority[b.tone] - priority[a.tone]);
+    for (const toast of sorted.slice(0, 2)) {
+      if (toast.tone === 'pickup' && this.toastStack.querySelector('.tone-medal, .tone-trick'))
+        continue;
       const node = el('div', `ghud-toast tone-${toast.tone}`);
+      node.dataset.priority = String(priority[toast.tone]);
       const title = el('div', 'ghud-toast-title');
-      title.textContent = toast.title;
+      title.textContent = toast.title.replace(/❄|★|🥇|🥈|🥉/gu, '').trim();
       const detail = el('div', 'ghud-toast-detail');
       detail.textContent = toast.detail;
       node.append(title, detail);
+      if (toast.tone === 'pickup') this.toastStack.querySelector('.tone-pickup')?.remove();
       this.toastStack.prepend(node);
-      while (this.toastStack.children.length > 4) this.toastStack.lastElementChild?.remove();
-      window.setTimeout(() => node.classList.add('is-leaving'), 2200);
-      window.setTimeout(() => node.remove(), 2700);
+      while (this.toastStack.children.length > 2) {
+        const children = [...this.toastStack.children] as HTMLElement[];
+        children
+          .sort((a, b) => Number(a.dataset.priority) - Number(b.dataset.priority))[0]
+          ?.remove();
+      }
+      this.schedule(() => node.classList.add('is-leaving'), 2200);
+      this.schedule(() => node.remove(), 2700);
     }
+  }
+  private schedule(callback: () => void, ms: number): void {
+    const timer = window.setTimeout(() => {
+      this.timers.delete(timer);
+      callback();
+    }, ms);
+    this.timers.add(timer);
   }
 
   dispose(): void {
+    for (const timer of this.timers) window.clearTimeout(timer);
     this.root.remove();
   }
 

@@ -175,10 +175,10 @@ export function jibMesh(
   };
   const rx = jib.a.x - ux * JIB_RAMP_M;
   const rz = jib.a.z - uz * JIB_RAMP_M;
-  const ry = heightAt(rx, rz) - 0.02;
+
   // cross-sections: ramp foot (r), top start (a), top end (b); L/R edges
-  const rL = v(rx + nx * hw, ry, rz + nz * hw);
-  const rR = v(rx - nx * hw, ry, rz - nz * hw);
+  const rL = v(rx + nx * hw, heightAt(rx + nx * hw, rz + nz * hw) - 0.02, rz + nz * hw);
+  const rR = v(rx - nx * hw, heightAt(rx - nx * hw, rz - nz * hw) - 0.02, rz - nz * hw);
   const aL = v(jib.a.x + nx * hw, jib.a.y, jib.a.z + nz * hw);
   const aR = v(jib.a.x - nx * hw, jib.a.y, jib.a.z - nz * hw);
   const bL = v(jib.b.x + nx * hw, jib.b.y, jib.b.z + nz * hw);
@@ -193,8 +193,8 @@ export function jibMesh(
   };
   const top: number[] = [];
   const body: number[] = [];
-  quad(top, rL, rR, aR, aL); // entry ramp
-  quad(top, aL, aR, bR, bL); // slide top
+  quad(top, rL, aL, aR, rR); // entry ramp
+  quad(top, aL, bL, bR, aR); // slide top
   quad(body, rL, aL, aLg, aLg); // ramp side wedges (degenerate 4th = tri)
   body.push(rR, aRg, aR);
   quad(body, aL, bL, bLg, aLg); // left side

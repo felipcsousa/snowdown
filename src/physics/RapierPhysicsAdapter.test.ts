@@ -117,3 +117,25 @@ describe('RapierPhysicsAdapter (integração WASM)', () => {
     adapter.dispose();
   });
 });
+
+it('camera ground queries ignore overhead scenery but retain terrain and park surfaces', async () => {
+  const physics = new RapierPhysicsAdapter(GRAVITY);
+  await physics.init();
+  try {
+    const plane = (y: number, querySurface: 'ground' | 'obstacle') => ({
+      positions: new Float32Array([-4, y, -4, -4, y, 4, 4, y, -4, 4, y, 4]),
+      indices: new Uint32Array([0, 1, 2, 2, 1, 3]),
+      querySurface,
+    });
+    physics.createTrimeshCollider(plane(0, 'ground'));
+    physics.createTrimeshCollider(plane(1, 'ground'));
+    physics.createTrimeshCollider(plane(5, 'obstacle'));
+    physics.step(1 / 60);
+    expect(physics.raycast({ x: 0, y: 10, z: 0 }, DOWN, 20)?.distance).toBeCloseTo(5);
+    expect(
+      physics.raycast({ x: 0, y: 10, z: 0 }, DOWN, 20, undefined, 'ground')?.distance,
+    ).toBeCloseTo(9);
+  } finally {
+    physics.dispose();
+  }
+});

@@ -109,6 +109,7 @@ function bankingFromEdge(edgeAngleDeg: number, grounded: boolean): number {
  * simulation state; owns no authoritative gameplay data (docs/ARCHITECTURE.md).
  */
 export class Renderer {
+  private groundClearanceProbe: CollisionProbe | null = null;
   private collisionProbe: CollisionProbe | null = null;
   private readonly gl: THREE.WebGLRenderer;
   private readonly camera: ChaseCamera;
@@ -313,6 +314,7 @@ export class Renderer {
           current.transport.status === 'DISEMBARKING',
       },
       this.collisionProbe ?? undefined,
+      this.groundClearanceProbe ?? undefined,
     );
 
     if (visuals?.debug) {
@@ -631,6 +633,10 @@ export class Renderer {
   }
 
   /** Injects the terrain probe used for camera collision avoidance. */
+  setGroundClearanceProbe(probe: CollisionProbe | null): void {
+    this.groundClearanceProbe = probe;
+  }
+
   setCollisionProbe(probe: CollisionProbe | null): void {
     this.collisionProbe = probe;
   }

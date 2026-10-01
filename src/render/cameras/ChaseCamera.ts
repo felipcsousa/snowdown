@@ -89,9 +89,6 @@ export class ChaseCamera {
   private shakeTime = 0;
   private dip = 0;
   private dipVel = 0;
-  /** Parity flag: the terrain probe runs every 2nd frame, reusing the hit. */
-  private probeFrame = 0;
-  private lastProbeHit: number | null = null;
   /** Eased 0..1 blend into the chairlift framing. */
   private liftBlend = 0;
   private snapped = false;
@@ -142,7 +139,12 @@ export class ChaseCamera {
     this.dipVel += impactSpeedMs * CAMERA_TUNING.dipPerLandingMs;
   }
 
-  update(dtSecRaw: number, input: CameraFrameInput, probe?: CollisionProbe): void {
+  update(
+    dtSecRaw: number,
+    input: CameraFrameInput,
+    probe?: CollisionProbe,
+    groundProbe: CollisionProbe | undefined = probe,
+  ): void {
     const dt = Math.min(dtSecRaw, 0.05);
     const t = CAMERA_TUNING;
     const speed = Math.hypot(input.velocity.x, input.velocity.y, input.velocity.z);
@@ -254,9 +256,6 @@ export class ChaseCamera {
     }
 
     // --- collision avoidance along player→camera ---
-    // Probe cost parity: the raycast runs every 2nd frame; the alternate frame
-    // reuses the last hit distance (camera moves <1 m/frame, so the stale
-    // clamp is visually identical).
     if (probe) {
       const origin: Vec3 = { x: input.position.x, y: input.position.y + 0.5, z: input.position.z };
       const dx = this.pos.x - origin.x;
@@ -265,12 +264,9 @@ export class ChaseCamera {
       const len = Math.hypot(dx, dy, dz);
       if (len > 0.5) {
         const dir: Vec3 = { x: dx / len, y: dy / len, z: dz / len };
-        this.probeFrame += 1;
-        if (this.probeFrame % 2 === 1) {
-          this.lastProbeHit = probe(origin, dir, len);
-        }
-        if (this.lastProbeHit !== null) {
-          const keep = Math.max(0.5, this.lastProbeHit * t.collisionKeepFraction);
+        const hit = probe(origin, dir, len);
+        if (hit !== null) {
+          const keep = Math.max(0.5, hit * t.collisionKeepFraction);
           this.pos.set(origin.x + dir.x * keep, origin.y + dir.y * keep, origin.z + dir.z * keep);
         }
       }
@@ -292,10 +288,10 @@ export class ChaseCamera {
     // between frames (visible vertical bounce once the feed-forward brought
     // the lens closer to the slope), and while clamped the spring's downward
     // recovery is killed so the two stops fighting.
-    if (probe) {
+    if (groundProbe) {
       const down: Vec3 = { x: 0, y: -1, z: 0 };
       const above = 60;
-      const camGround = probe(
+      const camGround = groundProbe(
         { x: this.pos.x, y: this.pos.y + above, z: this.pos.z },
         down,
         above + 40,

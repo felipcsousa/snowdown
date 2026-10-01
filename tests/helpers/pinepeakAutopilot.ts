@@ -18,11 +18,17 @@ import type { TrimeshDesc } from '../../src/physics/PhysicsWorld';
  * (medal calibration) and the flow analysis tool (tools/pinepeak/flow.ts).
  */
 
-let cached: { mountain: PinePeakMountain; obstacles: TrimeshDesc } | null = null;
-export function world(): { mountain: PinePeakMountain; obstacles: TrimeshDesc } {
+let cached: { mountain: PinePeakMountain; obstacles: TrimeshDesc; rideable: TrimeshDesc } | null =
+  null;
+export function world(): {
+  mountain: PinePeakMountain;
+  obstacles: TrimeshDesc;
+  rideable: TrimeshDesc;
+} {
   if (!cached) {
     const mountain = buildPinePeakMountain();
-    cached = { mountain, obstacles: placePinePeakScenery(mountain).obstacles };
+    const scenery = placePinePeakScenery(mountain);
+    cached = { mountain, obstacles: scenery.obstacles, rideable: scenery.rideable };
   }
   return cached;
 }
@@ -57,14 +63,14 @@ export async function ride(
   pisteId: string,
   opts: { cruiseScale?: number } = {},
 ): Promise<RideResult> {
-  const { mountain, obstacles } = world();
+  const { mountain, obstacles, rideable } = world();
   const piste = mountain.definition.pistes.find((p) => p.id === pisteId)!;
   const line = piste.centerline;
   const start = line[1]!;
   const physics = new RapierPhysicsAdapter(GRAVITY);
   await physics.init();
   try {
-    const setup = createPinePeakWorld(mountain, obstacles);
+    const setup = createPinePeakWorld(mountain, obstacles, rideable);
     const sim = new Simulation({
       physics,
       worldSetup: (p) => {

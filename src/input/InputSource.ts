@@ -28,6 +28,7 @@ export interface RawActions {
 export interface InputSource {
   readonly name: string;
   sample(): RawActions;
+  reset?(): void;
   dispose?(): void;
 }
 

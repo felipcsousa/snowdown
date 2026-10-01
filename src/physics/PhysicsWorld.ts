@@ -71,6 +71,8 @@ export interface HeightfieldDesc {
  * renderer draws, so visual and physical surfaces cannot diverge).
  */
 export interface TrimeshDesc {
+  /** Rideable surface or elevated scenery (camera ground queries exclude scenery). */
+  querySurface?: 'ground' | 'obstacle';
   /** xyz triplets, absolute world coordinates. */
   positions: Float32Array;
   /** Vertex indices, triangles of 3 (winding: +y-up front faces). */
@@ -94,7 +96,13 @@ export interface PhysicsWorld {
   getLinvel(handle: BodyHandle): Vec3;
   applyImpulse(handle: BodyHandle, impulse: Vec3): void;
   /** Casts a ray; `exclude` skips a body (e.g. the caster itself). */
-  raycast(origin: Vec3, dir: Vec3, maxDist: number, exclude?: BodyHandle): RayHit | null;
+  raycast(
+    origin: Vec3,
+    dir: Vec3,
+    maxDist: number,
+    exclude?: BodyHandle,
+    surface?: 'ground',
+  ): RayHit | null;
   /**
    * Adds static grid terrain (P7). Heights are absolute world Y. Implementations
    * choose the collider representation (heightfield or trimesh); the raycast

@@ -8,9 +8,8 @@ import type { BodyLayer } from './riderBodyDynamics';
  * up = +Y) — stance mirroring is already resolved by the time data arrives.
  *
  * Analytic two-bone IK keeps the boots on the bindings while the hips shift
- * and drop, then spine, head and arms go on top. Every joint here is keyed
- * by every clip, so the mixer rewrites the base pose each frame and these
- * offsets never accumulate.
+ * and drop, then spine, head and arms go on top. The unmodified mixer pose is restored before the next mixer update:
+ * Three caches unchanged track values, so clips alone cannot undo offsets.
  */
 
 /** Skeleton joints the procedural body layer drives (Tripo rig names). */
@@ -153,6 +152,23 @@ function solveLeg(
 export class RiderBoneLayer {
   private bones: RiderBones | null = null;
   private root: THREE.Object3D | null = null;
+  private basePose: Array<{
+    bone: THREE.Object3D;
+    position: THREE.Vector3;
+    quaternion: THREE.Quaternion;
+  }> = [];
+  private layered = false;
+
+  /** Undo only our offsets, preserving the mixer's cached baseline. */
+  restore(): void {
+    if (!this.layered) return;
+    for (const pose of this.basePose) {
+      pose.bone.position.copy(pose.position);
+      pose.bone.quaternion.copy(pose.quaternion);
+    }
+    this.layered = false;
+  }
+
   private readonly footTargets = [new THREE.Vector3(), new THREE.Vector3()];
   private readonly footQuats = [new THREE.Quaternion(), new THREE.Quaternion()];
 
@@ -164,6 +180,12 @@ export class RiderBoneLayer {
     for (const name of BONE_NAMES) if (!byName.has(name)) return false;
     const get = (n: (typeof BONE_NAMES)[number]): THREE.Object3D => byName.get(n)!;
     const lFront = modelPos(get('L_Foot'), root, _v1).x >= modelPos(get('R_Foot'), root, _v2).x;
+    this.layered = false;
+    this.basePose = BONE_NAMES.map((name) => ({
+      bone: get(name),
+      position: new THREE.Vector3(),
+      quaternion: new THREE.Quaternion(),
+    }));
     this.root = root;
     this.bones = {
       hip: get('Hip'),
@@ -193,6 +215,12 @@ export class RiderBoneLayer {
     const bones = this.bones;
     const root = this.root;
     if (!bones || !root || w < 0.001) return;
+
+    for (const pose of this.basePose) {
+      pose.position.copy(pose.bone.position);
+      pose.quaternion.copy(pose.bone.quaternion);
+    }
+    this.layered = true;
 
     // 1. Where the mixer put the boots (IK targets + orientations).
     bones.legs.forEach((leg, i) => {

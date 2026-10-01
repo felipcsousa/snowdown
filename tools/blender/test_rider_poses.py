@@ -28,6 +28,12 @@ class RiderPoseTests(unittest.TestCase):
             impact = poses[clip](0.6)
             self.assertAlmostEqual(impact["hip"][2], poses[down]["hip"][2], places=5)
 
+    def test_seated_idle_has_a_continuous_loop(self):
+        start, end = poses["clip_seated"](0), poses["clip_seated"](1)
+        for key in ("head", "spine", "footL", "footR"):
+            for actual, expected in zip(start[key], end[key]):
+                self.assertAlmostEqual(actual, expected, places=8)
+
     def test_shake_returns_to_the_riding_pose(self):
         final = poses["clip_shake"](1.0)
         for key in ("hip", "spine", "head"):

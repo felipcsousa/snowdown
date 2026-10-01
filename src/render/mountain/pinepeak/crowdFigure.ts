@@ -135,7 +135,11 @@ function gestureLayer(clip: THREE.AnimationClip): THREE.AnimationClip {
  * The model frozen in one pose as plain geometry (model space): the seated
  * riders on the chairs are instances of it, no skeleton to animate.
  */
-function bakePose(probe: THREE.Object3D, clip: THREE.AnimationClip | null): BakedPose | null {
+function bakePose(
+  probe: THREE.Object3D,
+  clip: THREE.AnimationClip | null,
+  phase: number,
+): BakedPose | null {
   let skinned: THREE.SkinnedMesh | null = null;
   let foot: THREE.Object3D | null = null;
   probe.traverse((o) => {
@@ -146,7 +150,7 @@ function bakePose(probe: THREE.Object3D, clip: THREE.AnimationClip | null): Bake
   if (!mesh) return null;
   const mixer = new THREE.AnimationMixer(probe);
   if (clip) mixer.clipAction(clip).play();
-  mixer.setTime(0);
+  mixer.setTime((clip?.duration ?? 0) * phase);
   probe.updateMatrixWorld(true);
   const src = mesh.geometry;
   const count = src.attributes.position!.count;
@@ -215,6 +219,10 @@ export class Figure {
   private readonly head: THREE.Object3D | null;
   private readonly neck: THREE.Object3D | null;
   private look = 0;
+  private pendingDt = 0;
+  private readonly headBase = new THREE.Quaternion();
+  private readonly neckBase = new THREE.Quaternion();
+  private looked = false;
   private shadows = true;
   /** Distance to the camera this frame (m): see `see`. */
   private dist = Infinity;
@@ -352,27 +360,41 @@ export class Figure {
    */
   animate(dt: number, frame: number, blend: number, lookAt: number): void {
     this.quiet += dt;
-    if (this.dist > ANIMATE_RADIUS_M) return;
-    let step = dt;
+    if (this.dist > ANIMATE_RADIUS_M) {
+      this.pendingDt = 0;
+      return;
+    }
+    this.pendingDt += dt;
     if (this.dist >= FULL_RATE_RADIUS_M) {
       if ((frame % 2 === 1) !== this.odd) return;
-      step = dt * 2;
     }
-    const k = Math.min(1, step * blend);
+    const step = this.pendingDt;
+    this.pendingDt = 0;
+    const k = 1 - Math.exp(-step * blend);
     for (const loop of this.loops.values()) {
       if (loop.weight === loop.target) continue;
       loop.weight += (loop.target - loop.weight) * k;
       if (Math.abs(loop.target - loop.weight) < 0.004) loop.weight = loop.target;
-      loop.action.setEffectiveWeight(loop.weight);
     }
+    let total = 0;
+    for (const loop of this.loops.values()) total += loop.weight;
+    for (const loop of this.loops.values())
+      loop.action.setEffectiveWeight(total > 0 ? loop.weight / total : 0);
     if (this.cue >= 0) {
       this.cue -= step;
       if (this.cue < 0) this.gestures.get(this.cued)?.reset().play();
     }
+    if (this.looked) {
+      this.head?.quaternion.copy(this.headBase);
+      this.neck?.quaternion.copy(this.neckBase);
+      this.looked = false;
+    }
     this.mixer.update(step);
-    // The mixer rewrote the head from the clips: the look goes on top.
-    this.look += (lookAt - this.look) * Math.min(1, step * 5);
+    this.headBase.copy(this.head?.quaternion ?? this.headBase);
+    this.neckBase.copy(this.neck?.quaternion ?? this.neckBase);
+    this.look += (lookAt - this.look) * (1 - Math.exp(-step * 5));
     if (Math.abs(this.look) > 0.01 && this.head) {
+      this.looked = true;
       if (this.neck) yawInModel(this.neck, this.body, this.look * 0.4);
       yawInModel(this.head, this.body, this.look * (this.neck ? 0.6 : 1));
     }
@@ -470,9 +492,9 @@ export class CrowdRig {
     return this.materials[index % this.materials.length]!;
   }
 
-  /** The model frozen at the start of `clip`, as plain geometry (model space). */
-  bake(clip: string): BakedPose | null {
-    return bakePose(this.probe, this.library.get(clip) ?? null);
+  /** Sample an authored skeletal pose as plain geometry (model space). */
+  bake(clip: string, phase = 0): BakedPose | null {
+    return bakePose(this.probe, this.library.get(clip) ?? null, phase);
   }
 
   dispose(): void {

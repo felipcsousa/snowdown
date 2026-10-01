@@ -55,9 +55,11 @@ export interface PinePeakBundle {
 export function createPinePeakWorld(
   mountain: PinePeakMountain,
   obstacles: TrimeshDesc | null,
+  rideable: TrimeshDesc,
 ): WorldSetup {
   return (physics: PhysicsWorld): ArenaHandles => {
     const ground = physics.createTerrainCollider(mountain.terrain.grid);
+    physics.createTrimeshCollider(rideable);
     if (obstacles && obstacles.indices.length > 0) physics.createTrimeshCollider(obstacles);
     const spawnPoint = spawnById(mountain.definition, PINEPEAK_IDS.spawnSummit)!;
     const spawn = spawnPoint.position;
@@ -90,7 +92,7 @@ export function buildPinePeakBundle(
   const { mountain, scenery } = opts.baked ?? bakePinePeakSync();
   return {
     definition: mountain.definition,
-    worldSetup: createPinePeakWorld(mountain, scenery.obstacles),
+    worldSetup: createPinePeakWorld(mountain, scenery.obstacles, scenery.rideable),
     game: {
       pistes: PISTES.map((p) => ({
         id: p.id,
