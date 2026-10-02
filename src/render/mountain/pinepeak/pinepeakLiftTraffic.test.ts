@@ -15,19 +15,19 @@ function layout(population = 12, boardChance = 1): TrafficLayout {
     liftId: 'test',
     routes: [
       {
-        track: new CrowdTrack([
+        path: [
           { x: 0, z: 400 },
           { x: 0, z: 0 },
-        ]),
+        ],
         rideEnd: 300,
         weaveM: 8,
         weight: 1,
       },
     ],
-    maze: new CrowdTrack([
+    mazePath: [
       { x: 0, z: 0 },
       { x: 30, z: 0 },
-    ]),
+    ],
     load: { x: 32, z: 1.6 },
     loadAhead: { x: 0, z: 1 },
     across: { x: 1, z: 0 },
@@ -385,17 +385,17 @@ describe('LiftDepartures', () => {
     new LiftDepartures(
       {
         liftId: 'test',
-        chute: new CrowdTrack([
+        chutePath: [
           { x: 0, z: 0 },
           { x: 20, z: 0 },
-        ]),
+        ],
         spread: { x: 0, z: 1 },
         ways: [
           {
-            track: new CrowdTrack([
+            path: [
               { x: 20, z: 0 },
               { x: 120, z: 0 },
-            ]),
+            ],
             weight: 1,
           },
         ],

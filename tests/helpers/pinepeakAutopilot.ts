@@ -1,3 +1,5 @@
+import * as THREE from 'three';
+import { SnowboarderAvatar } from '../../src/render/objects/SnowboarderAvatar';
 import { RapierPhysicsAdapter } from '../../src/physics/RapierPhysicsAdapter';
 import { Simulation } from '../../src/simulation/Simulation';
 import { ASSIST_BY_MODE } from '../../src/simulation/controls/ControlTypes';
@@ -18,17 +20,22 @@ import type { TrimeshDesc } from '../../src/physics/PhysicsWorld';
  * (medal calibration) and the flow analysis tool (tools/pinepeak/flow.ts).
  */
 
-let cached: { mountain: PinePeakMountain; obstacles: TrimeshDesc; rideable: TrimeshDesc } | null =
-  null;
+let cached: {
+  mountain: PinePeakMountain;
+  scenery: ReturnType<typeof placePinePeakScenery>;
+  obstacles: TrimeshDesc;
+  rideable: TrimeshDesc;
+} | null = null;
 export function world(): {
   mountain: PinePeakMountain;
+  scenery: ReturnType<typeof placePinePeakScenery>;
   obstacles: TrimeshDesc;
   rideable: TrimeshDesc;
 } {
   if (!cached) {
     const mountain = buildPinePeakMountain();
     const scenery = placePinePeakScenery(mountain);
-    cached = { mountain, obstacles: scenery.obstacles, rideable: scenery.rideable };
+    cached = { mountain, scenery, obstacles: scenery.obstacles, rideable: scenery.rideable };
   }
   return cached;
 }
@@ -55,6 +62,11 @@ export interface RideResult {
   timeSec: number;
   falls: number;
   finished: boolean;
+  /** Lowest capsule bottom clearance over the exact terrain triangles. */
+  minTerrainClearance: number;
+  /** Worst unbanked board penetration while riding grounded (metres). */
+  maxBoardPenetration: number;
+  maxRenderedBoardPenetration: number;
   /** One sample every 0.25 s (flow analysis — tools/pinepeak/flow.ts). */
   trace: RideTracePoint[];
 }
@@ -69,6 +81,8 @@ export async function ride(
   const start = line[1]!;
   const physics = new RapierPhysicsAdapter(GRAVITY);
   await physics.init();
+  const avatar = new SnowboarderAvatar();
+  const deckVertex = new THREE.Vector3();
   try {
     const setup = createPinePeakWorld(mountain, obstacles, rideable);
     const sim = new Simulation({
@@ -96,6 +110,9 @@ export async function ride(
       -(line[3]!.z - start.z),
     );
     let falls = 0;
+    let minTerrainClearance = Infinity;
+    let maxBoardPenetration = 0;
+    let maxRenderedBoardPenetration = 0;
     let lastCondition = 'RIDING';
     for (let tick = 0; tick < 200 / FIXED_DT; tick++) {
       const p = sim.state.player;
@@ -144,6 +161,62 @@ export async function ride(
       input.skatePressed = speed < 3 && tick % 40 === 0;
       sim.applyInput(input);
       sim.step();
+      const contact = sim.state.player;
+      minTerrainClearance = Math.min(
+        minTerrainClearance,
+        contact.position.y - mountain.terrain.heightAt(contact.position.x, contact.position.z),
+      );
+      if (contact.grounded) {
+        avatar.setPose(
+          contact.position,
+          contact.boardLateral,
+          contact.boardUp,
+          contact.boardForward,
+          0,
+        );
+        avatar.clearBoardSurface(
+          (origin, dir, maxDist) =>
+            physics.raycast(origin, dir, maxDist, sim.playerBody, 'ground')?.distance ?? null,
+        );
+        avatar.object.updateWorldMatrix(true, true);
+        // Independently inspect every vertex of the actual fallback deck,
+        // graphics and raised tips after the shipping presentation correction.
+        avatar.boardGroup.traverse((node) => {
+          if (!(node instanceof THREE.Mesh)) return;
+          const vertices = node.geometry.getAttribute('position');
+          for (let i = 0; i < vertices.count; i++) {
+            deckVertex.fromBufferAttribute(vertices, i).applyMatrix4(node.matrixWorld);
+            maxRenderedBoardPenetration = Math.max(
+              maxRenderedBoardPenetration,
+              mountain.terrain.heightAt(deckVertex.x, deckVertex.z) - deckVertex.y,
+            );
+          }
+        });
+
+        for (const along of [-0.775, 0, 0.775]) {
+          for (const across of [-0.16, 0.16]) {
+            const x =
+              contact.position.x -
+              0.74 * contact.boardUp.x +
+              along * contact.boardForward.x +
+              across * contact.boardLateral.x;
+            const z =
+              contact.position.z -
+              0.74 * contact.boardUp.z +
+              along * contact.boardForward.z +
+              across * contact.boardLateral.z;
+            const y =
+              contact.position.y -
+              0.74 * contact.boardUp.y +
+              along * contact.boardForward.y +
+              across * contact.boardLateral.y;
+            maxBoardPenetration = Math.max(
+              maxBoardPenetration,
+              mountain.terrain.heightAt(x, z) - y,
+            );
+          }
+        }
+      }
       if (sim.state.player.condition === 'FALLEN' && lastCondition !== 'FALLEN') {
         falls++;
         if (process.env.RIDE_DEBUG) {
@@ -171,10 +244,28 @@ export async function ride(
       }
       lastCondition = sim.state.player.condition;
       const done = sim.mountainSystems!.runSystem.completed[0];
-      if (done) return { timeSec: done.stats.timeSec, falls, finished: true, trace };
+      if (done)
+        return {
+          timeSec: done.stats.timeSec,
+          falls,
+          finished: true,
+          trace,
+          minTerrainClearance,
+          maxBoardPenetration,
+          maxRenderedBoardPenetration,
+        };
     }
-    return { timeSec: Infinity, falls, finished: false, trace };
+    return {
+      timeSec: Infinity,
+      falls,
+      finished: false,
+      trace,
+      minTerrainClearance,
+      maxBoardPenetration,
+      maxRenderedBoardPenetration,
+    };
   } finally {
+    avatar.dispose();
     physics.dispose();
   }
 }

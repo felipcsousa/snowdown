@@ -7,15 +7,15 @@ describe('village surface atlas', () => {
   it('ships one small deterministic atlas with distinct relief per surface', () => {
     const a = createSurfaceAtlas(),
       b = createSurfaceAtlas();
-    expect(a.image.width).toBe(1024);
-    expect(a.image.height).toBe(256);
+    expect(a.image.width).toBe(2048);
+    expect(a.image.height).toBe(512);
     expect(a.image.data).toEqual(b.image.data);
     const data = a.image.data as Uint8Array;
     const values = (tile: number) =>
       new Set(
         Array.from(
-          { length: 256 * 256 },
-          (_, i) => data[(Math.floor(i / 256) * 1024 + tile * 256 + (i % 256)) * 4 + 3],
+          { length: 512 * 512 },
+          (_, i) => data[(Math.floor(i / 512) * 2048 + tile * 512 + (i % 512)) * 4 + 3],
         ),
       );
     expect(values(0).size).toBeGreaterThan(values(3).size);
@@ -42,13 +42,26 @@ describe('village surface atlas', () => {
         ],
       ]),
     );
-    const body = result.group.children[0] as THREE.Mesh;
-    const panes = result.group.children[1] as THREE.Mesh;
-    expect(body.geometry.getAttribute('surfaceKind').count).toBe(
-      body.geometry.getAttribute('position').count,
-    );
-    expect(panes.geometry.getAttribute('position').count).toBeGreaterThan(0);
-    expect(panes.geometry.getAttribute('surfaceKind')).toBeUndefined();
+    // The village batches per region: each group holds the region's body
+    // mesh and, when it has lit windows, the panes mesh after it.
+    const bodies: THREE.Mesh[] = [];
+    const panes: THREE.Mesh[] = [];
+    for (const child of result.group.children) {
+      const meshes = (child as THREE.Group).children as THREE.Mesh[];
+      bodies.push(meshes[0]!);
+      if (meshes[1]) panes.push(meshes[1]);
+    }
+    expect(bodies.length).toBeGreaterThan(1);
+    for (const body of bodies) {
+      expect(body.geometry.getAttribute('surfaceKind').count).toBe(
+        body.geometry.getAttribute('position').count,
+      );
+    }
+    expect(panes.length).toBeGreaterThan(0);
+    for (const pane of panes) {
+      expect(pane.geometry.getAttribute('position').count).toBeGreaterThan(0);
+      expect(pane.geometry.getAttribute('surfaceKind')).toBeUndefined();
+    }
     result.dispose();
     wood.dispose();
     glass.dispose();

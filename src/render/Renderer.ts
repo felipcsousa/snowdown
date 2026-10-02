@@ -1,4 +1,5 @@
 import type { ResidencyStats } from './mountain/pinepeak/sceneryResidency';
+import type { SceneryRegionStats } from './mountain/pinepeak/sceneryRegions';
 import type { FoliageRider, FoliageTouch } from './mountain/pinepeak/pinepeakFoliageContact';
 import * as THREE from 'three';
 import type { SimulationState } from '../simulation/state/SimulationState';
@@ -93,7 +94,7 @@ export interface WorldVisuals {
   /** A trick was landed at (x, z), `size` 0..1: crowds may react. */
   cheer?(x: number, z: number, size: number): void;
   drainFoliageTouches?(): FoliageTouch[];
-  sceneryStats?(): Record<string, ResidencyStats>;
+  sceneryStats?(): Record<string, ResidencyStats | SceneryRegionStats>;
   /** Hides collected pickups (game layer owns the collected set). */
   setCollectedTokens?(ids: ReadonlySet<number>): void;
   /** The skinned rider is ready (its GLB scene, clips on `.animations`):
@@ -351,6 +352,9 @@ export class Renderer {
     this.avatar.setAnimState(pres.anim);
     this.avatar.setOnFoot(player.onFoot);
     this.avatar.updateSkinned(frameDeltaSec);
+    if (player.grounded && !player.onFoot && !seated && this.groundClearanceProbe) {
+      this.avatar.clearBoardSurface(this.groundClearanceProbe);
+    }
     this.updateSun(this.interpolated);
     this.camera.update(
       frameDeltaSec,

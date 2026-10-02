@@ -2,3 +2,6 @@ node_modules/
 dist/
 coverage/
 package-lock.json
+
+# Generated structural mesh buffers.
+src/render/mountain/pinepeak/villageCollisionTemplates.ts
