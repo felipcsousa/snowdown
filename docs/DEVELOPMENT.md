@@ -47,23 +47,49 @@ blender -b assets/characters/explorer_rigged.blend -P tools/blender/animate_ride
 blender -b assets/characters/explorer_rigged.blend -P tools/blender/build_staff.py
 blender -b --factory-startup -P tools/blender/build_helicopter.py
 blender -b --factory-startup -P tools/blender/build_pines.py
+blender -b --factory-startup -P tools/blender/build_buildings.py
 blender -b --factory-startup -P tools/blender/build_snowboard.py
 blender -b -P tools/blender/build_pinepeak_library.py
 blender -b -P tools/blender/build_park_library.py
 ```
 
-Para refinar só as casas, mantendo os demais modelos distribuídos:
+### Prédios da vila
+
+Os oito prédios (chalé, chalé em L, hotel, loja, A-frame, casa de pedra,
+lodge e capela) são malhas geradas a partir de arte conceitual
+(`assets/pinepeak/buildings/concept/*.png` → `assets/pinepeak/buildings/*.glb`).
+`tools/blender/build_buildings.py` alinha cada um aos eixos, vira a fachada
+para −Y, escala as paredes para a área configurada em `BUILDINGS` sem
+esticar a arte, e exporta `public/assets/pinepeak/buildings.glb`:
+
+- um único atlas de cor 4096² (lodge e hotel com um quarto cada, as casas
+  dividem a outra metade) e um atlas 2048² só com as vidraças acesas, usado
+  como emissivo ao entardecer; no celular o atlas é reduzido para 2048;
+- malhas indexadas e sem normais (o material usa `flatShading`);
+- `villageCollisionTemplates.ts`, gerado junto: tamanho de cada modelo
+  (`VILLAGE_MODEL_SIZE`, de onde a vila tira as medidas), chaminés que soltam
+  fumaça e o colisor — uma caixa reta até 4,5 m (acima da cabeça do rider) e
+  anéis que acompanham o telhado dali para cima.
+
+Cada prédio varia ±10% de tamanho, igual nos três eixos. Se `buildings.glb`
+não carregar, os prédios antigos da biblioteca entram no lugar, com os
+colisores dos novos. As chaminés (`CHIMNEYS`) e a posição da entrada do lodge
+(`ENTRANCE_X`) são lidas do relatório do próprio build e precisam ser
+revistas se uma malha-fonte for gerada de novo.
+
+Os prédios antigos continuam na biblioteca. Para refiná-los, mantendo os
+demais modelos distribuídos:
 
 ```bash
 blender -b -P tools/blender/refine_village_buildings.py
 ```
 
-O script salva `assets/pinepeak/village_refined.blend`, atualiza a biblioteca
-GLB e gera `src/render/mountain/pinepeak/villageCollisionTemplates.ts` a
-partir dos mesmos volumes estruturais. O gerador completo também escreve
-esses colliders. Não edite os buffers gerados à mão.
+O script salva `assets/pinepeak/village_refined.blend` e atualiza a biblioteca
+GLB. Os colisores desses prédios antigos não entram mais no jogo
+(`villageCollisionTemplates.ts` pertence a `build_buildings.py`); o script os
+grava em `assets/pinepeak/village_library_collisions.ts`, só como referência.
 
-A colisão de cada casa é um ORÇAMENTO DE CONTATOS autorado junto com a arte
+Nos prédios antigos, a colisão de cada casa é um ORÇAMENTO DE CONTATOS autorado junto com a arte
 (`CONTACT_TRIANGLE_BUDGET` em `village_buildings.py`): paredes, telhados
 inclinados (o hull da neve CRU, sem a escultura), sacadas, degraus, chaminés
 e marquises conservam sua forma física; ferragens, soleiras e toldos de
@@ -72,8 +98,7 @@ em altura de cabeça só desviaria o rider para baixo. O próprio build valida
 os contatos contra a arte (raios de aproximação e de pouso por BVH) e falha
 se um volume alcançável ficar sem contato;
 `tools/blender/regen_village_collisions.py` regenera só os templates, sem
-re-exportar o GLB. A casa principal procedural (lodge/capela) usa suas
-próprias primitivas de contato (`chaletContactParts`).
+re-exportar o GLB.
 
 `tests/pinepeakContacts.test.ts` confere o centro dos dois triângulos de
 cada célula do terreno, testa a saída do spawn sem remar, aproximações às

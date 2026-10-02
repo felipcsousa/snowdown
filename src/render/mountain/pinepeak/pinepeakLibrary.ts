@@ -4,7 +4,8 @@ export { meshTemplate, type MeshTemplate } from './meshTemplates';
 import { SnowgunAssets } from './snowgunAssets';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { TemplatePart } from './pinepeakVillage';
+import type { TemplatePart, VillageModels } from './pinepeakVillage';
+import { VILLAGE_MODEL_SIZE, type VillageModel } from './villageCollisionTemplates';
 import type { BuildingType } from './pinepeakVillageTypes';
 import type { ParkLibrary } from './parkLibrary';
 import { AMBIENT_KINDS, type AmbientKind } from './pinepeakAmbientProps';
@@ -114,6 +115,9 @@ export interface PinePeakLibrary {
   snowcat: MeshTemplate | null;
   /** Village building types (repainted per building by material name). */
   buildings: Map<BuildingType, TemplatePart[]>;
+  /** The generated buildings on their atlas (null without buildings.glb:
+   *  the library's own types stand in). */
+  villageModels: VillageModels | null;
   /** Snowboard rack (null with an older library GLB). */
   boardRack: BoardRackTemplate | null;
   /** Mountain-language props (P21); null when the park GLB is absent. */
@@ -121,6 +125,25 @@ export interface PinePeakLibrary {
   /** AI-generated ambient props (null when ambient-props.glb is absent). */
   ambient: AmbientPropTemplates | null;
   dispose(): void;
+}
+
+/** The generated buildings: every BLD_<MODEL> mesh of buildings.glb, and the
+ *  atlas they all share. Null when the file holds none. */
+function extractVillageModels(root: THREE.Object3D): VillageModels | null {
+  const geometries = new Map<VillageModel, THREE.BufferGeometry>();
+  let material: THREE.MeshStandardMaterial | null = null;
+  for (const model of Object.keys(VILLAGE_MODEL_SIZE) as VillageModel[]) {
+    const mesh = root.getObjectByName(`BLD_${model}`);
+    if (!(mesh instanceof THREE.Mesh)) continue;
+    const g = mesh.geometry as THREE.BufferGeometry;
+    for (const key of Object.keys(g.attributes)) {
+      if (key !== 'position' && key !== 'uv') g.deleteAttribute(key);
+    }
+    geometries.set(model, g);
+    material ??= mesh.material as THREE.MeshStandardMaterial;
+  }
+  if (!material?.map || geometries.size === 0) return null;
+  return { geometries, map: material.map, glow: material.emissiveMap };
 }
 
 /** Vertex-coloured, non-indexed, UV-less: mergeable with the procedural pines. */
@@ -198,6 +221,8 @@ export function extractPinePeakLibrary(
   /** pines.glb (tools/blender/build_pines.py): the forest's conifers with
    *  their own distance versions; without it the library's pines stand in. */
   pinesRoot: THREE.Object3D | null = null,
+  /** buildings.glb (tools/blender/build_buildings.py). */
+  buildingsRoot: THREE.Object3D | null = null,
 ): PinePeakLibrary {
   const fresh = pinesRoot && PINE_NAMES.every((name) => pinesRoot.getObjectByName(name));
   const pines = fresh
@@ -335,6 +360,7 @@ export function extractPinePeakLibrary(
       }),
     );
   }
+  const villageModels = buildingsRoot ? extractVillageModels(buildingsRoot) : null;
   const snowguns = new SnowgunAssets();
   return {
     pines,
@@ -350,6 +376,7 @@ export function extractPinePeakLibrary(
     station,
     snowcat,
     buildings,
+    villageModels,
     boardRack,
     park,
     ambient,

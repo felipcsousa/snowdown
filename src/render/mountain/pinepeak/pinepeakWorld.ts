@@ -611,11 +611,11 @@ export function buildPinePeakWorld(
         nearDetail = buildNearDetail(scenery.nearDetail, library.pineSapling);
         root.add(nearDetail.group);
       }
-      if (library.buildings.size > 0) {
+      if (library.buildings.size > 0 || library.villageModels) {
         village.dispose();
-        village = buildVillage(scenery.village, library.buildings);
+        village = buildVillage(scenery.village, library.buildings, library.villageModels);
         root.add(village.group);
-        ambience.bindWindows(village.windowMaterial);
+        ambience.bindWindows(village.windowMaterial, village.glowMaterial);
       }
       if (library.boardRack) {
         racks?.dispose();

@@ -68,6 +68,7 @@ import {
   pinepeakLibraryManifest,
   parkLibraryManifest,
   pinesManifest,
+  buildingsManifest,
   helicopterManifest,
   heroRiderManifest,
   snowboardManifest,
@@ -88,6 +89,8 @@ const HERO_TEXTURE_PX = 1024;
 const STAFF_TEXTURE_PX = 1024;
 const PROP_TEXTURE_PX = 1024;
 const CROWD_TEXTURE_PX = 2048;
+/** The village atlas (4096 × 2048 as shipped): eight buildings share it. */
+const VILLAGE_ATLAS_PX = 2048;
 
 /** One optional GLB: null (after `onFail`) when it does not load. */
 async function optional(
@@ -279,7 +282,7 @@ export class GameApp {
     async (): Promise<PinePeakLibrary> => {
       // The main library and the two optional GLBs are independent fetches:
       // load them in parallel (each optional one falls back on its own).
-      const [group, park, ambient, pines] = await Promise.all([
+      const [group, park, ambient, pines, buildings] = await Promise.all([
         (async () => {
           const assets = new AssetManager(pinepeakLibraryManifest);
           await assets.loadAll();
@@ -303,8 +306,15 @@ export class GameApp {
           (loaded) => loaded,
           'GameApp: pinheiros novos indisponíveis; pinheiros da biblioteca mantidos',
         ),
+        optionalLibrary(
+          buildingsManifest,
+          'buildings',
+          (loaded) => loaded,
+          'GameApp: prédios novos indisponíveis; prédios da biblioteca mantidos',
+        ),
       ]);
-      return extractPinePeakLibrary(group, park, ambient, pines);
+      if (buildings && isMobileTier()) capTextureSize(buildings, VILLAGE_ATLAS_PX);
+      return extractPinePeakLibrary(group, park, ambient, pines, buildings);
     },
   );
   private readonly onRestartKey = (e: KeyboardEvent): void => {

@@ -6,14 +6,21 @@ import {
   extractPinePeakLibrary,
   meshTemplate,
 } from '../src/render/mountain/pinepeak/pinepeakLibrary';
+import {
+  VILLAGE_MODEL_SIZE,
+  type VillageModel,
+} from '../src/render/mountain/pinepeak/villageCollisionTemplates';
 import { PRIORITY_LANE } from '../src/simulation/mountain/pinepeak/pinepeakLayout';
 import { SNOWGUN_KINDS, SNOWGUN_BOX } from '../src/render/mountain/pinepeak/pinepeakSnowguns';
 import { rockVariants, fracturedNearRock } from '../src/render/mountain/pinepeak/pinepeakRocks';
 
 async function load(name: string) {
   const data = await readFile(new URL(`../public/assets/pinepeak/${name}.glb`, import.meta.url));
+  const loader = new GLTFLoader();
+  // Geometry and layout do not depend on decoding image pixels.
+  loader.register(() => ({ name: 'test-textures', loadTexture: async () => new THREE.Texture() }));
   return new Promise<THREE.Group>((resolve, reject) =>
-    new GLTFLoader().parse(
+    loader.parse(
       data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
       '',
       (g) => resolve(g.scene),
@@ -63,6 +70,43 @@ it('the forest wears the generated conifers, each with its own distance versions
     library.dispose();
     disposeSource(root);
     disposeSource(pines);
+  }
+});
+
+it('the village wears the generated buildings, all of them on one atlas', async () => {
+  const root = await load('pinepeak-library');
+  const buildings = await load('buildings');
+  const library = extractPinePeakLibrary(root, null, null, null, buildings);
+  try {
+    const models = library.villageModels!;
+    const names = Object.keys(VILLAGE_MODEL_SIZE) as VillageModel[];
+    expect([...models.geometries.keys()].sort()).toEqual([...names].sort());
+    expect(models.glow).not.toBeNull();
+    let triangles = 0;
+    for (const name of names) {
+      const g = models.geometries.get(name)!;
+      triangles += g.index!.count / 3;
+      // Shaded flat from the surface: shared vertices, no normals to ship.
+      expect(g.getAttribute('normal')).toBeUndefined();
+      // Painted from the atlas, never wrapping out of it…
+      const uv = g.getAttribute('uv');
+      for (let i = 0; i < uv.count; i++) {
+        expect(uv.getX(i)).toBeGreaterThanOrEqual(0);
+        expect(uv.getX(i)).toBeLessThanOrEqual(1);
+      }
+      // …and stands on the snow, as tall and as wide as the layout assumes.
+      g.computeBoundingBox();
+      const size = VILLAGE_MODEL_SIZE[name];
+      expect(g.boundingBox!.min.y).toBeCloseTo(0, 1);
+      expect(g.boundingBox!.max.y).toBeCloseTo(size.height, 1);
+      expect(g.boundingBox!.max.x - g.boundingBox!.min.x).toBeGreaterThanOrEqual(size.width - 0.2);
+    }
+    // The six types and the two landmarks, on the budget of the art they replace.
+    expect(triangles).toBeLessThan(95_000);
+  } finally {
+    library.dispose();
+    disposeSource(root);
+    disposeSource(buildings);
   }
 });
 

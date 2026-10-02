@@ -47,6 +47,11 @@ export const pinesManifest: readonly AssetEntry[] = [
   { id: 'pines', type: 'glb', url: 'assets/pinepeak/pines.glb' },
 ];
 
+/** The village's buildings on one atlas (tools/blender/build_buildings.py). */
+export const buildingsManifest: readonly AssetEntry[] = [
+  { id: 'buildings', type: 'glb', url: 'assets/pinepeak/buildings.glb' },
+];
+
 export const parkLibraryManifest: readonly AssetEntry[] = [
   { id: 'park-library', type: 'glb', url: 'assets/pinepeak/park-library.glb' },
 ];

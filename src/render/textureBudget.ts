@@ -29,27 +29,33 @@ export function capTextureSize(root: THREE.Object3D, maxPx: number): number {
     if (!(node instanceof THREE.Mesh)) return;
     const materials = Array.isArray(node.material) ? node.material : [node.material];
     for (const material of materials) {
-      const map = (material as THREE.MeshStandardMaterial).map;
-      if (!map || done.has(map)) continue;
-      done.add(map);
-      const image = map.image as { width?: number; height?: number } | null;
-      if (!image?.width || !image.height) continue;
-      const size = cappedSize(image.width, image.height, maxPx);
-      if (size.width === image.width) continue;
-      const canvas = document.createElement('canvas');
-      canvas.width = size.width;
-      canvas.height = size.height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) continue;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(image as CanvasImageSource, 0, 0, size.width, size.height);
-      (image as { close?: () => void }).close?.();
-      map.image = canvas;
-      // GLTFLoader's ImageBitmaps are already flipped; a canvas is not.
-      map.flipY = false;
-      map.needsUpdate = true;
-      shrunk++;
+      const standard = material as THREE.MeshStandardMaterial;
+      for (const map of [standard.map, standard.emissiveMap]) {
+        if (!map || done.has(map)) continue;
+        done.add(map);
+        if (shrink(map, maxPx)) shrunk++;
+      }
     }
   });
   return shrunk;
+}
+
+function shrink(map: THREE.Texture, maxPx: number): boolean {
+  const image = map.image as { width?: number; height?: number } | null;
+  if (!image?.width || !image.height) return false;
+  const size = cappedSize(image.width, image.height, maxPx);
+  if (size.width === image.width) return false;
+  const canvas = document.createElement('canvas');
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return false;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(image as CanvasImageSource, 0, 0, size.width, size.height);
+  (image as { close?: () => void }).close?.();
+  map.image = canvas;
+  // GLTFLoader's ImageBitmaps are already flipped; a canvas is not.
+  map.flipY = false;
+  map.needsUpdate = true;
+  return true;
 }

@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { roofSnow } from './roofSnow';
-import { VILLAGE_COLLISION_TEMPLATES } from './villageCollisionTemplates';
+import {
+  VILLAGE_COLLISION_TEMPLATES,
+  VILLAGE_MODEL_SIZE,
+  type VillageModel,
+} from './villageCollisionTemplates';
 import { SceneryRegions, type SceneryRegion } from './sceneryRegions';
 import { surfaceCoordinates, applyVillageSurfaces } from './villageSurfaces';
 import { PROP_SCALE } from './pinepeakScale';
@@ -44,6 +48,27 @@ interface ChaletSpec {
   kind?: 'chalet' | 'lodge' | 'chapel';
   /** Blender building type (regular buildings; lodge/chapel stay procedural). */
   type?: BuildingType;
+}
+
+/** The generated model a building is drawn (and collided) as: its type, or
+ *  the lodge and the chapel by kind. Null for a plain procedural chalet. */
+export function villageModelOf(spec: Pick<ChaletSpec, 'type' | 'kind'>): VillageModel | null {
+  if (spec.type) return spec.type;
+  if (spec.kind === 'lodge') return 'LODGE';
+  if (spec.kind === 'chapel') return 'CHAPEL';
+  return null;
+}
+
+/** A model scaled to a building's footprint: walls to the footprint, heights
+ *  by the mean of the two (the art is stretched as little as possible). */
+export function villageModelScale(
+  spec: Pick<ChaletSpec, 'width' | 'depth'>,
+  model: VillageModel,
+): THREE.Vector3 {
+  const n = VILLAGE_MODEL_SIZE[model];
+  const sx = spec.width / n.width;
+  const sz = spec.depth / n.depth;
+  return new THREE.Vector3(sx, (sx + sz) / 2, sz);
 }
 
 const WOODS = [0x7b4a2b, 0x8c5a35, 0x6a3f27, 0x94643d];
@@ -513,8 +538,8 @@ function villageSpecs(blocked: BuildingFilter): ChaletSpec[] {
   specs.push({
     x: cx,
     z: cz - 60,
-    width: 30,
-    depth: 16,
+    width: VILLAGE_MODEL_SIZE.LODGE.width,
+    depth: VILLAGE_MODEL_SIZE.LODGE.depth,
     floors: 3,
     yaw: 0,
     wood: 0x7b4a2b,
@@ -525,8 +550,8 @@ function villageSpecs(blocked: BuildingFilter): ChaletSpec[] {
   specs.push({
     x: cx - 58,
     z: cz - 26,
-    width: 11,
-    depth: 10,
+    width: VILLAGE_MODEL_SIZE.CHAPEL.width,
+    depth: VILLAGE_MODEL_SIZE.CHAPEL.depth,
     floors: 2,
     yaw: Math.atan2(58, 26) - 0.15,
     wood: 0xe0d6c4,
@@ -569,9 +594,11 @@ function villageSpecs(blocked: BuildingFilter): ChaletSpec[] {
         const z = cz + Math.sin(a) * r;
         const type = buildingTypeFor(Math.min(3, ringIndex), hash01(seed, 23, 11));
         const nominal = BUILDING_TYPES[type];
-        // ±10% on the authored footprint: variety without stretching details
-        const width = nominal.width * (0.92 + hash01(seed, 9, 11) * 0.18);
-        const depth = nominal.depth * (0.92 + hash01(seed, 13, 11) * 0.18);
+        // ±10% on the authored size, the same on every axis: variety without
+        // stretching the model.
+        const size = 0.92 + hash01(seed, 9, 11) * 0.18;
+        const width = nominal.width * size;
+        const depth = nominal.depth * size;
         const radius = Math.hypot(width, depth) / 2;
         if (taken.some((t) => Math.hypot(t.x - x, t.z - z) < t.r + radius + 1.5)) continue;
         if (blocked(x, z, radius)) continue;
@@ -612,6 +639,9 @@ export interface VillageVisuals {
   group: THREE.Group;
   /** The lit-window material (pinepeakAmbience raises its glow toward dusk). */
   windowMaterial: THREE.MeshStandardMaterial;
+  /** The generated buildings' material: its emissive map is their lit panes
+   *  (null until buildings.glb has loaded). */
+  glowMaterial: THREE.MeshStandardMaterial | null;
   /** Regional visibility + shadow eligibility (update with the camera). */
   regions: SceneryRegions;
   dispose(): void;
@@ -657,13 +687,16 @@ export function villageBuildings(
         y: baseY - 0.4,
         width: spec.width + 0.4,
         depth: spec.depth + 0.4,
-        height: spec.type
-          ? BUILDING_TYPES[spec.type].height * typeScale(spec)
-          : 1 + spec.floors * chaletFloorH(spec),
+        height: modelHeight(spec) ?? 1 + spec.floors * chaletFloorH(spec),
         yaw: spec.yaw,
       },
     };
   });
+}
+
+function modelHeight(spec: ChaletSpec): number | null {
+  const model = villageModelOf(spec);
+  return model ? VILLAGE_MODEL_SIZE[model].height * villageModelScale(spec, model).y : null;
 }
 
 /** Contact solids for the procedural chalet/lodge/chapel: the same walls,
@@ -725,29 +758,22 @@ export function villageCollisionGeometry(building: VillageBuilding): THREE.Buffe
     new THREE.Quaternion().setFromEuler(new THREE.Euler(0, spec.yaw, 0)),
     new THREE.Vector3(1, 1, 1),
   );
-  if (!spec.type) {
+  const model = villageModelOf(spec);
+  if (!model) {
     const parts = chaletContactParts(spec);
     const merged = mergeGeometries(parts)!;
     for (const g of parts) g.dispose();
     merged.applyMatrix4(m);
     return merged;
   }
-  const template = VILLAGE_COLLISION_TEMPLATES[spec.type];
-  const nominal = BUILDING_TYPES[spec.type];
+  const template = VILLAGE_COLLISION_TEMPLATES[model];
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(template.positions, 3));
   g.setIndex(template.indices);
-  const sx = spec.width / nominal.width,
-    sz = spec.depth / nominal.depth;
-  g.scale(sx, (sx + sz) / 2, sz);
+  const scale = villageModelScale(spec, model);
+  g.scale(scale.x, scale.y, scale.z);
   g.applyMatrix4(m);
   return g;
-}
-
-/** Uniform-ish scale of a typed building (heights follow the footprint). */
-function typeScale(spec: ChaletSpec): number {
-  const n = BUILDING_TYPES[spec.type!];
-  return (spec.width / n.width + spec.depth / n.depth) / 2;
 }
 
 /**
@@ -816,6 +842,50 @@ function minCornerY(s: ChaletSpec, groundY: (x: number, z: number) => number): n
   return y - 0.4;
 }
 
+/**
+ * The generated buildings (buildings.glb, tools/blender/build_buildings.py):
+ * one textured mesh per model, all of them on the same atlas.
+ */
+export interface VillageModels {
+  /** position / uv, indexed, in the model's own frame (front toward +Z). */
+  geometries: ReadonlyMap<VillageModel, THREE.BufferGeometry>;
+  map: THREE.Texture;
+  /** Only the lit window panes (null: no glow at dusk). */
+  glow: THREE.Texture | null;
+}
+
+/** Face of the blank board over the generated lodge's doors (model frame). */
+const LODGE_SIGN_BOARD = new THREE.Vector3(0, 5.15, 7.5);
+
+/** Slight per-building washes over the shared atlas: neighbours of the same
+ *  model do not come out as copies. */
+const MODEL_TINTS = [0xffffff, 0xfff4e6, 0xf1f5ff, 0xf7efe4, 0xeef4ee, 0xfffaf0];
+
+/** A generated model stood on its building: scaled to the footprint, turned
+ *  to face the plaza, washed with the building's own tint. */
+function buildModel(
+  spec: ChaletSpec,
+  groundY: number,
+  model: VillageModel,
+  source: THREE.BufferGeometry,
+): THREE.BufferGeometry {
+  const g = source.clone();
+  g.applyMatrix4(
+    new THREE.Matrix4().compose(
+      new THREE.Vector3(spec.x, groundY, spec.z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, spec.yaw, 0)),
+      villageModelScale(spec, model),
+    ),
+  );
+  const h = hash01(Math.round(spec.x * 3), Math.round(spec.z * 3), 47);
+  const tint = new THREE.Color(MODEL_TINTS[Math.floor(h * MODEL_TINTS.length)]!);
+  const count = g.attributes.position!.count;
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) tint.toArray(colors, i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return g;
+}
+
 /** One Blender template primitive: geometry + its material name/colour. */
 export interface TemplatePart {
   geometry: THREE.BufferGeometry;
@@ -837,6 +907,7 @@ export interface TemplatePart {
 export function buildVillage(
   village: readonly VillageBuilding[],
   templates?: ReadonlyMap<BuildingType, readonly TemplatePart[]>,
+  models?: VillageModels | null,
 ): VillageVisuals {
   const group = new THREE.Group();
   group.name = 'pinepeak-village';
@@ -865,10 +936,34 @@ export function buildVillage(
     emissiveIntensity: 0,
     roughness: 0.16,
   });
+  // The generated models share one atlas: one more material for the whole
+  // village, whatever the batching.
+  // Walls are seen at a grazing angle from the street: without anisotropic
+  // filtering their boards smear along the facade.
+  if (models) models.map.anisotropy = 8;
+  const modelMat = models
+    ? new THREE.MeshStandardMaterial({
+        map: models.map,
+        vertexColors: true,
+        // Faceted, like the characters; the models ship without normals.
+        flatShading: true,
+        roughness: 0.85,
+        emissive: models.glow ? 0xffb45e : 0x000000,
+        emissiveMap: models.glow,
+        emissiveIntensity: 0,
+      })
+    : null;
   for (const list of bySector.values()) {
     const bodies: THREE.BufferGeometry[] = [];
     const windows: THREE.BufferGeometry[] = [];
+    const modelled: THREE.BufferGeometry[] = [];
     for (const b of list) {
+      const model = villageModelOf(b.spec);
+      const source = model ? models?.geometries.get(model) : undefined;
+      if (model && source) {
+        modelled.push(buildModel(b.spec, b.baseY, model, source));
+        continue;
+      }
       const parts = b.spec.type ? templates?.get(b.spec.type) : undefined;
       if (parts) {
         const built = buildTyped(b.spec, b.baseY, parts);
@@ -880,21 +975,33 @@ export function buildVillage(
       bodies.push(built.body);
       windows.push(built.windows);
     }
-    const bodyGeo = mergeGeometries(bodies)!;
-    geometries.push(bodyGeo);
     const root = new THREE.Group();
-    const body = new THREE.Mesh(bodyGeo, bodyMat);
-    body.castShadow = true;
-    body.receiveShadow = true;
-    root.add(body);
+    const solids: THREE.BufferGeometry[] = [];
+    const mount = (parts: THREE.BufferGeometry[], material: THREE.Material): void => {
+      if (!parts.length) return;
+      const geo = mergeGeometries(parts)!;
+      geometries.push(geo);
+      solids.push(geo);
+      const mesh = new THREE.Mesh(geo, material);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      root.add(mesh);
+    };
+    mount(bodies, bodyMat);
+    if (modelMat) mount(modelled, modelMat);
     if (windows.length) {
       const windowGeo = mergeGeometries(windows)!;
       geometries.push(windowGeo);
       root.add(new THREE.Mesh(windowGeo, windowMat));
     }
-    for (const g of [...bodies, ...windows]) g.dispose();
-    bodyGeo.computeBoundingSphere();
-    regions.push({ root, bounds: bodyGeo.boundingSphere! });
+    for (const g of [...bodies, ...windows, ...modelled]) g.dispose();
+    const bounds = new THREE.Box3();
+    for (const geo of solids) {
+      geo.computeBoundingSphere();
+      geo.computeBoundingBox();
+      bounds.union(geo.boundingBox!);
+    }
+    regions.push({ root, bounds: bounds.getBoundingSphere(new THREE.Sphere()) });
     group.add(root);
   }
   const signs: Array<{ dispose(): void }> = [];
@@ -923,11 +1030,15 @@ export function buildVillage(
         const geometry = new THREE.PlaneGeometry(4.4, 0.55);
         const sign = new THREE.Mesh(geometry, material);
         const yaw = building.spec.yaw;
-        const z = building.spec.depth / 2 + 1.24;
+        // On the generated lodge the name goes on the board over its doors;
+        // on the procedural one, on the header of its porch.
+        const board = models?.geometries.has('LODGE')
+          ? LODGE_SIGN_BOARD.clone().multiply(villageModelScale(building.spec, 'LODGE'))
+          : new THREE.Vector3(0, 4.28, building.spec.depth / 2 + 1.24);
         sign.position.set(
-          building.spec.x + Math.sin(yaw) * z,
-          building.baseY + 4.28,
-          building.spec.z + Math.cos(yaw) * z,
+          building.spec.x + Math.sin(yaw) * board.z + Math.cos(yaw) * board.x,
+          building.baseY + board.y,
+          building.spec.z + Math.cos(yaw) * board.z - Math.sin(yaw) * board.x,
         );
         sign.rotation.y = yaw;
         group.add(sign);
@@ -939,10 +1050,12 @@ export function buildVillage(
   return {
     group,
     windowMaterial: windowMat,
+    glowMaterial: modelMat,
     regions: scenery,
     dispose() {
       for (const g of geometries) g.dispose();
       bodyMat.dispose();
+      modelMat?.dispose();
       surfaceAtlas.dispose();
       for (const sign of signs) sign.dispose();
       windowMat.dispose();

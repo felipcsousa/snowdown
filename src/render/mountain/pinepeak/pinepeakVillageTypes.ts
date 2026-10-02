@@ -1,8 +1,9 @@
+import { VILLAGE_MODEL_SIZE } from './villageCollisionTemplates';
+
 /**
- * Village building types authored in Blender (tools/blender/
- * village_buildings.py → pinepeak-library.glb, objects BLD_<TYPE>). The
- * nominal footprint and height here MUST match the Blender NOMINAL table:
- * colliders are built from these numbers before the GLB is loaded.
+ * Village building types (tools/blender/build_buildings.py → buildings.glb,
+ * objects BLD_<TYPE>). Their footprint and height come from that build:
+ * colliders are made from these numbers before the GLB is loaded.
  */
 
 export type BuildingType = 'CHALET' | 'LCHALET' | 'HOTEL' | 'SHOP' | 'AFRAME' | 'STONEHOUSE';
@@ -10,14 +11,7 @@ export type BuildingType = 'CHALET' | 'LCHALET' | 'HOTEL' | 'SHOP' | 'AFRAME' | 
 export const BUILDING_TYPES: Record<
   BuildingType,
   { width: number; depth: number; height: number }
-> = {
-  CHALET: { width: 10, depth: 8, height: 12.3 },
-  LCHALET: { width: 12, depth: 9, height: 10.5 },
-  HOTEL: { width: 16, depth: 11, height: 20.3 },
-  SHOP: { width: 10, depth: 8, height: 7.3 },
-  AFRAME: { width: 9, depth: 10, height: 9.6 },
-  STONEHOUSE: { width: 9, depth: 9, height: 12.4 },
-};
+> = VILLAGE_MODEL_SIZE;
 
 /** Per-building repaint palette (by Blender material name). */
 export const BUILDING_PALETTE: Record<string, readonly number[]> = {
