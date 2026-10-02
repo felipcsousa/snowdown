@@ -7,6 +7,25 @@ import * as THREE from 'three';
  * into a smaller canvas once, at load, is all it takes.
  */
 
+/** Colour-map budget per asset on the phone tier (px on the longer side):
+ *  the files ship 2048–4096 px, which is tens of megabytes of GPU memory
+ *  apiece. */
+export const TEXTURE_BUDGET = {
+  /** Hero rider GLB. The fallback player body is the crowd template and gets
+   *  the higher `crowd` cap; raising this to 2048 is the knob if the hero
+   *  reads soft on phones. */
+  hero: 1024,
+  /** Ski-school staff (the instructors' and the guide's own models). */
+  staff: 1024,
+  /** World props (the heliski helicopter). */
+  prop: 1024,
+  /** Crowd riders — the rigged model stays the crowd's body, and it is also
+   *  the fallback player body, hence the higher cap. */
+  crowd: 2048,
+  /** The village atlas (4096 × 2048 as shipped): eight buildings share it. */
+  villageAtlas: 2048,
+} as const;
+
 /** Size of an image scaled to fit `maxPx` on its longer side (never up). */
 export function cappedSize(
   width: number,

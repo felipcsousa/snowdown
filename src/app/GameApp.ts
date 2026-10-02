@@ -6,8 +6,7 @@ import { InputManager } from '../input/InputManager';
 import { KeyboardInput } from '../input/KeyboardInput';
 import { TouchInput } from '../input/TouchInput';
 import { TouchControls } from '../ui/TouchControls';
-import { isMobileTier, isTouchDevice } from '../render/quality';
-import { capTextureSize } from '../render/textureBudget';
+import { isTouchDevice } from '../render/quality';
 import { RapierPhysicsAdapter } from '../physics/RapierPhysicsAdapter';
 import { Renderer } from '../render/Renderer';
 import { RideAudio } from '../audio/RideAudio';
@@ -50,7 +49,6 @@ import { Simulation } from '../simulation/Simulation';
 import { SimulationClock } from '../simulation/SimulationClock';
 import { TelemetryRecorder } from '../simulation/telemetry/TelemetryRecorder';
 import { desiredDirection, type InputSnapshot } from '../simulation/state/InputSnapshot';
-import type { Group as ThreeGroup } from 'three';
 import {
   regionById,
   type MountainDefinition,
@@ -60,81 +58,16 @@ import { difficultyCss } from '../render/difficultyPalette';
 import { buildDebugRows, buildHudData, type HudViewContext } from '../ui/hudViewModel';
 import { buildPinePeakBundle, type PinePeakBundle } from './pinepeakBundle';
 import { GameController } from './gameController';
+import { loadGameCharacters, loadPinePeakLibrary } from './gameAssets';
 import { MountainSession } from '../simulation/session/MountainSession';
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
-import { AssetManager } from '../assets/AssetManager';
-import {
-  ambientPropsManifest,
-  pinepeakLibraryManifest,
-  parkLibraryManifest,
-  pinesManifest,
-  buildingsManifest,
-  helicopterManifest,
-  heroRiderManifest,
-  snowboardManifest,
-  staffManifest,
-  type AssetEntry,
-} from '../assets/AssetManifest';
-import {
-  extractPinePeakLibrary,
-  type PinePeakLibrary,
-} from '../render/mountain/pinepeak/pinepeakLibrary';
-import { extractParkLibrary } from '../render/mountain/pinepeak/parkLibrary';
-import { characterAssetManager, loadCharacterByPriority } from '../assets/characterFallback';
 import { createSingleFlightLoader } from '../assets/singleFlight';
-
-/** Colour-map budgets on the phone tier (px on the longer side): the files
- *  ship 2048–4096 px, which is tens of megabytes of GPU memory apiece. */
-const HERO_TEXTURE_PX = 1024;
-const STAFF_TEXTURE_PX = 1024;
-const PROP_TEXTURE_PX = 1024;
-const CROWD_TEXTURE_PX = 2048;
-/** The village atlas (4096 × 2048 as shipped): eight buildings share it. */
-const VILLAGE_ATLAS_PX = 2048;
-
-/** One optional GLB: null (after `onFail`) when it does not load. */
-async function optional(
-  manifest: readonly AssetEntry[],
-  id: string,
-  phoneTexturePx: number,
-  /** What the game falls back on, for the console. */
-  fallback: string,
-): Promise<ThreeGroup | null> {
-  try {
-    const assets = new AssetManager(manifest);
-    await assets.loadAll();
-    const model = assets.get(id) as ThreeGroup;
-    if (isMobileTier()) capTextureSize(model, phoneTexturePx);
-    return model;
-  } catch (error) {
-    console.warn(`GameApp: ${id} não carregou; ${fallback}`, error);
-    return null;
-  }
-}
 
 /** Boarding zones of ALL lifts (HUD prompt); empty when absent. */
 function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[] {
   return definition.lifts
     .map((lift) => regionById(definition, lift.boardingRegionId))
     .filter((region): region is RegionDefinition => region !== null);
-}
-
-/** An optional library GLB, extracted: null (with a warning) when the asset
- *  fails to load — the world keeps its procedural fallback. */
-async function optionalLibrary<T>(
-  manifest: readonly AssetEntry[],
-  id: string,
-  extract: (group: ThreeGroup) => T,
-  warn: string,
-): Promise<T | null> {
-  try {
-    const assets = new AssetManager(manifest);
-    await assets.loadAll();
-    return extract(assets.get(id) as ThreeGroup);
-  } catch (error) {
-    console.warn(warn, error);
-    return null;
-  }
 }
 
 /**
@@ -278,45 +211,7 @@ export class GameApp {
   private runStarted = false;
   /** Terrain + scenery bake in a worker, started while the menu shows. */
   private readonly pinepeakBakeOnce = createSingleFlightLoader(() => bakePinePeak());
-  private readonly pinepeakLibraryOnce = createSingleFlightLoader(
-    async (): Promise<PinePeakLibrary> => {
-      // The main library and the two optional GLBs are independent fetches:
-      // load them in parallel (each optional one falls back on its own).
-      const [group, park, ambient, pines, buildings] = await Promise.all([
-        (async () => {
-          const assets = new AssetManager(pinepeakLibraryManifest);
-          await assets.loadAll();
-          return assets.get('pinepeak-library') as ThreeGroup;
-        })(),
-        optionalLibrary(
-          parkLibraryManifest,
-          'park-library',
-          extractParkLibrary,
-          'GameApp: park library indisponível; sinalização procedural mantida',
-        ),
-        optionalLibrary(
-          ambientPropsManifest,
-          'ambient-props',
-          (loaded) => loaded,
-          'GameApp: props de ambiente indisponíveis; sem decoração extra',
-        ),
-        optionalLibrary(
-          pinesManifest,
-          'pines',
-          (loaded) => loaded,
-          'GameApp: pinheiros novos indisponíveis; pinheiros da biblioteca mantidos',
-        ),
-        optionalLibrary(
-          buildingsManifest,
-          'buildings',
-          (loaded) => loaded,
-          'GameApp: prédios novos indisponíveis; prédios da biblioteca mantidos',
-        ),
-      ]);
-      if (buildings && isMobileTier()) capTextureSize(buildings, VILLAGE_ATLAS_PX);
-      return extractPinePeakLibrary(group, park, ambient, pines, buildings);
-    },
-  );
+  private readonly pinepeakLibraryOnce = createSingleFlightLoader(loadPinePeakLibrary);
   private readonly onRestartKey = (e: KeyboardEvent): void => {
     if (e.code === 'KeyT' && this.renderer) {
       // Time of day: day → golden hour → morning (presentation only).
@@ -467,7 +362,7 @@ export class GameApp {
     // Character GLB loads in parallel with the mountain bundle; the priority
     // chain keeps the primitive fallback rider on total failure (avatar
     // contract is unaffected).
-    const characterLoad = this.loadCharacter();
+    const characterLoad = loadGameCharacters(this.renderer);
 
     const bundle: PinePeakBundle = buildPinePeakBundle({
       library: this.pinepeakLibraryOnce(),
@@ -594,56 +489,6 @@ export class GameApp {
 
     this.lastFrameMs = performance.now();
     this.rafHandle = requestAnimationFrame(this.frame);
-  }
-
-  /** Character GLB via the priority chain (P12.1 D): prefers the rigged
-   *  model, fetches alternatives ONLY on failure, keeps the primitive avatar
-   *  when nothing loads. */
-  private async loadCharacter(): Promise<void> {
-    // Capture the renderer this load belongs to; dispose() during the await
-    // must not race the attach (nowhere to attach → nothing to do).
-    const renderer = this.renderer;
-    if (!renderer) return;
-    // The player wears the hero mesh when it loads; the rigged rider stays
-    // the crowd's body and lends the hero its clips (same skeleton). The two
-    // download side by side: the avatar appears once, already as the hero.
-    const heroLoad = optional(
-      heroRiderManifest,
-      'character-hero',
-      HERO_TEXTURE_PX,
-      'rider padrão mantido',
-    );
-    const attach = await loadCharacterByPriority(characterAssetManager());
-    if (attach) {
-      if (isMobileTier()) capTextureSize(attach.model, CROWD_TEXTURE_PX);
-      renderer.setCharacterModel(attach.model, attach, attach.skinned ? await heroLoad : null);
-    }
-    // The Blender board swaps in after the rider (procedural board until then).
-    try {
-      const assets = new AssetManager(snowboardManifest);
-      await assets.loadAll();
-      const root = assets.get('snowboard') as ThreeGroup;
-      const board = root.getObjectByName('BOARD');
-      const binding = root.getObjectByName('BINDING');
-      if (board && binding) renderer.setBoardModel(board, binding);
-    } catch (error) {
-      console.warn('GameApp: prancha Blender não carregou; prancha procedural mantida', error);
-    }
-    // The staff and the helicopter come last, side by side: until they land
-    // (or if they fail) the instructors stand as riders in ski-school red and
-    // the helipad is empty.
-    if (!attach?.skinned) return;
-    const [staff, helicopter] = await Promise.all([
-      optional(
-        staffManifest,
-        'character-staff',
-        STAFF_TEXTURE_PX,
-        'instrutores genéricos mantidos',
-      ),
-      optional(helicopterManifest, 'helicopter', PROP_TEXTURE_PX, 'heliponto fica vazio'),
-    ]);
-    if (staff) renderer.setStaffModel(staff);
-    if (helicopter) renderer.setHelicopterModel(helicopter);
   }
 
   private mountTouch(touch: TouchInput): void {

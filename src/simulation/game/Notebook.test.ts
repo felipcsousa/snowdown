@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PisteInfo, TokenInfo } from './GameSession';
-import { JACKETS, Notebook, stampId, type RunFacts } from './Notebook';
+import { howToUnlock, JACKETS, Notebook, stampId, type RunFacts } from './Notebook';
 import { createProfile, memoryProfileStore } from './Profile';
 
 const PISTES: PisteInfo[] = [
@@ -37,7 +37,7 @@ describe('Notebook stamps', () => {
     expect(outcome.next?.hint).toBe('Bronze a 10.0 s');
     const [, clean, style] = book.pisteStamps('lake-route');
     expect(clean!.hint).toBe('Derrapou 50% (máx. 25%)');
-    expect(style!.hint).toBe('Faltam 1,000 pts em manobras');
+    expect(style!.hint).toBe('Faltam 1.000 pts em manobras');
   });
 
   it('awards medal, clean line and style from what the run did', () => {
@@ -141,6 +141,23 @@ describe('Notebook titles and jackets', () => {
     expect(notebook(memoryProfileStore(profile)).jacket).toBe(JACKETS[0]);
   });
 
+  it('every how-to-earn sentence is derived from its unlock struct', () => {
+    expect(JACKETS.map((j) => j.how)).toEqual([
+      'Sua de saída',
+      'Ganhe 3 carimbos',
+      'Linha limpa na Lake Route',
+      'Estilo na Village Descent',
+      'Medalha na Ridge Run',
+      'Vença 3 eventos do dia',
+      'Seja liberado pelo guia de heliski',
+      'Complete o caderno',
+    ]);
+    for (const jacket of JACKETS) expect(howToUnlock(jacket.unlock)).toBe(jacket.how);
+    expect(howToUnlock({ stamp: 'ridge-run:style' })).toBe('Estilo na Ridge Run');
+    expect(howToUnlock({ count: 5 })).toBe('Ganhe 5 carimbos');
+    expect(howToUnlock(null)).toBe('Sua de saída');
+  });
+
   it('the full notebook is the top title and unlocks the last jacket', () => {
     const profile = createProfile();
     for (const piste of PISTES) {
@@ -178,6 +195,11 @@ describe('Notebook heliski', () => {
   it('the guide clears the rider only with the lesson, the medal and the clean line', () => {
     const store = memoryProfileStore();
     const book = new Notebook(RIDGE, [], store);
+    expect(book.heliskiRequirements().map((r) => r.label)).toEqual([
+      'Aula "Linha de expedição" com Bento',
+      'Medalha na Ridge Run',
+      'Linha limpa na Ridge Run',
+    ]);
     expect(book.heliskiRequirements().map((r) => r.done)).toEqual([false, false, false]);
     expect(book.checkHeliski()).toEqual([]);
     book.onRun({ pisteId: 'ridge-run', timeSec: 85, falls: 0, skidSec: 5, trickScore: 0 });

@@ -14,21 +14,15 @@ import {
   type ToastTone,
 } from '../simulation/game/GameSession';
 import { JACKETS, Notebook } from '../simulation/game/Notebook';
-import { LESSONS, LessonRun, lessonById } from '../simulation/game/Lesson';
+import { LESSONS, LessonRun, lessonById, type LessonDefinition } from '../simulation/game/Lesson';
 import { LessonHud } from '../ui/LessonHud';
 import { LodgeOverlay, type LodgeView } from '../ui/LodgeOverlay';
 import { GuideOverlay } from '../ui/GuideOverlay';
 import type { Vec3 } from '../simulation/state/Vec3';
-import { CHAIRS_PER_DAY, VacationClock } from '../simulation/game/VacationClock';
+import { VacationClock } from '../simulation/game/VacationClock';
 import { WEATHER_INFO, weatherFor, type Weather } from '../simulation/game/Weather';
-import {
-  POWDER_MIN_SPEED_MS,
-  eventFor,
-  eventOpen,
-  eventWindowLabel,
-  runWinsEvent,
-  type DayEvent,
-} from '../simulation/game/DayEvent';
+import { eventWindowLabel } from '../simulation/game/DayEvent';
+import { VacationDay, type DayNews } from '../simulation/game/VacationDay';
 import {
   createProfile,
   mergeLegacyRecords,
@@ -39,7 +33,7 @@ import type { NotebookView, TodayView } from '../ui/notebookView';
 import { formatRunTime } from '../simulation/format';
 import { GameHud } from '../ui/GameHud';
 import { TrailMapOverlay, type TrailMapLegend } from '../ui/TrailMapOverlay';
-import { buildGameHudModel } from '../ui/gameHudModel';
+import { buildGameHudModel, type InputDevice, type InteractOffer } from '../ui/gameHudModel';
 import type { Renderer } from '../render/Renderer';
 import { PLAYER_JACKET_COLOR } from '../render/objects/jacketRecolour';
 import type { PinePeakBundle } from './pinepeakBundle';
@@ -84,9 +78,26 @@ function localProfileStore(pisteIds: readonly string[]): ProfileStore {
 
 /** A lesson is offered this close to its instructor, at walking pace. */
 const LESSON_OFFER_RADIUS_M = 9;
-const LESSON_OFFER_SPEED_MS = 4;
+/** Interact spots offer (and take) only a stopped rider: walking pace. */
+const INTERACT_OFFER_SPEED_MS = 4;
 const LODGE_OFFER_RADIUS_M = 8;
 const GUIDE_OFFER_RADIUS_M = 5;
+
+/**
+ * A place a stopped rider is offered something, and what the interact press
+ * does there. The offer is structured (what, never how it is worded — the
+ * HUD model words it per device).
+ */
+interface InteractSpot {
+  /** Where to stand (undefined: this world has none). */
+  position: Vec3 | undefined;
+  /** How close is close enough (m). */
+  radiusM: number;
+  /** The offer while stopped here (null: nothing right now). */
+  offer: () => InteractOffer | null;
+  /** What the interact press does when there is an offer. */
+  interact: () => void;
+}
 
 export interface GameControllerDeps {
   container: HTMLElement;
@@ -106,15 +117,19 @@ export interface GameControllerDeps {
 
 /**
  * The game layer controller: owns the GameSession (scoring, combos, pickups,
- * records), the player HUD and the trail-map overlay. GameApp stays a pure
+ * records) and the VacationDay (the event of the day and its news), and
+ * draws the player HUD and the trail-map overlay. GameApp stays a pure
  * orchestrator — one update() per frame and one hook per finished run; every
- * gameplay rule lives in GameSession, every presentation rule in the views.
+ * gameplay rule lives in the simulation layer (GameSession, VacationDay),
+ * every presentation rule in the views.
  */
 export class GameController {
   private readonly hud: GameHud;
   private readonly guide: RideGuide;
   private readonly session: GameSession;
   private readonly notebook: Notebook;
+  /** The vacation day's rules: its event, its powder, its news. */
+  private readonly day: VacationDay;
   private readonly trailMap: TrailMapOverlay | null = null;
   private readonly content: PinePeakBundle['game'];
   private readonly definition: MountainDefinition;
@@ -125,11 +140,6 @@ export class GameController {
   private readonly clock: VacationClock;
   private readonly lodge: LodgeOverlay;
   private readonly heliGuide: GuideOverlay;
-  /** The event of the day (null on worlds without pistes), cached per day. */
-  private event: DayEvent | null = null;
-  private eventOfDay = 0;
-  /** Seconds ridden off-piste today (the powder event's progress). */
-  private powderSec = 0;
   /** The lesson being taken (null = none). */
   private lesson: LessonRun | null = null;
   private lastRunIndex = 0;
@@ -149,6 +159,12 @@ export class GameController {
       localProfileStore(pistes.map((piste) => piste.id)),
     );
     this.session = new GameSession(pistes, tokens, this.notebook.records);
+    this.day = new VacationDay({
+      seed: this.notebook.seed,
+      pistes,
+      eventWonOn: (day) => this.notebook.eventWonOn(day),
+      winEvent: (day) => this.notebook.winEvent(day),
+    });
     this.renderer.setJacket(this.notebook.jacket.color);
     // FS/BS depend on the front foot.
     if (deps.stance) this.session.setStance(deps.stance);
@@ -201,8 +217,9 @@ export class GameController {
   /** Per-frame: drains tricks/pickups/run starts and draws the player HUD. */
   update(sim: Simulation, frameDeltaSec: number): void {
     const state = sim.state;
-    const offer =
-      this.updateLodge(sim) ?? this.updateGuide(sim) ?? this.updateLesson(sim, frameDeltaSec);
+    const offer = this.updateSpots(sim);
+    // The lesson is fed before the landings are drained (it scores them).
+    this.updateLessonRun(sim, frameDeltaSec);
     for (const landing of sim.trickLandings) this.session.onTrickLanding(landing);
     sim.trickLandings.length = 0;
     const run = state.run;
@@ -236,6 +253,7 @@ export class GameController {
       tokensTotal: this.session.tokenTotal,
       runPiste,
       altitude: this.content?.altitude ?? { baseM: 0, scale: 1 },
+      inputDevice: this.inputDevice(),
       interactOffer: offer,
     });
     this.hud.update(model);
@@ -253,20 +271,30 @@ export class GameController {
 
   /** The powder event: seconds really ridden off the pistes. */
   private updatePowder(state: Simulation['state'], frameDeltaSec: number): void {
-    const event = this.openEvent();
-    if (event?.kind !== 'powder') return;
     const p = state.player;
-    const riding =
-      state.transport.status === 'RIDING' && p.condition === 'RIDING' && p.grounded && !p.onFoot;
-    if (
-      !riding ||
-      !state.piste.offPiste ||
-      Math.hypot(p.velocity.x, p.velocity.z) < POWDER_MIN_SPEED_MS
-    ) {
-      return;
-    }
-    this.powderSec += frameDeltaSec;
-    if (this.powderSec >= event.target) this.winEvent(event);
+    this.emitDayNews(
+      this.day.notePowder(
+        {
+          riding:
+            state.transport.status === 'RIDING' &&
+            p.condition === 'RIDING' &&
+            p.grounded &&
+            !p.onFoot,
+          offPiste: state.piste.offPiste,
+          speedMs: Math.hypot(p.velocity.x, p.velocity.z),
+        },
+        frameDeltaSec,
+        this.clock.day,
+        this.clock.chairs,
+      ),
+    );
+  }
+
+  /** Wires the day's plain news to the session's toast queue (the medal
+   *  tone earns its sound once, like every reward tier). */
+  private emitDayNews(news: readonly DayNews[]): void {
+    for (const item of news) this.session.toast(item.title, item.body, item.tone);
+    if (news.some((item) => item.tone === 'medal')) this.onFeedback?.('medal');
   }
 
   /** Standing (or nearly) within `radius` of a place one can interact with. */
@@ -275,14 +303,75 @@ export class GameController {
     if (!spot || transport.status !== 'RIDING' || player.condition !== 'RIDING') return false;
     return (
       Math.hypot(spot.x - player.position.x, spot.z - player.position.z) <= radius &&
-      Math.hypot(player.velocity.x, player.velocity.z) < LESSON_OFFER_SPEED_MS
+      Math.hypot(player.velocity.x, player.velocity.z) < INTERACT_OFFER_SPEED_MS
     );
   }
 
+  /**
+   * Every interact spot there is, in priority order: the lodge door first,
+   * then the heliski guide, then the instructors. The first one with an
+   * offer wins the prompt — and the interact press belongs to it alone.
+   */
+  private interactSpots(): InteractSpot[] {
+    const content = this.content;
+    return [
+      {
+        position: content?.lodgeDoor,
+        radiusM: LODGE_OFFER_RADIUS_M,
+        offer: () => ({ kind: 'lodge' }),
+        interact: () => this.lodge.open(),
+      },
+      {
+        position: content?.guide,
+        radiusM: GUIDE_OFFER_RADIUS_M,
+        offer: () => ({ kind: 'guide' }),
+        interact: () => this.talkToGuide(),
+      },
+      ...(content?.instructors ?? []).flatMap((instructor): InteractSpot[] => {
+        const lesson = lessonById(instructor.lessonId);
+        if (!lesson) return [];
+        return [
+          {
+            position: instructor.position,
+            radiusM: LESSON_OFFER_RADIUS_M,
+            offer: () =>
+              this.lesson?.lesson.id === lesson.id
+                ? null
+                : this.notebook.lessonDone(lesson.id)
+                  ? { kind: 'lesson-repeat', subject: lesson.instructor }
+                  : { kind: 'lesson', subject: lesson.instructor },
+            interact: () => this.startLesson(lesson),
+          },
+        ];
+      }),
+    ];
+  }
+
+  /** The one interact loop: first spot in priority order with an offer.
+   *  Returns the offer for the HUD prompt (null when a press consumed it). */
+  private updateSpots(sim: Simulation): InteractOffer | null {
+    for (const spot of this.interactSpots()) {
+      if (!this.stoppedAt(sim, spot.position, spot.radiusM)) continue;
+      const offer = spot.offer();
+      if (!offer) continue;
+      if (sim.input.interactPressed) {
+        spot.interact();
+        return null;
+      }
+      return offer;
+    }
+    return null;
+  }
+
+  /** Starts a lesson from its instructor's spot. */
+  private startLesson(lesson: LessonDefinition): void {
+    this.lesson = new LessonRun(lesson);
+    this.session.toast(`Aula · ${lesson.name}`, `${lesson.instructor}: vamos lá!`, 'info');
+    this.onFeedback?.('info');
+  }
+
   /** The heliski guide: talking checks the list and may clear the rider. */
-  private updateGuide(sim: Simulation): string | null {
-    if (!this.stoppedAt(sim, this.content?.guide, GUIDE_OFFER_RADIUS_M)) return null;
-    if (!sim.input.interactPressed) return 'Aperte F para falar com o guia de heliski';
+  private talkToGuide(): void {
     const jackets = this.notebook.checkHeliski();
     if (this.notebook.heliskiCleared && jackets.length > 0) {
       this.session.toast('Heliski liberado!', 'O guia confia na sua linha', 'medal');
@@ -292,51 +381,18 @@ export class GameController {
       this.onFeedback?.('medal');
     }
     this.heliGuide.open();
-    return null;
   }
 
-  /** The lodge's door: offers to go in, opens the lodge on the interact press. */
-  private updateLodge(sim: Simulation): string | null {
-    if (!this.stoppedAt(sim, this.content?.lodgeDoor, LODGE_OFFER_RADIUS_M)) return null;
-    if (sim.input.interactPressed) {
-      this.lodge.open();
-      return null;
-    }
-    return 'Aperte F para entrar no alojamento';
-  }
-
-  /**
-   * Lessons: offers one beside an instructor, starts it on the interact
-   * press and feeds the one being taken (before the landings are drained).
-   * Returns the offer line for the HUD prompt, null when there is none.
-   */
-  private updateLesson(sim: Simulation, frameDeltaSec: number): string | null {
-    const state = sim.state;
-    const player = state.player;
-    let offer: string | null = null;
-    if (state.transport.status === 'RIDING' && player.condition === 'RIDING') {
-      const speed = Math.hypot(player.velocity.x, player.velocity.z);
-      const spot = (this.content?.instructors ?? []).find(
-        (s) =>
-          Math.hypot(s.position.x - player.position.x, s.position.z - player.position.z) <=
-          LESSON_OFFER_RADIUS_M,
-      );
-      const lesson = spot ? lessonById(spot.lessonId) : null;
-      if (lesson && speed < LESSON_OFFER_SPEED_MS && this.lesson?.lesson.id !== lesson.id) {
-        offer = this.notebook.lessonDone(lesson.id)
-          ? `Aperte F para repetir a aula com ${lesson.instructor}`
-          : `Aperte F para ter aula com ${lesson.instructor}`;
-        if (sim.input.interactPressed) {
-          this.lesson = new LessonRun(lesson);
-          this.session.toast(`Aula · ${lesson.name}`, `${lesson.instructor}: vamos lá!`, 'info');
-          this.onFeedback?.('info');
-          offer = null;
-        }
-      }
-    }
+  /** Feeds the lesson being taken (steps, completion — and its HUD). */
+  private updateLessonRun(sim: Simulation, frameDeltaSec: number): void {
     const run = this.lesson;
-    if (run && state.transport.status === 'RIDING') {
-      for (const event of run.update(player, sim.input.brake, sim.trickLandings, frameDeltaSec)) {
+    if (run && sim.state.transport.status === 'RIDING') {
+      for (const event of run.update(
+        sim.state.player,
+        sim.input.brake,
+        sim.trickLandings,
+        frameDeltaSec,
+      )) {
         if (event.kind === 'step-passed') {
           this.session.toast('Boa!', event.title, 'trick');
         } else if (event.kind === 'completed') {
@@ -353,7 +409,6 @@ export class GameController {
       }
     }
     this.lessonHud.update(this.lesson?.view ?? null);
-    return offer;
   }
 
   /** Name of the lesson being taken (pause menu), null when none. */
@@ -373,21 +428,22 @@ export class GameController {
     const previousBestSec = racedPiste ? this.notebook.records.best(racedPiste.id) : null;
     const result = this.session.onRunFinished(run);
     this.clock.note('runs');
-    const event = this.openEvent();
-    if (
-      event &&
-      result.piste &&
-      runWinsEvent(event, {
-        pisteId: result.piste.id,
-        timeSec: run.stats.timeSec,
-        falls: run.stats.falls,
-        skidSec: run.stats.skidSec,
-        trickScore: result.trickScore,
-        previousBestSec,
-        medal: result.medal !== null,
-      })
-    ) {
-      this.winEvent(event);
+    if (result.piste) {
+      this.emitDayNews(
+        this.day.noteRunFinished(
+          {
+            pisteId: result.piste.id,
+            timeSec: run.stats.timeSec,
+            falls: run.stats.falls,
+            skidSec: run.stats.skidSec,
+            trickScore: result.trickScore,
+            previousBestSec,
+            medal: result.medal !== null,
+          },
+          this.clock.day,
+          this.clock.chairs,
+        ),
+      );
     }
     if (result.piste) {
       const outcome = this.notebook.onRun({
@@ -486,56 +542,14 @@ export class GameController {
     return weatherFor(this.notebook.seed, this.clock.day);
   }
 
-  /** Today's event, drawn once per day. */
-  private todaysEvent(): DayEvent | null {
-    if (this.eventOfDay !== this.clock.day) {
-      this.eventOfDay = this.clock.day;
-      this.powderSec = 0;
-      this.event = eventFor(
-        this.notebook.seed,
-        this.clock.day,
-        this.weather,
-        this.content?.pistes ?? [],
-      );
-    }
-    return this.event;
-  }
-
-  /** The event while it can still be won today (open, not won yet). */
-  private openEvent(): DayEvent | null {
-    const event = this.todaysEvent();
-    return event && !this.notebook.eventWonOn(this.clock.day) && eventOpen(event, this.clock.chairs)
-      ? event
-      : null;
-  }
-
   /** Morning news: the day, its weather and its event. */
   announceDay(): void {
-    // Toasts stack newest on top: the event goes first so the day leads.
-    const event = this.todaysEvent();
-    if (event) {
-      this.session.toast(
-        'Evento do dia',
-        `${event.title} · ${eventWindowLabel(event, this.clock.chairs)}`,
-        'info',
-      );
-    }
-    const info = WEATHER_INFO[this.weather];
-    this.session.toast(`Dia ${this.clock.day} · ${info.label}`, info.headline, 'info');
-  }
-
-  private winEvent(event: DayEvent): void {
-    const jackets = this.notebook.winEvent(this.clock.day);
-    this.session.toast('Evento vencido!', event.title, 'medal');
-    for (const jacket of jackets) {
-      this.session.toast('Jaqueta nova', `${jacket.name} · no caderno`, 'medal');
-    }
-    this.onFeedback?.('medal');
+    this.emitDayNews(this.day.morningNews(this.clock.day, this.clock.chairs));
   }
 
   /** Today as the lodge and the notebook page tell it. */
   private todayView(): TodayView {
-    const event = this.todaysEvent();
+    const event = this.day.event(this.clock.day);
     const won = this.notebook.eventWonOn(this.clock.day);
     return {
       clock: this.clock.label,
@@ -547,7 +561,7 @@ export class GameController {
             status: won ? 'vencido' : eventWindowLabel(event, this.clock.chairs),
             progress:
               event.kind === 'powder' && !won
-                ? `${Math.min(event.target, Math.floor(this.powderSec))}/${event.target} s`
+                ? `${Math.min(event.target, Math.floor(this.day.powderSec))}/${event.target} s`
                 : '',
           }
         : null,
@@ -578,17 +592,9 @@ export class GameController {
 
   private spendChair(what: string): void {
     const use = this.clock.useChair();
-    if (use === 'counted') {
-      this.session.toast(
-        `Cadeira ${this.clock.chairs} de ${CHAIRS_PER_DAY}`,
-        `${what} · dia ${this.clock.day}, ${this.clock.phase}`,
-        'info',
-      );
-    } else if (use === 'last-call') {
-      this.session.toast('Última cadeira à vista', 'Falta uma subida para o fim do dia', 'info');
-    } else if (use === 'day-over') {
-      this.session.toast('Fim do dia', 'Desça até a vila e durma no alojamento', 'info');
-    }
+    this.emitDayNews(
+      this.day.chairNews(use, what, this.clock.day, this.clock.chairs, this.clock.phase),
+    );
   }
 
   private lodgeView(): LodgeView {
@@ -615,6 +621,13 @@ export class GameController {
     this.lodge.dispose();
     this.heliGuide.dispose();
     this.trailMap?.dispose();
+  }
+
+  /** The device the HUD wording follows: GameApp publishes it on <body>
+   *  (keyboard is the default, as the RideGuide reads it too). */
+  private inputDevice(): InputDevice {
+    const device = document.body.dataset.inputDevice;
+    return device === 'gamepad' || device === 'touch' ? device : 'keyboard';
   }
 
   /** Legend rows for the trail map (records come from the same store). */

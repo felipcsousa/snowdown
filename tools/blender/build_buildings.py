@@ -23,10 +23,15 @@ Exports public/assets/pinepeak/buildings.glb (objects BLD_<NAME>).
 import json
 import math
 import os
+import sys
 
 import bpy
 import numpy as np
 from mathutils import Matrix
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # sibling prop_build
+
+from prop_build import export_glb, import_gltf_source, jpeg_roundtrip, texture_pixels  # noqa: E402
 
 ROOT = os.environ.get("SNOWDOWN_ROOT") or os.path.abspath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
@@ -56,7 +61,9 @@ BUILDINGS = {
 # under the door rather than under the middle of its walls.
 ENTRANCE_X = {"LODGE": 1.9}
 # Chimney caps (x, y, z in the built model, Blender axes), read off the peaks
-# the build reports. A building missing here does not smoke.
+# the build reports. A building missing here does not smoke. The build checks
+# every cap against the peaks it computes and fails when one has drifted off
+# all of them (CHIMNEY_TOL) — regenerating the sources moves roofs silently.
 CHIMNEYS = {
     "CHALET": [(2.8, -0.3, 11.0)],
     "LCHALET": [(3.4, 1.8, 10.3)],
@@ -66,6 +73,7 @@ CHIMNEYS = {
     "STONEHOUSE": [(3.2, 1.3, 14.4)],
     "LODGE": [(-11.7, 0.4, 15.4), (8.7, 0.4, 15.4)],
 }
+CHIMNEY_TOL = 0.5  # how far a listed cap may sit from the nearest computed peak (m)
 # The atlas (px square) and each building's tile in it (x, y, width,
 # height), sized by how much wall there is to paint: the lodge and the hotel
 # take a quarter each, the houses share the other half. Every tile keeps a
@@ -98,25 +106,9 @@ def import_source(name):
     path = os.path.join(SRC_DIR, name.lower() + ".glb")
     if not os.path.exists(path):
         return None
-    before = set(bpy.data.objects)
-    bpy.ops.import_scene.gltf(filepath=path)
-    new = [o for o in bpy.data.objects if o not in before]
-    meshes = [o for o in new if o.type == "MESH"]
-    for o in bpy.data.objects:
-        o.select_set(o in meshes)
-    bpy.context.view_layer.objects.active = meshes[0]
-    if len(meshes) > 1:
-        bpy.ops.object.join()
-    ob = bpy.context.view_layer.objects.active
-    world = ob.matrix_world.copy()
-    ob.parent = None
-    ob.matrix_world = world
-    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-    for o in new:
-        if o is not ob:
-            bpy.data.objects.remove(o, do_unlink=True)
-    ob.name = ob.data.name = "BLD_" + name
-    return ob
+    # The buildings are re-squared from their own vertices, so keep the mesh
+    # where the image-to-3D left it rather than letting it jump.
+    return import_gltf_source(path, name="BLD_" + name, keep_world=True)
 
 
 def coords(ob):
@@ -174,14 +166,7 @@ def normalise(ob, name, width, depth, turns):
 
 def source_pixels(ob, width, height):
     """The building's texture, resampled to fill its tile (less the margin)."""
-    mat = ob.data.materials[0]
-    img = next(n for n in mat.node_tree.nodes if n.type == "TEX_IMAGE").image
-    w, h = width - 2 * MARGIN, height - 2 * MARGIN
-    if tuple(img.size) != (w, h):
-        img.scale(w, h)
-    px = np.empty(w * h * 4, dtype=np.float32)
-    img.pixels.foreach_get(px)
-    return px.reshape(h, w, 4)
+    return texture_pixels(ob, (width - 2 * MARGIN, height - 2 * MARGIN))
 
 
 def lit_mask(px):
@@ -209,18 +194,8 @@ def save_jpeg(pixels, name, size=None):
     img.pixels.foreach_set(pixels.astype(np.float32).ravel())
     if size:
         img.scale(size, size)
-    settings = bpy.context.scene.render.image_settings
-    view = bpy.context.scene.view_settings
-    was = (settings.file_format, settings.quality, settings.color_mode, view.view_transform)
-    settings.file_format, settings.quality, settings.color_mode = "JPEG", JPEG_QUALITY, "RGB"
-    view.view_transform = "Standard"
-    path = os.path.join(bpy.app.tempdir, name + ".jpg")
-    img.save_render(path)
-    settings.file_format, settings.quality, settings.color_mode, view.view_transform = was
+    out = jpeg_roundtrip(img, name, JPEG_QUALITY, color_mode="RGB", view_transform="Standard")
     bpy.data.images.remove(img)
-    out = bpy.data.images.load(path)
-    out.name = name
-    out.pack()
     return out
 
 
@@ -377,7 +352,30 @@ def peaks(ob):
     return out
 
 
-def write_templates(shells, sizes):
+def check_chimneys(found):
+    """Fails the build when a CHIMNEYS cap has drifted off every peak.
+
+    CHIMNEYS is read by hand off the peaks the build prints, and the
+    generated TS hands the caps to the runtime smoke — so a regenerated
+    source GLB can move a roof and strand its smoke in mid-air silently.
+    Every listed cap must still have a computed peak within CHIMNEY_TOL of
+    it; the error names the nearest peaks so the re-copy is obvious.
+    """
+    for name, caps in CHIMNEYS.items():
+        tops = found.get(name, [])
+        for cap in caps:
+            near = sorted(tops, key=lambda p: math.dist(p, cap))
+            if near and math.dist(near[0], cap) <= CHIMNEY_TOL:
+                continue
+            raise ValueError(
+                f"build_buildings: stale CHIMNEYS['{name}'] cap {cap} — no computed "
+                f"peak within {CHIMNEY_TOL} m (nearest: {near[:3] or 'none'}); "
+                f"re-copy the peaks the build prints for {name} into CHIMNEYS"
+            )
+
+
+def write_templates(shells, sizes, found):
+    check_chimneys(found)
     with open(TS_OUT, "w") as f:
         f.write("// Generated by tools/blender/build_buildings.py. Do not hand edit.\n")
         f.write("export type VillageModel = " + " | ".join(f"'{n}'" for n in shells) + ";\n")
@@ -407,7 +405,7 @@ def build(export=True):
     colour[..., 3] = 1.0
     glow = np.zeros_like(colour)
     glow[..., 3] = 1.0
-    objects, shells, sizes = [], {}, {}
+    objects, shells, sizes, found = [], {}, {}, {}
     for name, (width, depth, turns) in BUILDINGS.items():
         ob = import_source(name)
         if ob is None:
@@ -427,13 +425,15 @@ def build(export=True):
         sizes[name] = {"width": width, "depth": depth, "height": round(height, 2)}
         objects.append(ob)
         span = co.max(axis=0) - co.min(axis=0)
+        tops = peaks(ob)
+        found[name] = tops
         print(
             f"build_buildings: {name} walls {width} x {depth}, overall "
             f"{span[0]:.1f} x {span[1]:.1f} x {height:.1f} m, "
             f"tris {len(ob.data.polygons)}, lit {mask.mean() * 100:.1f}%, "
             f"contact tris {len(shells[name]['indices']) // 3}"
         )
-        print(f"build_buildings: {name} peaks {peaks(ob)}")
+        print(f"build_buildings: {name} peaks {tops}")
     mat = atlas_material(save_jpeg(colour, "village_atlas"), save_jpeg(glow, "village_glow", ATLAS // 2))
     for ob in objects:
         ob.data.materials.clear()
@@ -443,14 +443,9 @@ def build(export=True):
             # the surface itself, at a fraction of the file.
             poly.use_smooth = True
     if export:
-        for o in bpy.data.objects:
-            o.select_set(o in objects)
-        bpy.ops.export_scene.gltf(
-            filepath=GLB_OUT,
-            export_format="GLB",
-            use_selection=True,
-            export_animations=False,
-            export_yup=True,
+        export_glb(
+            objects,
+            GLB_OUT,
             export_normals=False,
             export_image_format="JPEG",
             export_jpeg_quality=JPEG_QUALITY,
@@ -458,7 +453,7 @@ def build(export=True):
         # The runtime's tables cover the whole set: an incomplete one (a
         # pilot build) leaves them alone.
         if len(shells) == len(BUILDINGS):
-            write_templates(shells, sizes)
+            write_templates(shells, sizes, found)
     return objects
 
 

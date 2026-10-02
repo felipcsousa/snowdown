@@ -36,7 +36,6 @@ import type { Stance } from './stance';
 import { applySunTint, SUN_UNIFORM, timeOfDayFromHash, type TimeOfDay } from './timeOfDay';
 import { disposeObject3D } from './disposeObject3D';
 import { isTouchDevice, renderQuality } from './quality';
-import { HERO_JACKET_RED } from './objects/jacketRecolour';
 
 /** Optional debug visualization payload (gizmos read sim + input state). */
 export type DebugFrameData = Omit<DebugGizmoData, 'position'>;
@@ -68,8 +67,6 @@ export interface WorldFocus extends FoliageRider {
 export const PLAYER_SEAT_SIDE_M = 0.52;
 /** Boarding: the rider skates to the loading line, then sits as the chair
  *  comes in; getting off they stay seated for the first of the slide. */
-/** Height of the rider's middle over the board (m): what a tumble turns about. */
-const TUMBLE_PIVOT_M = 0.6;
 const BOARD_SIT_FROM = 0.84;
 const BOARD_SKATE_UNTIL = 0.6;
 const UNLOAD_SEATED_UNTIL = 0.15;
@@ -361,17 +358,7 @@ export class Renderer {
     if (pres.rot.pitchRad !== 0) this.avatar.object.rotateX(pres.rot.pitchRad);
     if (pres.rot.slideYawRad > 0) this.avatar.object.rotateY(pres.rot.slideYawRad);
     if (pres.rot.fallSpinRad !== 0) this.avatar.object.rotateY(pres.rot.fallSpinRad);
-    if (pres.rot.fallRollRad !== 0) {
-      // Over the board's long axis, about the rider's middle rather than the
-      // snow: the body goes round in the air above the board's track instead
-      // of swinging through the ground.
-      const rider = this.avatar.object;
-      // Positive = over the toe rail: the rider's local +X, so a negative
-      // turn about the board's forward axis (+Z).
-      rider.translateY(TUMBLE_PIVOT_M);
-      rider.rotateZ(-pres.rot.fallRollRad);
-      rider.translateY(-TUMBLE_PIVOT_M);
-    }
+    if (pres.rot.fallRollRad !== 0) this.avatar.applyTumbleRoll(pres.rot.fallRollRad);
     this.avatar.setAnimState(pres.anim);
     this.avatar.setOnFoot(player.onFoot);
     this.avatar.updateSkinned(frameDeltaSec);
@@ -422,14 +409,14 @@ export class Renderer {
         curtain: fb.sprayCurtain,
         outward: this.sprayOutward,
       });
-    } else if (fb.tumblePuffs > 0) {
+    } else if (fb.tumblePuffStrength > 0) {
       // A body sliding on the snow throws it up from where it lies.
       this.sprayOrigin.set(this.interpolated.x, this.interpolated.y + 0.1, this.interpolated.z);
       this.sprayVelocity.set(player.velocity.x, 0, player.velocity.z);
       this.spray.update(frameDeltaSec, {
         origin: this.sprayOrigin,
         velocity: this.sprayVelocity,
-        strength: 0.25 + 0.55 * fb.tumblePuffs,
+        strength: fb.tumblePuffStrength,
       });
     } else {
       this.spray.update(frameDeltaSec, null);
@@ -575,8 +562,9 @@ export class Renderer {
     hero?: THREE.Object3D | null,
   ): void {
     if (opts?.skinned) {
-      if (hero) hero.animations = model.animations;
-      this.avatar.attachSkinnedModel(hero ?? model, hero ? HERO_JACKET_RED : undefined);
+      // The avatar borrows the clips for the hero and knows which jacket red
+      // each GLB's texture carries (see SnowboarderAvatar.attachSkinnedModel).
+      this.avatar.attachSkinnedModel(model, hero);
       this.characterTemplate = model;
       this.world?.setCharacter?.(model);
     } else {

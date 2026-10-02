@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { PRIORITY_LANE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import {
+  PRIORITY_LANE,
+  STATION_QUEUE_FENCES,
+} from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 
 /**
  * The player's side gate into a base station's pen. The station model
@@ -14,10 +17,12 @@ import { PRIORITY_LANE } from '../../../simulation/mountain/pinepeak/pinepeakLay
  * goes away.
  */
 
-/** The pen's outer fence run, template frame: x of the fence and its y span. */
+/** The pen's outer fence run, template frame: x of the fence and its y span
+ *  (STATION_QUEUE_FENCES: from the maze's turnstile row up to the hut rail —
+ *  the one continuous run the template models). */
 const FENCE_X = PRIORITY_LANE.gate.x;
-const FENCE_Y0 = 3.4;
-const FENCE_Y1 = 8.0;
+const FENCE_Y0 = STATION_QUEUE_FENCES.maze.y1;
+const FENCE_Y1 = STATION_QUEUE_FENCES.penTopY;
 /** A fence is thin: posts and rails stay within this of its line (m). */
 const FENCE_HALF_THICKNESS_M = 0.12;
 /** …from the ground (the slabs are far wider than a fence) to post height. */

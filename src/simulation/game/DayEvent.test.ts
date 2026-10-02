@@ -5,9 +5,11 @@ import {
   eventWindowLabel,
   runWinsEvent,
   type DayEvent,
-  type EventRunFacts,
+  type PowderDayEvent,
+  type RecordRunContext,
 } from './DayEvent';
 import type { PisteInfo } from './GameSession';
+import type { RunFacts } from './Notebook';
 import { CHAIRS_PER_DAY } from './VacationClock';
 import { weatherFor, type Weather } from './Weather';
 
@@ -22,7 +24,7 @@ const PISTES: PisteInfo[] = [
   },
 ];
 
-function run(over: Partial<EventRunFacts> = {}): EventRunFacts {
+function run(over: Partial<RunFacts & RecordRunContext> = {}): RunFacts & RecordRunContext {
   return {
     pisteId: 'lake-route',
     timeSec: 80,
@@ -35,9 +37,12 @@ function run(over: Partial<EventRunFacts> = {}): EventRunFacts {
   };
 }
 
-function event(over: Partial<DayEvent>): DayEvent {
+/** A bare event of `kind`, narrowed to it (the window and copy are stubs). */
+function event<K extends DayEvent['kind']>(
+  kind: K,
+  over: Partial<Extract<DayEvent, { kind: K }>> = {},
+): Extract<DayEvent, { kind: K }> {
   return {
-    kind: 'clean',
     pisteId: 'lake-route',
     title: '',
     goal: '',
@@ -45,7 +50,8 @@ function event(over: Partial<DayEvent>): DayEvent {
     untilChair: 4,
     target: 0,
     ...over,
-  };
+    kind,
+  } as Extract<DayEvent, { kind: K }>;
 }
 
 describe('weatherFor', () => {
@@ -98,11 +104,22 @@ describe('eventFor', () => {
       expect(e.target).toBe(e.pisteId === 'village-descent' ? 4500 : 1500);
     }
   });
+
+  it('a park goal reads its points as pt-BR prose ("1.500")', () => {
+    for (let day = 1; day <= 40; day++) {
+      const e = eventFor(3, day, 'cloudy', PISTES)!;
+      expect(e.goal).toBe(
+        e.pisteId === 'village-descent'
+          ? 'Some 4.500 pts em manobras numa só descida.'
+          : 'Some 1.500 pts em manobras numa só descida.',
+      );
+    }
+  });
 });
 
 describe('event window', () => {
   it('opens and closes by chairs used', () => {
-    const e = event({});
+    const e = event('clean');
     expect([0, 1, 3, 4].map((chairs) => eventOpen(e, chairs))).toEqual([false, true, true, false]);
     expect(eventWindowLabel(e, 0)).toBe('abre na cadeira 1');
     expect(eventWindowLabel(e, 2)).toBe('aberto até a cadeira 4');
@@ -112,27 +129,29 @@ describe('event window', () => {
 
 describe('runWinsEvent', () => {
   it('only a run on the event’s piste counts', () => {
-    expect(runWinsEvent(event({}), run({ pisteId: 'village-descent' }))).toBe(false);
-    expect(runWinsEvent(event({}), run())).toBe(true);
+    expect(runWinsEvent(event('clean'), run({ pisteId: 'village-descent' }))).toBe(false);
+    expect(runWinsEvent(event('clean'), run())).toBe(true);
   });
 
   it('clean line: no falls, little skidding', () => {
-    expect(runWinsEvent(event({}), run({ falls: 1 }))).toBe(false);
-    expect(runWinsEvent(event({}), run({ skidSec: 30 }))).toBe(false);
+    expect(runWinsEvent(event('clean'), run({ falls: 1 }))).toBe(false);
+    expect(runWinsEvent(event('clean'), run({ skidSec: 30 }))).toBe(false);
   });
 
   it('record: beat the previous best, or medal on a first time', () => {
-    const record = event({ kind: 'record' });
+    const record = event('record');
     expect(runWinsEvent(record, run({ previousBestSec: 85 }))).toBe(true);
     expect(runWinsEvent(record, run({ previousBestSec: 80 }))).toBe(false);
     expect(runWinsEvent(record, run({ medal: false }))).toBe(false);
     expect(runWinsEvent(record, run({ medal: true }))).toBe(true);
   });
 
-  it('park: the trick points of one run; powder is never won by a run', () => {
-    const park = event({ kind: 'park', target: 1500 });
+  it('park: the trick points of one run; powder is not a run event at all', () => {
+    const park = event('park', { target: 1500 });
     expect(runWinsEvent(park, run({ trickScore: 1499 }))).toBe(false);
     expect(runWinsEvent(park, run({ trickScore: 1500 }))).toBe(true);
-    expect(runWinsEvent(event({ kind: 'powder', pisteId: null }), run())).toBe(false);
+    const powder: PowderDayEvent = event('powder', { pisteId: null, target: 45 });
+    // @ts-expect-error — a powder event is won by riding, never by a run.
+    expect(runWinsEvent(powder, run())).toBe(false);
   });
 });

@@ -17,11 +17,22 @@ Exports public/assets/pinepeak/helicopter.glb.
 """
 
 import os
+import sys
 
 import bmesh
 import bpy
-import numpy as np
-from mathutils import Matrix, Vector
+from mathutils import Matrix
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # sibling prop_build
+
+from prop_build import (  # noqa: E402
+    export_glb,
+    extents,
+    import_gltf_source,
+    sample_texel,
+    shrink_texture_jpeg,
+    texture_pixels,
+)
 
 ROOT = os.environ.get("SNOWDOWN_ROOT") or os.path.abspath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
@@ -40,26 +51,7 @@ JPEG_QUALITY = 86
 
 def import_source():
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.ops.import_scene.gltf(filepath=SRC)
-    meshes = [o for o in bpy.data.objects if o.type == "MESH"]
-    for o in bpy.data.objects:
-        o.select_set(o in meshes)
-    bpy.context.view_layer.objects.active = meshes[0]
-    if len(meshes) > 1:
-        bpy.ops.object.join()
-    ob = bpy.context.view_layer.objects.active
-    ob.parent = None
-    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-    for o in list(bpy.data.objects):
-        if o is not ob:
-            bpy.data.objects.remove(o, do_unlink=True)
-    return ob
-
-
-def extents(points):
-    lo = Vector((min(p.x for p in points), min(p.y for p in points), min(p.z for p in points)))
-    hi = Vector((max(p.x for p in points), max(p.y for p in points), max(p.z for p in points)))
-    return lo, hi
+    return import_gltf_source(SRC)
 
 
 def rotor_cut(ob):
@@ -121,11 +113,7 @@ def split_rotor(ob, cut_z):
     bm = bmesh.new()
     bm.from_mesh(ob.data)
     uv = bm.loops.layers.uv.active
-    img = next(n for n in ob.data.materials[0].node_tree.nodes if n.type == "TEX_IMAGE").image
-    w, h = img.size
-    px = np.empty(w * h * 4, dtype=np.float32)
-    img.pixels.foreach_get(px)
-    px = px.reshape(h, w, 4)
+    px = texture_pixels(ob)
 
     def is_red(island):
         r = g = b = 0.0
@@ -133,7 +121,7 @@ def split_rotor(ob, cut_z):
         for face in island:
             for loop in face.loops:
                 u, v = loop[uv].uv
-                c = px[min(h - 1, max(0, int(v * h))), min(w - 1, max(0, int(u * w)))]
+                c = sample_texel(px, u, v)
                 r, g, b, n = r + c[0], g + c[1], b + c[2], n + 1
         return r > 1.5 * g and r > 1.5 * b
 
@@ -188,23 +176,7 @@ def split_rotor(ob, cut_z):
 
 
 def shrink_texture(ob):
-    mat = ob.data.materials[0]
-    tex = next(n for n in mat.node_tree.nodes if n.type == "TEX_IMAGE")
-    img = tex.image
-    if max(img.size) > TEX:
-        img.scale(TEX, TEX)
-    settings = bpy.context.scene.render.image_settings
-    was = (settings.file_format, settings.quality)
-    settings.file_format = "JPEG"
-    settings.quality = JPEG_QUALITY
-    path = os.path.join(bpy.app.tempdir, "helicopter.jpg")
-    img.save_render(path)
-    settings.file_format, settings.quality = was
-    small = bpy.data.images.load(path)
-    small.name = "helicopter"
-    small.pack()
-    tex.image = small
-    mat.name = "helicopter"
+    mat = shrink_texture_jpeg(ob, TEX, JPEG_QUALITY, "helicopter")
     bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     bsdf.inputs["Roughness"].default_value = 0.7
     bsdf.inputs["Metallic"].default_value = 0.0
@@ -223,17 +195,7 @@ def build(export=True):
         f"tris {len(ob.data.polygons)} + {len(rotor.data.polygons)}"
     )
     if export:
-        for o in bpy.data.objects:
-            o.select_set(o in (ob, rotor))
-        bpy.ops.export_scene.gltf(
-            filepath=GLB_OUT,
-            export_format="GLB",
-            use_selection=True,
-            export_animations=False,
-            export_yup=True,
-            export_image_format="JPEG",
-            export_jpeg_quality=JPEG_QUALITY,
-        )
+        export_glb((ob, rotor), GLB_OUT, export_image_format="JPEG", export_jpeg_quality=JPEG_QUALITY)
     return ob, rotor
 
 

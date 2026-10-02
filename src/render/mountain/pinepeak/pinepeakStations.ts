@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import type { LiftDefinition } from '../../../simulation/mountain/MountainDefinition';
 import { LIFT_HUB_AHEAD_M, LIFT_STATION_HUB_BACK_M } from '../../../simulation/mountain/LiftLoop';
-import { liftStationCentre } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import {
+  PRIORITY_LANE,
+  STATION_QUEUE_FENCES,
+  liftStationCentre,
+} from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import type { ObstacleColliderBuilder } from './pinepeakColliders';
 
 /**
@@ -137,19 +141,22 @@ export const STATION_SOLIDS = {
 
 /**
  * Outer fences of the BASE station's queue, template frame, as axis-aligned
- * runs [x0, y0, x1, y1] (lift_station.py `ground`): the maze's three walls
- * (its bottom one leaves the entry portal open), the pen's outer fence either
- * side of the player's gate, the pen's top rail either side of the hut, and
- * the fence between the queue and the lane.
+ * runs [x0, y0, x1, y1]: the maze's three walls (its bottom one leaves the
+ * entry portal open), the pen's outer fence either side of the player's gate,
+ * the pen's top rail either side of the hut, and the fence between the queue
+ * and the lane. Every number comes from the single fence table
+ * (STATION_QUEUE_FENCES, which mirrors lift_station.py `ground`); the
+ * lane-side maze wall and that lane fence are one straight run.
  */
+const { maze, entryWallX, penTopY, hutRailX1, penHeadRail, laneFenceTopY } = STATION_QUEUE_FENCES;
 export const QUEUE_FENCES: ReadonlyArray<readonly [number, number, number, number]> = [
-  [-10.2, -7.6, -10.2, 3.4],
-  [-8.6, -7.6, -4.9, -7.6],
-  [-4.9, -7.6, -4.9, 5.2],
-  [-10.2, 3.4, -10.2, 4.0],
-  [-10.2, 5.6, -10.2, 8.0],
-  [-10.2, 8.0, -8.3, 8.0],
-  [-5.7, 8.0, -3.95, 8.0],
+  [maze.x0, maze.y0, maze.x0, maze.y1],
+  [entryWallX, maze.y0, maze.x1, maze.y0],
+  [maze.x1, maze.y0, maze.x1, laneFenceTopY],
+  [maze.x0, maze.y1, maze.x0, PRIORITY_LANE.gate.y0],
+  [maze.x0, PRIORITY_LANE.gate.y1, maze.x0, penTopY],
+  [maze.x0, penTopY, hutRailX1, penTopY],
+  [penHeadRail.x0, penTopY, penHeadRail.x1, penTopY],
 ];
 const FENCE_THICKNESS_M = 0.12;
 const FENCE_HEIGHT_M = 1.05;

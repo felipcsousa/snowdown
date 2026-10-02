@@ -4,6 +4,7 @@ import {
   liftById,
   liftLoadingPlan,
   liftStationFrame,
+  STATION_QUEUE_FENCES,
   UNLOAD_CHUTE,
   liftUnloadPlan,
   stationToWorld,
@@ -231,7 +232,9 @@ export function nodeStrollers(): Stroller[] {
  * +y toward the line; tools/blender/lift_station.py): in at the entry portal,
  * up and down the five switchback channels, through the lane-side turnstile
  * and across the rubber pen to the wait spot beside the loading lane. The
- * first point lies outside the portal, where the approaches arrive.
+ * first point lies outside the portal, where the approaches arrive. The
+ * channel rows and turnstile gaps are the crowd path's own detail; where the
+ * path crosses the maze's geometry it reads STATION_QUEUE_FENCES.
  */
 export const QUEUE_MAZE: ReadonlyArray<readonly [number, number]> = [
   [-9.4, -9.6],
@@ -246,7 +249,7 @@ export const QUEUE_MAZE: ReadonlyArray<readonly [number, number]> = [
   [-9.55, -0.4],
   [-5.55, -0.4],
   [-5.55, 1.7],
-  [-5.775, 3.4],
+  [-5.775, STATION_QUEUE_FENCES.maze.y1],
   [-5.9, 5.4],
   [-5.6, 6.2],
   [-4.75, 6.2],

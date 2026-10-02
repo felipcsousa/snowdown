@@ -1,4 +1,4 @@
-import { Rng } from '../Rng';
+import { dayRng } from '../Rng';
 
 /**
  * The day's weather, drawn from the profile's seed and the day number — the
@@ -20,7 +20,7 @@ export const WEATHER_INFO: Record<Weather, { label: string; headline: string }> 
 function sky(seed: number, day: number): 'clear' | 'cloudy' | 'snow' {
   // The first day is always clear: the mountain is met in its best light.
   if (day <= 1) return 'clear';
-  const roll = new Rng((seed ^ Math.imul(day, 0x9e3779b1)) >>> 0).next();
+  const roll = dayRng(seed, day, 'weather').next();
   return roll < 0.5 ? 'clear' : roll < 0.75 ? 'cloudy' : 'snow';
 }
 

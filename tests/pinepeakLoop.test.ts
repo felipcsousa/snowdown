@@ -7,6 +7,7 @@ import { buildPinePeakMountain } from '../src/simulation/mountain/pinepeak/pinep
 import {
   LIFTS,
   PRIORITY_LANE,
+  STATION_QUEUE_FENCES,
   stationToWorld,
   liftStationFrame,
   liftUnloadPlan,
@@ -149,8 +150,8 @@ describe('PinePeak boarding', () => {
       );
       expect(local.x).toBeCloseTo(PRIORITY_LANE.zone[0], 6);
       expect(local.y).toBeCloseTo(PRIORITY_LANE.zone[1], 6);
-      // Wholly outside the maze's outer wall (x = −10.2), on the queue side.
-      expect(local.x + region.radius).toBeLessThan(-10.2);
+      // Wholly outside the maze's outer wall, on the queue side.
+      expect(local.x + region.radius).toBeLessThan(STATION_QUEUE_FENCES.maze.x0);
     }
   });
 
@@ -191,22 +192,25 @@ describe('PinePeak boarding', () => {
       expect(ticks * FIXED_DT).toBeGreaterThan(3);
       expect(ticks * FIXED_DT).toBeLessThan(8);
       const gate = PRIORITY_LANE.gate;
+      const maze = STATION_QUEUE_FENCES.maze;
       for (let i = 1; i < trail.length; i++) {
         const a = trail[i - 1]!;
         const b = trail[i]!;
         // Never a jump.
         expect(Math.hypot(b.x - a.x, b.y - a.y)).toBeLessThan(0.15);
-        // Never inside the maze (its box: x −10.2…−4.9, y −7.6…3.4).
-        expect(b.x > -10.2 && b.x < -4.9 && b.y < 3.4, `${lift.id} in the maze at ${i}`).toBe(
-          false,
-        );
+        // Never inside the maze (STATION_QUEUE_FENCES.maze).
+        expect(
+          b.x > maze.x0 && b.x < maze.x1 && b.y < maze.y1,
+          `${lift.id} in the maze at ${i}`,
+        ).toBe(false);
         // Through the pen's outer fence only at the gate…
         if (a.x < gate.x !== b.x < gate.x) {
           expect(b.y).toBeGreaterThan(gate.y0);
           expect(b.y).toBeLessThan(gate.y1);
         }
         // …and into the lane only past the end of the lane-side fence.
-        if (a.x < -4.9 !== b.x < -4.9) expect(b.y).toBeGreaterThan(5.2);
+        if (a.x < maze.x1 !== b.x < maze.x1)
+          expect(b.y).toBeGreaterThan(STATION_QUEUE_FENCES.laneFenceTopY);
       }
       // On the seat at the loading point.
       expect(

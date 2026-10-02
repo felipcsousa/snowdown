@@ -58,6 +58,7 @@ import {
   CORE_BOUNDS,
   LIFTS,
   PRIORITY_LANE,
+  STATION_QUEUE_FENCES,
   SUMMIT_Y,
   VILLAGE,
   liftStationFrame,
@@ -355,11 +356,20 @@ export interface PinePeakWorldVisuals extends WorldVisuals {
 
 /** Nobody stands on the player's way into a base station (zone and lane). */
 function onPriorityLane(x: number, z: number): boolean {
+  const fences = STATION_QUEUE_FENCES;
   for (const lift of LIFTS) {
     const p = worldToStation(liftStationFrame(lift, false), x, z);
     const [zx, zy] = PRIORITY_LANE.zone;
     if (Math.hypot(p.x - zx, p.y - zy) < PRIORITY_LANE.radiusM + 1.2) return true;
-    if (p.x > -12.6 && p.x < -10.2 && p.y > zy - 1 && p.y < PRIORITY_LANE.gate.y1 + 1) return true;
+    // The lane outside the maze's outer wall, up to the pen's gate.
+    if (
+      p.x > fences.laneWallX &&
+      p.x < fences.maze.x0 &&
+      p.y > zy - 1 &&
+      p.y < PRIORITY_LANE.gate.y1 + 1
+    ) {
+      return true;
+    }
   }
   return false;
 }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BoardSurfaceClearance, type BoardSurfaceProbe } from './boardSurfaceClearance';
-import { PLAYER_JACKET_COLOR, installJacketRecolour } from './jacketRecolour';
+import { PLAYER_JACKET_COLOR, HERO_JACKET_RED, installJacketRecolour } from './jacketRecolour';
 import type { Vec3 } from '../../simulation/state/Vec3';
 import { cross } from '../../simulation/physics/snowboardMath';
 import { disposeObject3D } from '../disposeObject3D';
@@ -76,6 +76,8 @@ const BOARD_HALF_LEN = 0.775;
 /** Boot centre along the ankle→toe-base direction (heel behind the ankle,
  *  toe tip past the toe base): 0.73 lands mid-boot on the Tripo rig. */
 const BOOT_CENTER_T = 0.73;
+/** Height of the rider's middle over the board (m): what a tumble turns about. */
+const TUMBLE_PIVOT_M = 0.6;
 
 /**
  * T-pose → stance warp (model space, height = 1): vertices beyond the shoulder
@@ -298,8 +300,17 @@ export class SnowboarderAvatar {
    * brake, tuck, skate, air, grab, fall, recover, seated). No CPU warps — the
    * skeleton drives the pose. Planted/scaled exactly like attachModel; every
    * clip plays in one AnimationMixer and setAnimState drives the blend.
+   *
+   * `crowd` is the template the world's crowds are cloned from and owns the
+   * clips; `hero`, when given, is a denser mesh on the same skeleton for the
+   * player alone — it borrows the clips and gets the hero jacket's own base
+   * red in the recolour (the knowledge of which constant fits which GLB
+   * lives here, not with the callers).
    */
-  attachSkinnedModel(gltfScene: THREE.Object3D, jacketRed?: number): void {
+  attachSkinnedModel(crowd: THREE.Object3D, hero?: THREE.Object3D | null): void {
+    if (hero) hero.animations = crowd.animations;
+    const gltfScene = hero ?? crowd;
+    const jacketRed = hero ? HERO_JACKET_RED : undefined;
     gltfScene.updateWorldMatrix(true, true);
     const box = new THREE.Box3().setFromObject(gltfScene);
     const size = new THREE.Vector3();
@@ -809,6 +820,18 @@ export class SnowboarderAvatar {
     // binds them — its pose comes from the clips + the body layer).
     this.morphs.update(leanRad, speed, edgePressure, grounded, controlAuthority, drive);
     this.sprayAnchor.position.x = -Math.sign(leanRad) * 0.16;
+  }
+
+  /** Over the board's long axis, about the rider's middle rather than the
+   *  snow: the body goes round in the air above the board's track instead
+   *  of swinging through the ground. */
+  applyTumbleRoll(rollRad: number): void {
+    const rider = this.object;
+    // Positive = over the toe rail: the rider's local +X, so a negative
+    // turn about the board's forward axis (+Z).
+    rider.translateY(TUMBLE_PIVOT_M);
+    rider.rotateZ(-rollRad);
+    rider.translateY(-TUMBLE_PIVOT_M);
   }
 
   /** Clears the deck after banking/animation, without moving the physics body. */

@@ -466,6 +466,41 @@ export const UNLOAD_EXIT_OUT_M = 8.9;
 export const UNLOAD_CHUTE_ALONG_M = 4.7;
 
 /**
+ * The BASE station's queue fences, template frame (x across, +y toward the
+ * line). This mirrors the authored template — tools/blender/lift_station.py,
+ * ground(): CX0/CX1, CY0/CY1, `ent` and the pen runs — and is the ONE source
+ * for everything built on that geometry: the fence colliders
+ * (pinepeakStations.QUEUE_FENCES), the pen-gate cut out of the station GLB
+ * (stationGate), the crowd keep-out and the crowd's way through the maze
+ * (pinepeakWorld, pinepeakNodes) and the loop tests. The player's gate span
+ * is a runtime cut, not template geometry, so it lives next door:
+ * PRIORITY_LANE.gate.
+ */
+export const STATION_QUEUE_FENCES = {
+  /** The queue maze: the switchback box between the outer (queue-side) wall
+   *  x0 and the lane-side wall x1, from the entry edge y0 up to the
+   *  turnstile row y1 (the pen's fence carries on from there). */
+  maze: { x0: -10.2, x1: -4.9, y0: -7.6, y1: 3.4 },
+  /** The maze's bottom wall runs from this x to maze.x1: the entry portal
+   *  opens between maze.x0 and it (lift_station.py `ent`). */
+  entryWallX: -8.6,
+  /** The pen's outer fence stands on the maze's outer wall (maze.x0) and
+   *  climbs from the turnstile row up to the hut rail at this y, with the
+   *  player's gate cut in (PRIORITY_LANE.gate). */
+  penTopY: 8.0,
+  /** Rails along the pen's head (y = penTopY): the hut-side rail ends at
+   *  the operator's cabin; the short rail closes the loading side. */
+  hutRailX1: -8.3,
+  penHeadRail: { x0: -5.7, x1: -3.95 },
+  /** The fence between the queue and the lane (on maze.x1) tops out here:
+   *  the lane is entered only past its end. */
+  laneFenceTopY: 5.2,
+  /** Outside wall of the player's lane: nobody stands between this x and
+   *  the pen's outer fence (maze.x0). */
+  laneWallX: -12.6,
+} as const;
+
+/**
  * The rider's way into a base station, template frame (x across, +y toward
  * the line; tools/blender/lift_station.py): the queue maze is the crowd's —
  * the player takes the side gate. They stop in `zone`, beside the maze's
@@ -475,8 +510,9 @@ export const UNLOAD_CHUTE_ALONG_M = 4.7;
 export const PRIORITY_LANE = {
   zone: [-12.4, -3.2],
   radiusM: 2.1,
-  /** Where the gate stands in the pen's outer fence (x of the fence, y span). */
-  gate: { x: -10.2, y0: 4.0, y1: 5.6 },
+  /** Where the gate is cut in the pen's outer fence: its x IS the fence
+   *  (STATION_QUEUE_FENCES.maze.x0), plus the open y span. */
+  gate: { x: STATION_QUEUE_FENCES.maze.x0, y0: 4.0, y1: 5.6 },
   via: [
     [-11.1, -3.0],
     [-11.1, 4.6],

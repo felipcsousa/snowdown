@@ -341,8 +341,9 @@ function doorZ(
   }
 }
 
-/** One home for the storey height (buildChalet geometry + collider height). */
-export function chaletFloorH(spec: Pick<ChaletSpec, 'kind'>): number {
+/** One home for the storey height (buildChalet geometry + collider height):
+ *  any building spec (plain or typed — only the lodge differs). */
+export function chaletFloorH(spec: Omit<ChaletSpec, 'type'>): number {
   return spec.kind === 'lodge' ? 3.4 : 3.1;
 }
 
@@ -699,15 +700,19 @@ function modelHeight(spec: ChaletSpec): number | null {
   return model ? VILLAGE_MODEL_SIZE[model].height * villageModelScale(spec, model).y : null;
 }
 
-/** Contact solids for the procedural chalet/lodge/chapel: the same walls,
- * roof planes, gable, decks, entrance and tower the art draws — a dozen
- * primitives, never the full artistic body (whose sculpted snow alone is
- * thousands of triangles). Mirrors buildChalet's numbers. */
-function chaletContactParts(spec: ChaletSpec): THREE.BufferGeometry[] {
+/** A plain procedural chalet: no generated model of its own (typed buildings
+ *  and the lodge/chapel collide through their templates' solids instead). */
+type PlainChaletSpec = Omit<ChaletSpec, 'type' | 'kind'>;
+
+/** Contact solids for a plain procedural chalet: the same walls, roof
+ *  planes, gable, deck and chimney the art draws — a dozen primitives,
+ *  never the full artistic body (whose sculpted snow alone is thousands of
+ *  triangles). Mirrors buildChalet's numbers. */
+function chaletContactParts(spec: PlainChaletSpec): THREE.BufferGeometry[] {
   const { width: w, depth: d } = spec;
   const floorH = chaletFloorH(spec);
   const wallH = spec.floors * floorH;
-  const rise = w * (spec.kind === 'lodge' ? 0.36 : 0.42);
+  const rise = w * 0.42;
   const parts = [
     box(w + 0.4, 1.4, d + 0.4, 0, 0.3, 0, STONE),
     box(w, wallH, d, 0, 1 + wallH / 2, 0, STONE),
@@ -726,31 +731,15 @@ function chaletContactParts(spec: ChaletSpec): THREE.BufferGeometry[] {
     slab.translate(0, 1 + wallH + rise + 0.25, 0);
     parts.push(colored(slab, STONE));
   }
-  if (spec.floors >= 2 && spec.kind !== 'lodge') {
+  if (spec.floors >= 2) {
     parts.push(box(w * 0.9, 0.25, 1.4, 0, 1 + floorH * (spec.floors - 1), d / 2 + 0.7, STONE));
-  }
-  if (spec.kind === 'lodge') {
-    // The recessed entrance: header, snow cap, the painted sign on it and
-    // the stone piers framing it.
-    const face = d / 2 + 1.1;
-    parts.push(
-      box(7.2, 1.75, 1.1, 0, 4.325, d / 2 + 0.55, STONE),
-      box(4.6, 0.65, 0.12, 0, 4.28, face + 0.075, STONE),
-      box(7.8, 0.18, 1.7, 0, 5.25, face - 0.35, STONE),
-      box(0.7, 4.2, 0.5, -3.75, 3.1, face - 0.15, STONE),
-      box(0.7, 4.2, 0.5, 3.75, 3.1, face - 0.15, STONE),
-    );
-  }
-  if (spec.kind === 'chapel') {
-    const towerH = wallH + rise + 11;
-    parts.push(box(3.6, towerH, 3.6, 0, towerH / 2, -d / 2 - 1.2, STONE));
   }
   return parts;
 }
 
 /** The authored contact mesh of one building: the Blender template's
- * rider-scale solids for typed buildings, the procedural primitives for the
- * lodge/chapel — what you can hit, not everything you can see. */
+ *  rider-scale solids for every generated model — the typed buildings and
+ *  the lodge/chapel alike — what you can hit, not everything you can see. */
 export function villageCollisionGeometry(building: VillageBuilding): THREE.BufferGeometry {
   const { spec, baseY } = building;
   const m = new THREE.Matrix4().compose(

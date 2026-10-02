@@ -34,6 +34,7 @@ import { PisteTrackingSystem } from './mountain/PisteTrackingSystem';
 import { RunSystem } from './runs/RunSystem';
 import { LiftSystem, type LiftInput } from './mountain/LiftSystem';
 import { copySimulationState, createSimulationState } from './state/SimulationState';
+import type { PlayerState } from './state/PlayerState';
 import { isFiniteVec3, sanitizeVec3, type Vec3 } from './state/Vec3';
 
 export type WorldSetup = (physics: PhysicsWorld) => ArenaHandles;
@@ -263,23 +264,34 @@ export class Simulation {
     player.velocity.y = 0;
     player.velocity.z = 0;
     player.yaw = (spawn.yawDeg * Math.PI) / 180;
-    player.onFoot = false;
+    this.onFoot.reset(player);
     player.airtimeSec = 0;
     this.physics.setTranslation(this.playerHandle, player.position);
     this.physics.setLinvel(this.playerHandle, player.velocity);
     this.tricks.reset(player);
-    this.riderCondition.reset(player);
-    if (this.controlMode === 'simple') {
-      this.resolver.seedAssistPressure(ASSIST_LIMITS.autoPressureBase);
-    } else {
-      this.resolver.reset();
-    }
+    this.handback(player);
     this.popArmedUntilSec = -1;
     this.skateArmedUntilSec = -1;
     this.zeroIntent();
     if (curr.run.status === 'RUNNING') this.mountainSystems?.runSystem.abortRun(curr.run);
     copySimulationState(prev, curr);
     return true;
+  }
+
+  /**
+   * Hands the body back to the rider after the transport kept it (lift exit,
+   * or a warp to a spawn): assist pressure state doesn't survive a transport
+   * round trip — lift EXIT in Simple warm-starts the assist at its base
+   * pressure so the first carve after has grip — and the fall FSM clears
+   * (the body was safe while suspended).
+   */
+  private handback(player: PlayerState): void {
+    if (this.controlMode === 'simple') {
+      this.resolver.seedAssistPressure(ASSIST_LIMITS.autoPressureBase);
+    } else {
+      this.resolver.reset();
+    }
+    this.riderCondition.reset(player);
   }
 
   /** Landed/botched jumps since the last drain (game layer scoring). */
@@ -471,12 +483,7 @@ export class Simulation {
           // pressure so the first carve after dismounting has grip. The fall
           // FSM clears here too — the transport kept the body safe while
           // suspended.
-          if (this.controlMode === 'simple') {
-            this.resolver.seedAssistPressure(ASSIST_LIMITS.autoPressureBase);
-          } else {
-            this.resolver.reset();
-          }
-          this.riderCondition.reset(curr.player);
+          this.handback(curr.player);
         }
         // BOARDING: nothing is reset. A fall penalty SURVIVES boarding (the
         // transport kinematics keep the body safe), so the rider dismounts

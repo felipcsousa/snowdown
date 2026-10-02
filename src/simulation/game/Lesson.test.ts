@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { testPlayerState } from '../../../tests/helpers/testPlayerState';
 import type { PlayerState } from '../state/PlayerState';
 import type { TrickLanding } from '../systems/TrickSystem';
-import { LESSONS, LessonRun, lessonById, type LessonEvent } from './Lesson';
+import { LESSONS, instructionFor, LessonRun, lessonById, type LessonEvent } from './Lesson';
 
 const DT = 1 / 60;
 
@@ -221,5 +221,37 @@ describe('Lesson catalogue', () => {
   it('every lesson has steps and a unique id', () => {
     expect(new Set(LESSONS.map((l) => l.id)).size).toBe(LESSONS.length);
     for (const lesson of LESSONS) expect(lesson.steps.length).toBeGreaterThan(0);
+  });
+
+  it('every stored instruction is derived from its step spec', () => {
+    for (const lesson of LESSONS) {
+      for (const step of lesson.steps) {
+        expect(step.instruction).toBe(instructionFor(step.spec));
+      }
+    }
+  });
+
+  it('instructionFor reads the numbers back out of the spec', () => {
+    expect(instructionFor({ kind: 'linked-turns', turns: 5, windowSec: 24 })).toBe(
+      'Faça 5 curvas seguidas, trocando de borda sem parar entre elas.',
+    );
+    expect(instructionFor({ kind: 'linked-turns', turns: 5, windowSec: 12 })).toBe(
+      'Faça 5 trocas de borda em 12 segundos, sem cair.',
+    );
+    expect(instructionFor({ kind: 'carve', holdSec: 2, minSpeedMs: 8 })).toBe(
+      'Segure uma curva na borda por 2 segundos, sem derrapar.',
+    );
+    expect(instructionFor({ kind: 'carve', holdSec: 2, minSpeedMs: 11.1 })).toBe(
+      'Segure uma curva na borda por 2 segundos acima de 40 km/h.',
+    );
+    expect(instructionFor({ kind: 'stop', fromSpeedMs: 8, withinSec: 6 })).toBe(
+      'Ganhe velocidade e freie até parar em menos de 6 segundos.',
+    );
+    expect(instructionFor({ kind: 'air', minAirSec: 1.2 })).toBe(
+      'Segure o salto para carregar e solte na ponta do kicker.',
+    );
+    expect(instructionFor({ kind: 'spin', minDeg: 540 })).toBe(
+      'Gire 540° num salto e pouse de pé.',
+    );
   });
 });

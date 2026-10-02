@@ -44,8 +44,9 @@ export interface RiderFrameFeedback {
   sprayStrength: number;
   /** Fraction of the spray thrown as a tall curtain (loaded carve). */
   sprayCurtain: number;
-  /** Snow thrown up by a body sliding / tumbling on it (0 = none). */
-  tumblePuffs: number;
+  /** Snow thrown up by a body sliding / tumbling on it, already scaled for
+   *  the spray system (0 = none). */
+  tumblePuffStrength: number;
   /** The board leaves a track this frame (on the ground, riding, not seated). */
   trailContact: boolean;
   /** Track-width driver: 1 while a body slides, else the brake amount. */
@@ -164,13 +165,16 @@ export class RiderPresentation {
     const carve = Math.min(1, Math.abs(curr.board.edgeAngleDeg) / 50);
     const slide = Math.min(1, Math.max(curr.board.skidRatio, input.brake));
     const speedK = Math.min(1, Math.max(0, (speedMs - 4) / 10));
+    // A body sliding on the snow throws it up from where it lies: a light
+    // puff even at a crawl, building with the slide's speed.
+    const tumblePuffs = fallen && curr.grounded ? Math.min(1, hv / 8) : 0;
     const feedback: RiderFrameFeedback = {
       sprayStrength:
         curr.grounded && !curr.onFoot ? speedK * (0.12 + 0.5 * carve + 0.6 * slide) : 0,
       sprayCurtain: curr.grounded
         ? speedK * Math.pow(carve, 1.3) * (0.5 + 0.5 * curr.board.edgePressure) * (1 - slide)
         : 0,
-      tumblePuffs: fallen && curr.grounded ? Math.min(1, hv / 8) : 0,
+      tumblePuffStrength: tumblePuffs > 0 ? 0.25 + 0.55 * tumblePuffs : 0,
       trailContact: curr.grounded && !seated && !curr.onFoot,
       trailBrake: curr.condition === 'FALLEN' ? 1 : input.brake,
     };

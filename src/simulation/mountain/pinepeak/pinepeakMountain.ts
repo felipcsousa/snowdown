@@ -337,6 +337,10 @@ export function buildPinePeakMountain(
       seatDropM: SEAT_DROP_M,
       returnSide: layout.returnSide,
       exitChoices: exitChoices(layout, heightAt),
+      // A top with side exits is a plaza the rider has to cross whichever way
+      // they go: the dismount push is authored from that, never inferred at
+      // runtime from the (HUD/facing) exitChoices data.
+      plazaTop: layout.exit.choices !== undefined,
       boardingVia: lane.via,
       unloadVia: liftUnloadVia(layout),
     });

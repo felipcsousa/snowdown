@@ -1,4 +1,5 @@
-import { Rng } from '../Rng';
+import { dayRng } from '../Rng';
+import { formatPts } from '../format';
 import type { PisteInfo } from './GameSession';
 import { CLEAN_SKID_MAX, DEFAULT_STYLE_TARGET, type RunFacts } from './Notebook';
 import { CHAIRS_PER_DAY } from './VacationClock';
@@ -12,8 +13,8 @@ import type { Weather } from './Weather';
  */
 export type DayEventKind = 'record' | 'park' | 'clean' | 'powder';
 
-export interface DayEvent {
-  kind: DayEventKind;
+/** The copy and window every event carries, whatever its kind. */
+interface DayEventBase {
   /** Piste the event is held on (null: anywhere off-piste). */
   pisteId: string | null;
   title: string;
@@ -22,9 +23,41 @@ export interface DayEvent {
   /** Open while the chairs used today are in [fromChair, untilChair). */
   fromChair: number;
   untilChair: number;
-  /** park: trick points in one run; powder: seconds off-piste. */
+}
+
+/** Won — or missed — by one finished run on its piste. */
+export interface RecordDayEvent extends DayEventBase {
+  kind: 'record';
+  pisteId: string;
+  target: 0;
+}
+
+/** Trick points in one run. */
+export interface ParkDayEvent extends DayEventBase {
+  kind: 'park';
+  pisteId: string;
   target: number;
 }
+
+/** No falls and little skidding. */
+export interface CleanDayEvent extends DayEventBase {
+  kind: 'clean';
+  pisteId: string;
+  target: 0;
+}
+
+/** A run event: judged by `runWinsEvent` (powder is fed by time instead). */
+export type RunDayEvent = RecordDayEvent | ParkDayEvent | CleanDayEvent;
+
+/** Won by seconds really ridden off-piste today (VacationDay counts them). */
+export interface PowderDayEvent extends DayEventBase {
+  kind: 'powder';
+  pisteId: null;
+  /** Seconds off-piste needed. */
+  target: number;
+}
+
+export type DayEvent = RunDayEvent | PowderDayEvent;
 
 /** Off-piste riding counts above this speed (m/s): standing in the trees is not it. */
 export const POWDER_MIN_SPEED_MS = 5;
@@ -47,7 +80,7 @@ export function eventFor(
   pistes: readonly PisteInfo[],
 ): DayEvent | null {
   if (pistes.length === 0) return null;
-  const rng = new Rng((seed ^ Math.imul(day, 0x85ebca6b) ^ 0x51ed27) >>> 0);
+  const rng = dayRng(seed, day, 'events');
   const kind = KIND_BY_WEATHER[weather];
   const piste = pistes[rng.int(0, pistes.length - 1)]!;
   // Opens within the first chairs and stays open for three or four of them.
@@ -71,7 +104,7 @@ export function eventFor(
         kind,
         pisteId: piste.id,
         title: `Sessão de manobras · ${piste.name}`,
-        goal: `Some ${target.toLocaleString('en-US')} pts em manobras numa só descida.`,
+        goal: `Some ${formatPts(target)} pts em manobras numa só descida.`,
         target,
         ...window,
       };
@@ -108,25 +141,31 @@ export function eventWindowLabel(event: DayEvent, chairs: number): string {
   return `aberto até a cadeira ${event.untilChair}`;
 }
 
-/** What a finished run needs to say for the event (the facts plus records). */
-export interface EventRunFacts extends RunFacts {
+/** The record context: read by the 'record' kind of event alone. */
+export interface RecordRunContext {
   /** Best time on the piste BEFORE this run (null = none). */
   previousBestSec: number | null;
   /** The run earned a medal. */
   medal: boolean;
 }
 
+/**
+ * What a finished run needs to say for the event: the run itself always, and
+ * the record context only where the event is a 'record'. Feeding the context
+ * for the other kinds is harmless — the type simply doesn't ask for it.
+ */
+export type EventRunFacts<E extends RunDayEvent = RunDayEvent> = RunFacts &
+  (E extends RecordDayEvent ? RecordRunContext : object);
+
 /** Did this run win the event? (Run events only; powder is fed by time.) */
-export function runWinsEvent(event: DayEvent, run: EventRunFacts): boolean {
+export function runWinsEvent<E extends RunDayEvent>(event: E, run: EventRunFacts<E>): boolean {
   if (event.pisteId !== run.pisteId) return false;
-  switch (event.kind) {
-    case 'record':
-      return run.previousBestSec === null ? run.medal : run.timeSec < run.previousBestSec;
-    case 'park':
-      return run.trickScore >= event.target;
-    case 'clean':
-      return run.falls === 0 && run.timeSec > 0 && run.skidSec / run.timeSec <= CLEAN_SKID_MAX;
-    case 'powder':
-      return false;
+  if (event.kind === 'record') {
+    // The context rides on `run` (EventRunFacts<E> narrows with the event's
+    // kind, which the compiler sees on `event`, not on the generic `run`).
+    const facts = run as RunFacts & RecordRunContext;
+    return facts.previousBestSec === null ? facts.medal : run.timeSec < facts.previousBestSec;
   }
+  if (event.kind === 'park') return run.trickScore >= event.target;
+  return run.falls === 0 && run.timeSec > 0 && run.skidSec / run.timeSec <= CLEAN_SKID_MAX;
 }

@@ -28,10 +28,22 @@ every clip.
 """
 
 import os
+import sys
 
 import bpy
-import numpy as np
-from mathutils import Matrix, Vector
+from mathutils import Matrix
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # sibling prop_build
+
+from prop_build import (  # noqa: E402
+    export_glb,
+    extents,
+    import_gltf_source,
+    sample_texel,
+    shrink_texture_jpeg,
+    srgb_to_linear,
+    texture_pixels,
+)
 
 ROOT = os.environ.get("SNOWDOWN_ROOT") or os.path.abspath(
     os.path.join(os.path.dirname(bpy.data.filepath), "..", "..")
@@ -52,6 +64,16 @@ HEAD_FROM_Z = 0.868
 HEAD_BLEND = 0.030
 # An arm, for measuring: this far out from the body's centre line.
 ARM_FROM_X = 0.26
+# The skinned export: the armature and its meshes, no bones pruned, nothing
+# applied — the rider's clips drive it exactly as authored.
+STAFF_EXPORT = dict(
+    export_def_bones=False,
+    export_morph=False,
+    export_skins=True,
+    export_apply=False,
+    export_image_format="JPEG",
+    export_jpeg_quality=JPEG_QUALITY,
+)
 
 
 def rider():
@@ -63,12 +85,6 @@ def world_verts(ob):
     return [m @ v.co for v in ob.data.vertices]
 
 
-def extents(points):
-    lo = Vector((min(p.x for p in points), min(p.y for p in points), min(p.z for p in points)))
-    hi = Vector((max(p.x for p in points), max(p.y for p in points), max(p.z for p in points)))
-    return lo, hi
-
-
 def arm_level(points, cx):
     arm = [p for p in points if abs(p.x - cx) > ARM_FROM_X]
     n = max(1, len(arm))
@@ -76,25 +92,10 @@ def arm_level(points, cx):
 
 
 def import_look(look, path=None):
-    before = set(bpy.data.objects)
-    bpy.ops.import_scene.gltf(filepath=path or os.path.join(SRC, f"{look}.glb"))
-    meshes = [o for o in bpy.data.objects if o not in before and o.type == "MESH"]
-    others = [o for o in bpy.data.objects if o not in before and o.type != "MESH"]
-    for o in bpy.context.view_layer.objects:
-        o.select_set(False)
-    for o in meshes:
-        o.select_set(True)
-    bpy.context.view_layer.objects.active = meshes[0]
-    if len(meshes) > 1:
-        bpy.ops.object.join()
-    ob = bpy.context.view_layer.objects.active
-    ob.parent = None
-    for o in others:
-        bpy.data.objects.remove(o, do_unlink=True)
-    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-    ob.name = look if path else f"staff_{look}"
-    ob.data.name = ob.name
-    return ob
+    return import_gltf_source(
+        path or os.path.join(SRC, f"{look}.glb"),
+        name=look if path else f"staff_{look}",
+    )
 
 
 def face_like_the_rider(ob):
@@ -144,20 +145,16 @@ def jacket_vertices(ob):
     """Vertices painted as jacket (the saturated red of every uniform here),
     and the mean red of those texels in linear light."""
     me = ob.data
-    img = next(n for n in me.materials[0].node_tree.nodes if n.type == "TEX_IMAGE").image
-    w, h = img.size
-    px = np.empty(w * h * 4, dtype=np.float32)
-    img.pixels.foreach_get(px)
-    px = px.reshape(h, w, 4)
+    px = texture_pixels(ob)
     uv = me.uv_layers.active.data
     found = set()
     reds = []
     for loop in me.loops:
         u, v = uv[loop.index].uv
-        r, g, b, _ = px[min(h - 1, max(0, int(v * h))), min(w - 1, max(0, int(u * w)))]
+        r, g, b, _ = sample_texel(px, u, v)
         if r > 1.7 * g and r > 1.7 * b and r > 0.16:
             found.add(loop.vertex_index)
-            reds.append(((r + 0.055) / 1.055) ** 2.4 if r > 0.04045 else r / 12.92)
+            reds.append(float(srgb_to_linear(r)))
     return found, (sum(reds) / len(reds) if reds else 0.0)
 
 
@@ -225,24 +222,8 @@ def take_weights(ob, ref, arm):
         poly.use_smooth = True
 
 
-def shrink_texture(ob, look):
-    mat = ob.data.materials[0]
-    tex = next(n for n in mat.node_tree.nodes if n.type == "TEX_IMAGE")
-    img = tex.image
-    if max(img.size) > TEX:
-        img.scale(TEX, TEX)
-    settings = bpy.context.scene.render.image_settings
-    was = (settings.file_format, settings.quality)
-    settings.file_format = "JPEG"
-    settings.quality = JPEG_QUALITY
-    path = os.path.join(bpy.app.tempdir, f"staff_{look}.jpg")
-    img.save_render(path)
-    settings.file_format, settings.quality = was
-    small = bpy.data.images.load(path)
-    small.name = ob.name
-    small.pack()
-    tex.image = small
-    mat.name = ob.name
+def shrink_texture(ob):
+    mat = shrink_texture_jpeg(ob, TEX, JPEG_QUALITY, ob.name)
     bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     bsdf.inputs["Roughness"].default_value = 0.85
     bsdf.inputs["Metallic"].default_value = 0.0
@@ -271,7 +252,7 @@ def rig(look, path=None):
     s, stretch = fit_to_rider(ob, ref)
     take_weights(ob, ref, arm)
     _, red = jacket_vertices(ob)
-    shrink_texture(ob, look)
+    shrink_texture(ob)
     tris = sum(len(p.vertices) - 2 for p in ob.data.polygons)
     print(f"build_staff: {ob.name} scale {s:.3f} stretch {stretch:.3f} tris {tris} jacket red {red:.3f}")
     return ob
@@ -286,7 +267,8 @@ def build(export=True, looks=LOOKS):
             continue
         made.append(rig(look))
     if export and made:
-        export_glb(arm, made, GLB_OUT)
+        bpy.context.view_layer.objects.active = arm
+        export_glb([arm, *made], GLB_OUT, **STAFF_EXPORT)
     return made
 
 
@@ -296,31 +278,10 @@ def build_hero(export=True):
         return None
     hero = rig("rider_hero", HERO_SRC)
     if export:
-        export_glb(rest_armature(), [hero], HERO_OUT)
+        arm = rest_armature()
+        bpy.context.view_layer.objects.active = arm
+        export_glb([arm, hero], HERO_OUT, **STAFF_EXPORT)
     return hero
-
-
-def export_glb(arm, meshes, path):
-    for o in bpy.context.view_layer.objects:
-        o.select_set(False)
-    arm.select_set(True)
-    for o in meshes:
-        o.select_set(True)
-    bpy.context.view_layer.objects.active = arm
-    bpy.ops.export_scene.gltf(
-        filepath=path,
-        export_format="GLB",
-        use_selection=True,
-        export_animations=False,
-        export_def_bones=False,
-        export_morph=False,
-        export_skins=True,
-        export_apply=False,
-        export_yup=True,
-        export_image_format="JPEG",
-        export_jpeg_quality=JPEG_QUALITY,
-    )
-    return path
 
 
 if __name__ == "__main__":

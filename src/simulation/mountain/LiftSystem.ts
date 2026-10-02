@@ -57,12 +57,13 @@ const BOARDING_MIN_RATE = 0.5;
 const BOARD_MAX_SPEED_MS = 4;
 const TOP_TRIGGER_M = 2;
 const EXIT_SPEED_MS = 2;
-/** Steering that counts as picking a side exit, the push every exit of such
- *  a top releases with (m/s — enough to coast across a flat plaza) and how
- *  long after standing up the pick may still change (ticks). */
+/** Steering that counts as picking a side exit, and how long after standing
+ *  up the pick may still change (ticks). */
 const EXIT_CHOICE_STEER = 0.35;
-const EXIT_CHOICE_SPEED_MS = 6;
 const EXIT_CHOICE_TICKS = 50;
+/** The dismount push of a plaza top (m/s — enough to coast across a flat
+ *  plaza): every exit of one releases the rider with it (see plazaTop). */
+const PLAZA_EXIT_SPEED_MS = 6;
 /** Getting off: the rider stands up and slides from the seat to the exit at
  *  about this pace (m/s), within these bounds (ticks). */
 const UNLOAD_PACE_MS = 4;
@@ -114,6 +115,7 @@ interface LiftSpec {
   seatDropM: number;
   exit: { position: Vec3; yawDeg: number };
   exitChoices: MountainDefinition['lifts'][number]['exitChoices'];
+  plazaTop: boolean;
   boardingVia: ReadonlyArray<{ x: number; z: number }>;
   unloadVia: ReadonlyArray<{ x: number; z: number }>;
 }
@@ -232,6 +234,7 @@ export class LiftSystem {
           seatDropM: def.seatDropM,
           exit: { position: exit.position, yawDeg: exit.yawDeg },
           exitChoices: def.exitChoices,
+          plazaTop: def.plazaTop ?? false,
           boardingVia: def.boardingVia ?? [],
           unloadVia: def.unloadVia ?? [],
         },
@@ -453,8 +456,12 @@ export class LiftSystem {
     lift.boardFrom.z = player.position.z;
     lift.boardFromYaw = player.yaw;
     this.syncBoardingChair(lift);
-    // LiftSystem nunca toca em RunState (P12.1 B): quem interrompe a run é o
-    // RunSystem ao ver o primeiro tick com o corpo nas mãos do transporte.
+    // LiftSystem nunca toca em RunState (P12.1 B): a interrupção da run no
+    // embarque é do RunSystem (primeiro tick com o corpo nas mãos do
+    // transporte); a única interrupção de fora é o retry, abortado pela
+    // Simulation.warpTo antes do próximo tick.
+    // LiftSystem never touches RunState; only RunSystem (transport-owned
+    // tick) and Simulation.warpTo (retry) abort a run.
   }
 
   private attachToChair(lift: LiftRuntime): void {
@@ -590,12 +597,13 @@ export class LiftSystem {
 
     // Flat exits must not push: the exit nudge assumes a slope to slide down,
     // so on <1° ground (slope = acos of the hit normal) the horizontal push
-    // is zeroed. No valid probe → keep the authored push verbatim. A top with
-    // side exits is a plaza the rider has to cross whichever way they go:
-    // every one of its exits gets the push that carries them over.
+    // is zeroed. No valid probe → keep the authored push verbatim. A top
+    // authored as a plaza (plazaTop) is one the rider has to cross whichever
+    // way they go: every one of its exits gets the push that carries them
+    // over, whatever the slope under it.
     const slopeRad = ground !== null ? Math.acos(Math.min(1, ground.normalY)) : Math.PI / 2;
-    lift.unloadSpeed = lift.spec.exitChoices
-      ? EXIT_CHOICE_SPEED_MS
+    lift.unloadSpeed = lift.spec.plazaTop
+      ? PLAZA_EXIT_SPEED_MS
       : slopeRad < EXIT_FLAT_SLOPE_RAD
         ? 0
         : EXIT_SPEED_MS;

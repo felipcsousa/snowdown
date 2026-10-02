@@ -31,9 +31,45 @@ export type LessonStepSpec =
 
 export interface LessonStep {
   title: string;
-  /** What to do, in the instructor's voice. */
+  /** What to do, in the instructor's voice (kept in sync with `spec` by the
+   *  Lesson catalogue test: `instructionFor` derives it from the spec). */
   instruction: string;
   spec: LessonStepSpec;
+}
+
+/**
+ * The instruction a step shows, derived from its spec so the prose can never
+ * silently drift from what the judge actually asks (the catalogue test pins
+ * every stored `instruction` against this). A kind may have two voices,
+ * chosen from the spec itself, never from the lesson: the carve names its
+ * speed gate only when it is the point of the step (10 m/s up), the linked
+ * turns name the window only when it is tight (under 4 s per turn).
+ */
+export function instructionFor(spec: LessonStepSpec): string {
+  switch (spec.kind) {
+    case 'linked-turns':
+      return spec.windowSec / spec.turns >= 4
+        ? `Faça ${spec.turns} curvas seguidas, trocando de borda sem parar entre elas.`
+        : `Faça ${spec.turns} trocas de borda em ${spec.windowSec} segundos, sem cair.`;
+    case 'carve': {
+      const kmh = Math.round(spec.minSpeedMs * 3.6);
+      return spec.minSpeedMs >= 10
+        ? `Segure uma curva na borda por ${spec.holdSec} segundos acima de ${kmh} km/h.`
+        : `Segure uma curva na borda por ${spec.holdSec} segundos, sem derrapar.`;
+    }
+    case 'stop':
+      return `Ganhe velocidade e freie até parar em menos de ${spec.withinSec} segundos.`;
+    case 'air':
+      return 'Segure o salto para carregar e solte na ponta do kicker.';
+    case 'grab': {
+      const hold = spec.minGrabSec < 1 ? 'meio segundo' : `${spec.minGrabSec} segundos`;
+      return `No ar, segure o grab por ${hold} e solte antes de pousar.`;
+    }
+    case 'landing':
+      return 'Pouse alinhado com a descida, sem girar no toque.';
+    case 'spin':
+      return `Gire ${spec.minDeg}° num salto e pouse de pé.`;
+  }
 }
 
 export interface LessonDefinition {
@@ -184,7 +220,7 @@ export class LessonRun {
       stepIndex: Math.min(this.stepIndex, this.lesson.steps.length - 1),
       stepCount: this.lesson.steps.length,
       title: step.title,
-      instruction: step.instruction,
+      instruction: instructionFor(step.spec),
       progress: this.progress,
       feedback: this.feedback,
     };

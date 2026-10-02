@@ -135,6 +135,12 @@ export interface LiftDefinition {
    */
   exitChoices?: { left?: LiftExitChoice; right?: LiftExitChoice };
   /**
+   * A top that is a plaza the rider must cross: every one of its exits keeps
+   * the dismount push regardless of slope, so the rider coasts over the flat
+   * instead of being let go with none (flat exits release without a push).
+   */
+  plazaTop?: boolean;
+  /**
    * The way in and the way out, as points on the ground (XZ): from the
    * boarding zone to the loading point, and from the unloading point to the
    * exit spawn. The rider is carried along them — through the station's own

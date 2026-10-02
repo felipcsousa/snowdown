@@ -74,7 +74,7 @@ export function buildHelipad(pad: Helipad): HelipadVisuals {
   return {
     group,
     setModel(template) {
-      if (rotor) return;
+      if (model) return;
       const parked = template.clone(true);
       parked.scale.setScalar(PROP_SCALE);
       parked.position.y = PAD_LIFT_M;

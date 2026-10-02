@@ -3,7 +3,15 @@
 Home of the primitives every prop in tools/blender/ needs: sRGB conversion,
 a named-palette material helper, 2D corner rounding, and Builder — which
 accumulates parts per material into one bmesh, so a prop is one object with
-one material slot per named material. Imported by lift_chair.py, lift_station.py and snowcat.py.
+one material slot per named material. Imported by lift_chair.py,
+lift_station.py and snowcat.py.
+
+The plumbing every source-GLB build shares lives here too: importing a
+generated GLB as one clean mesh (import_gltf_source), reading its texture
+back as pixels (texture_pixels, sample_texel), shrinking it through a
+tempdir JPEG round trip (jpeg_roundtrip, shrink_texture_jpeg) and the
+select-and-export tail (export_glb). That half is imported by build_staff.py,
+build_buildings.py, build_pines.py and build_helicopter.py.
 
 Deliberately free of any prop's dimensions: those stay in the prop module,
 so this file is the only place to read for "how are props built" and the prop
@@ -13,19 +21,24 @@ module is the place to read for "how big is this thing".
 """
 
 import math
+import os
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector
 
 
+def srgb_to_linear(c):
+    """sRGB → linear light, scalar or array of any shape (what glTF shaders
+    and vertex colours want)."""
+    c = np.asarray(c, dtype=np.float64)
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
 def srgb(hex_):
-    """Hex sRGB → linear RGBA (what glTF shaders and vertex colours want)."""
-    out = []
-    for i in (16, 8, 0):
-        c = ((hex_ >> i) & 0xFF) / 255.0
-        out.append(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
-    return (*out, 1.0)
+    """Hex sRGB → linear RGBA."""
+    return (*srgb_to_linear([((hex_ >> i) & 0xFF) / 255.0 for i in (16, 8, 0)]), 1.0)
 
 
 def palette_materials(palette, existing=None):
@@ -333,3 +346,130 @@ def parent_to(children, name, location=(0.0, 0.0, 0.0)):
     for child in children:
         child.parent = root
     return root
+
+
+# ---------------------------------------------------------------------------
+# generated-source plumbing: the glTF round trip the build_* scripts share
+# ---------------------------------------------------------------------------
+
+
+def extents(points):
+    """Bounding box of an iterable of points with .x/.y/.z, as (lo, hi)."""
+    lo = Vector((min(p.x for p in points), min(p.y for p in points), min(p.z for p in points)))
+    hi = Vector((max(p.x for p in points), max(p.y for p in points), max(p.z for p in points)))
+    return lo, hi
+
+
+def import_gltf_source(path, name=None, keep_world=False):
+    """Import a generated GLB as ONE clean mesh: its meshes joined, unparented
+    and location/rotation/scale applied, everything else it brought along
+    removed.
+
+    The image-to-3D sources ship a mesh (or a soup of them) under empties, so
+    this is the first move of every build_* script. `keep_world` keeps the
+    mesh where it stood when its parents are cleared; the default lets it
+    jump by its parents' transform. `name` renames object and mesh.
+    """
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=path)
+    new = [o for o in bpy.data.objects if o not in before]
+    meshes = [o for o in new if o.type == "MESH"]
+    for o in bpy.context.view_layer.objects:
+        o.select_set(o in meshes)
+    bpy.context.view_layer.objects.active = meshes[0]
+    if len(meshes) > 1:
+        bpy.ops.object.join()
+    ob = bpy.context.view_layer.objects.active
+    world = ob.matrix_world.copy()
+    ob.parent = None
+    if keep_world:
+        ob.matrix_world = world
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    for o in new:
+        # `o.name in bpy.data.objects` skips whatever join() already took.
+        if o is not ob and o.name in bpy.data.objects:
+            bpy.data.objects.remove(o, do_unlink=True)
+    if name:
+        ob.name = ob.data.name = name
+    return ob
+
+
+def texture_pixels(ob, size=None):
+    """The object's first material's image texture as an (h, w, 4) float32
+    array. `size` resamples the image first (the village atlas reads every
+    building at its tile's size)."""
+    img = next(n for n in ob.data.materials[0].node_tree.nodes if n.type == "TEX_IMAGE").image
+    if size and tuple(img.size) != tuple(size):
+        img.scale(*size)
+    w, h = img.size
+    px = np.empty(w * h * 4, dtype=np.float32)
+    img.pixels.foreach_get(px)
+    return px.reshape(h, w, 4)
+
+
+def sample_texel(px, u, v):
+    """Nearest texel at (u, v) in [0, 1]², clamped to the image edges."""
+    h, w = px.shape[:2]
+    return px[min(h - 1, max(0, int(v * h))), min(w - 1, max(0, int(u * w)))]
+
+
+def jpeg_roundtrip(img, name, quality, color_mode=None, view_transform=None):
+    """Save a Blender image to a tempdir JPEG and hand back the packed copy.
+
+    The scene's render image settings are borrowed for the save and put back
+    after. `color_mode` and `view_transform` override the two settings that
+    change what the bytes look like (the village atlas needs plain RGB with
+    no tone curve; generated textures take the scene as it is).
+    """
+    settings = bpy.context.scene.render.image_settings
+    view = bpy.context.scene.view_settings
+    was = (settings.file_format, settings.quality, settings.color_mode, view.view_transform)
+    settings.file_format, settings.quality = "JPEG", quality
+    if color_mode:
+        settings.color_mode = color_mode
+    if view_transform:
+        view.view_transform = view_transform
+    path = os.path.join(bpy.app.tempdir, name + ".jpg")
+    img.save_render(path)
+    settings.file_format, settings.quality, settings.color_mode, view.view_transform = was
+    out = bpy.data.images.load(path)
+    out.name = name
+    out.pack()
+    return out
+
+
+def shrink_texture_jpeg(ob, tex_px, quality, name):
+    """The object's texture, shrunk to `tex_px` px and re-packed as JPEG.
+
+    Swaps the image texture's image for the packed round trip and renames the
+    material to `name` — what the GLB ships. The BSDF's roughness and
+    metallic stay the caller's business (every build sets its own).
+    """
+    mat = ob.data.materials[0]
+    tex = next(n for n in mat.node_tree.nodes if n.type == "TEX_IMAGE")
+    img = tex.image
+    if max(img.size) > tex_px:
+        img.scale(tex_px, tex_px)
+    tex.image = jpeg_roundtrip(img, name, quality)
+    mat.name = name
+    return mat
+
+
+def export_glb(objects, path, **overrides):
+    """Select `objects` and export them as one GLB at `path`.
+
+    The builds share format, selection and the no-animations defaults;
+    whatever else a build needs (vertex-colour-only pines, skinned staff,
+    atlas JPEGs) passes through `overrides` verbatim.
+    """
+    for o in bpy.context.view_layer.objects:
+        o.select_set(o in objects)
+    bpy.ops.export_scene.gltf(
+        filepath=path,
+        export_format="GLB",
+        use_selection=True,
+        export_animations=False,
+        export_yup=True,
+        **overrides,
+    )
+    return path

@@ -159,11 +159,20 @@ describe('RiderPresentation — feedback scalars', () => {
   it('a body sliding on the snow throws it up; a rider getting up does not', () => {
     const pres = new RiderPresentation();
     const down = riding(10, { condition: 'FALLEN', conditionSec: 0.2 });
-    expect(pres.frame(down, down, false, INPUT, DT).feedback.tumblePuffs).toBe(1);
+    expect(pres.frame(down, down, false, INPUT, DT).feedback.tumblePuffStrength).toBeCloseTo(
+      0.25 + 0.55,
+      10,
+    );
+    // The puff builds with the slide's speed (hv / 8, capped at a full tumble).
+    const slow = riding(2, { condition: 'FALLEN', conditionSec: 0.2 });
+    expect(pres.frame(slow, slow, false, INPUT, DT).feedback.tumblePuffStrength).toBeCloseTo(
+      0.25 + 0.55 * 0.25,
+      10,
+    );
     const stopped = riding(0, { condition: 'FALLEN', conditionSec: 0.8 });
-    expect(pres.frame(stopped, stopped, false, INPUT, DT).feedback.tumblePuffs).toBe(0);
+    expect(pres.frame(stopped, stopped, false, INPUT, DT).feedback.tumblePuffStrength).toBe(0);
     const up = riding(0, { condition: 'RECOVERING', conditionSec: 0.5 });
-    expect(pres.frame(up, up, false, INPUT, DT).feedback.tumblePuffs).toBe(0);
+    expect(pres.frame(up, up, false, INPUT, DT).feedback.tumblePuffStrength).toBe(0);
   });
 
   it('the fall is styled once, from how the rider was riding when they went down', () => {

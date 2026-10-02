@@ -31,11 +31,22 @@ Exports public/assets/pinepeak/pines.glb (COLOR_0, no material textures).
 """
 
 import os
+import sys
 
 import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # sibling prop_build
+
+from prop_build import (  # noqa: E402
+    export_glb,
+    import_gltf_source,
+    sample_texel,
+    srgb_to_linear,
+    texture_pixels,
+)
 
 ROOT = os.environ.get("SNOWDOWN_ROOT") or os.path.abspath(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
@@ -56,28 +67,8 @@ NEEDLE_LIFT = 1.5
 NEEDLE_FLOOR = np.array([0.004, 0.022, 0.010])
 
 
-def srgb_to_linear(c):
-    c = np.asarray(c, dtype=np.float64)
-    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
-
-
 def import_source(name):
-    before = set(bpy.data.objects)
-    bpy.ops.import_scene.gltf(filepath=os.path.join(SRC, f"{name}.glb"))
-    new = [o for o in bpy.data.objects if o not in before]
-    meshes = [o for o in new if o.type == "MESH"]
-    for o in bpy.data.objects:
-        o.select_set(o in meshes)
-    bpy.context.view_layer.objects.active = meshes[0]
-    if len(meshes) > 1:
-        bpy.ops.object.join()
-    ob = bpy.context.view_layer.objects.active
-    ob.parent = None
-    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-    for o in new:
-        if o is not ob and o.name in bpy.data.objects:
-            bpy.data.objects.remove(o, do_unlink=True)
-    return ob
+    return import_gltf_source(os.path.join(SRC, f"{name}.glb"))
 
 
 def stand(ob, height):
@@ -117,11 +108,7 @@ def decimate(ob, triangles):
 def bake_face_colours(ob):
     """One colour per face: the texture averaged over the face."""
     me = ob.data
-    img = next(n for n in me.materials[0].node_tree.nodes if n.type == "TEX_IMAGE").image
-    w, h = img.size
-    px = np.empty(w * h * 4, dtype=np.float32)
-    img.pixels.foreach_get(px)
-    px = px.reshape(h, w, 4)[:, :, :3]
+    px = texture_pixels(ob)[..., :3]
     uv = me.uv_layers.active.data
     layer = me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
     # Barycentric sample points: the centroid, toward each corner, each edge.
@@ -133,7 +120,7 @@ def bake_face_colours(ob):
         acc = np.zeros(3)
         for wa, wb, wc in weights:
             u, v = wa * a + wb * b + wc * c
-            acc += srgb_to_linear(px[min(h - 1, max(0, int(v * h))), min(w - 1, max(0, int(u * w)))])
+            acc += srgb_to_linear(sample_texel(px, u, v))
         colour = acc / len(weights)
         # The needles come out of the bake near black once they are in their
         # own tier's shade; a forest of them reads as holes. Lift the greens.
@@ -155,17 +142,13 @@ def bake_face_colours(ob):
 def face_samples(ob):
     """Per face of a textured source: centroid, normal z, area, linear colour."""
     me = ob.data
-    img = next(n for n in me.materials[0].node_tree.nodes if n.type == "TEX_IMAGE").image
-    w, h = img.size
-    px = np.empty(w * h * 4, dtype=np.float32)
-    img.pixels.foreach_get(px)
-    px = px.reshape(h, w, 4)[:, :, :3]
+    px = texture_pixels(ob)[..., :3]
     uv = me.uv_layers.active.data
     out = []
     for poly in me.polygons:
         u = sum(uv[l].uv[0] for l in poly.loop_indices) / poly.loop_total
         v = sum(uv[l].uv[1] for l in poly.loop_indices) / poly.loop_total
-        colour = srgb_to_linear(px[min(h - 1, max(0, int(v * h))), min(w - 1, max(0, int(u * w)))])
+        colour = srgb_to_linear(sample_texel(px, u, v))
         out.append((poly.center.copy(), poly.normal.z, poly.area, colour))
     return out
 
@@ -344,14 +327,9 @@ def build(export=True, names=None):
         print(f"build_pines: {far.name} {len(far.data.polygons)} triangles")
         made.append(far)
     if export and made:
-        for o in bpy.data.objects:
-            o.select_set(o in made)
-        bpy.ops.export_scene.gltf(
-            filepath=GLB_OUT,
-            export_format="GLB",
-            use_selection=True,
-            export_animations=False,
-            export_yup=True,
+        export_glb(
+            made,
+            GLB_OUT,
             export_vertex_color="ACTIVE",
             export_all_vertex_colors=False,
             export_materials="NONE",

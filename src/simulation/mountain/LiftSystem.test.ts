@@ -233,7 +233,12 @@ describe('LiftSystem side exits', () => {
   const right = { position: { x: 30, y: 130, z: -52 }, yawDeg: 90, label: 'Right Run' };
   const withChoices = {
     ...definition,
-    lifts: definition.lifts.map((lift) => ({ ...lift, exitChoices: { left, right } })),
+    lifts: definition.lifts.map((lift) => ({
+      ...lift,
+      exitChoices: { left, right },
+      // The side-exit top is a plaza: every exit keeps the dismount push.
+      plazaTop: true,
+    })),
   };
   const exit = definition.spawnPoints.find((spawn) => spawn.id === 'lift-exit')!;
 
