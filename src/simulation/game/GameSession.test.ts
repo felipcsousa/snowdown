@@ -208,3 +208,21 @@ describe('GameSession', () => {
     expect(board).toBeGreaterThan(1100);
   });
 });
+
+describe('GameSession notebook feed', () => {
+  it('reports the trick points of the run apart from pickups and the medal bonus', () => {
+    const session = new GameSession(
+      PISTES,
+      [{ id: 1, position: { x: 0, y: 0, z: 0 }, air: false, pisteId: 'red' }],
+      memoryRecords(),
+    );
+    session.onTrickLanding(landing({ spinDeg: 360 }));
+    session.onRunStarted('start-red');
+    session.update(testPlayerState(), 1 / 60, true);
+    session.onTrickLanding(landing({ spinDeg: 360, featureId: 'kicker-a' }));
+    const result = session.onRunFinished(run(58));
+    expect(session.pickups.map((token) => token.id)).toEqual([1]);
+    expect(result.trickScore).toBeGreaterThan(0);
+    expect(result.runScore).toBeGreaterThan(result.trickScore + 1500);
+  });
+});

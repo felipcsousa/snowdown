@@ -6,6 +6,7 @@ import './style/touch-controls.css';
 import './style/phone-layout.css';
 import './style/low-poly-menus.css';
 import './style/title-screen.css';
+import './style/notebook.css';
 import { GameApp } from './app/GameApp';
 import type { ControlMode } from './simulation/controls/ControlTypes';
 

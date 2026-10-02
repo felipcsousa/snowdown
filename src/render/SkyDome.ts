@@ -71,7 +71,17 @@ export interface Sky {
   /** Keeps the dome centered on the camera and in front of everything. */
   follow(camera: THREE.Camera, elapsedSec?: number): void;
   /** Time of day: recolours the dome and re-bakes the environment map. */
-  setColors(zenith: number, mid: number, horizon: number, sunDir: THREE.Vector3): void;
+  /** Recolours the dome; `bake` also rebakes the environment map from it
+   *  (costly — a blend in progress passes false and bakes once, at its end). */
+  setColors(
+    zenith: number,
+    mid: number,
+    horizon: number,
+    sunDir: THREE.Vector3,
+    bake?: boolean,
+  ): void;
+  /** Rebakes the environment map for the given sky without touching the dome. */
+  bakeColors(zenith: number, mid: number, horizon: number, sunDir: THREE.Vector3): void;
   dispose(): void;
 }
 
@@ -133,13 +143,22 @@ export function addSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Sky {
     follow(camera: THREE.Camera): void {
       mesh.position.set(camera.position.x, 0, camera.position.z);
     },
-    setColors(zenith, mid, horizon, sunDir) {
+    setColors(zenith, mid, horizon, sunDir, bake = true) {
       const u = (mesh.material as THREE.ShaderMaterial).uniforms;
       (u.zenith!.value as THREE.Color).setHex(zenith);
       (u.mid!.value as THREE.Color).setHex(mid);
       (u.horizon!.value as THREE.Color).setHex(horizon);
       (u.sunDir!.value as THREE.Vector3).copy(sunDir);
-      bakeEnvironment(mesh.material as THREE.ShaderMaterial);
+      if (bake) bakeEnvironment(mesh.material as THREE.ShaderMaterial);
+    },
+    bakeColors(zenith, mid, horizon, sunDir) {
+      const source = domeMaterial();
+      (source.uniforms.zenith!.value as THREE.Color).setHex(zenith);
+      (source.uniforms.mid!.value as THREE.Color).setHex(mid);
+      (source.uniforms.horizon!.value as THREE.Color).setHex(horizon);
+      (source.uniforms.sunDir!.value as THREE.Vector3).copy(sunDir);
+      bakeEnvironment(source);
+      source.dispose();
     },
     dispose(): void {
       mesh.geometry.dispose();

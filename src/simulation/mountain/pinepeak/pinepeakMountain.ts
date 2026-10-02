@@ -1,3 +1,9 @@
+import {
+  placeGuide,
+  placeInstructors,
+  placeLodgeDoor,
+  type InstructorSpot,
+} from './pinepeakInstructors';
 import type {
   JibDefinition,
   LiftDefinition,
@@ -51,6 +57,11 @@ export const PINEPEAK_IDS = {
   finishRidgeBase: 'finish-ridge-base',
 } as const;
 
+/** Spawn a rider is put back on to try a piste again. */
+export function retrySpawnId(pisteId: string): string {
+  return `retry-${pisteId}`;
+}
+
 /** Chair hanger geometry offset: seat just below the rider's hips. */
 export const CHAIR_SEAT_OFFSET_Y = -0.45;
 const SEAT_DROP_M = CHAIR_SEAT_OFFSET_Y + 2.25;
@@ -65,6 +76,12 @@ export interface PinePeakMountain {
   jibs: JibDefinition[];
   tokens: Token[];
   nets: SafetyNet[];
+  /** Where the instructors wait to teach. */
+  instructors: InstructorSpot[];
+  /** The lodge's door: where the rider ends the day. */
+  lodgeDoor: Vec3;
+  /** Where the heliski guide stands. */
+  guide: Vec3;
 }
 
 function yawToward(from: XZ, to: XZ): number {
@@ -72,7 +89,7 @@ function yawToward(from: XZ, to: XZ): number {
   return (Math.atan2(to.x - from.x, -(to.z - from.z)) * 180) / Math.PI;
 }
 
-function sampleAt(profile: PisteProfile, s: number): { x: number; y: number; z: number } {
+function sampleAt(profile: PisteProfile, s: number): PisteProfile['samples'][number] {
   const samples = profile.samples;
   for (const p of samples) if (p.s >= s) return p;
   return samples[samples.length - 1]!;
@@ -198,6 +215,14 @@ export function buildPinePeakMountain(
       radius: profile.halfWidth + 6,
       finishRegionIds: finishesFor[layout.id]!,
     });
+    // "Back to the start": just uphill of the gate, so the run still opens
+    // by crossing it (a retry never starts the timer from a standstill).
+    const retryAt = sampleAt(profile, Math.max(4, gate.s - (profile.halfWidth + 6) - 8));
+    spawnPoints.push({
+      id: retrySpawnId(layout.id),
+      position: { x: retryAt.x, y: heightAt(retryAt.x, retryAt.z) + 1.2, z: retryAt.z },
+      yawDeg: yawToward(retryAt, gate),
+    });
     const centerline: Vec3[] = [];
     for (let i = 0; i < profile.samples.length; i += 3) {
       const p = profile.samples[i]!;
@@ -300,6 +325,9 @@ export function buildPinePeakMountain(
     kickers,
     jibs,
     tokens: placeTokens(terrain, kickers),
+    instructors: placeInstructors(terrain),
+    lodgeDoor: placeLodgeDoor(terrain),
+    guide: placeGuide(terrain),
     nets: placeSafetyNets(terrain),
     definition: {
       id: 'pinepeak',

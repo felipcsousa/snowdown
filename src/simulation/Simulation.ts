@@ -34,7 +34,7 @@ import { PisteTrackingSystem } from './mountain/PisteTrackingSystem';
 import { RunSystem } from './runs/RunSystem';
 import { LiftSystem, type LiftInput } from './mountain/LiftSystem';
 import { copySimulationState, createSimulationState } from './state/SimulationState';
-import { isFiniteVec3, sanitizeVec3 } from './state/Vec3';
+import { isFiniteVec3, sanitizeVec3, type Vec3 } from './state/Vec3';
 
 export type WorldSetup = (physics: PhysicsWorld) => ArenaHandles;
 
@@ -243,6 +243,43 @@ export class Simulation {
     if (input.interactPressed) this.pendingEvents.push({ kind: 'interact', seq: input.seq });
     if (input.liftSpeedPressed) this.pendingEvents.push({ kind: 'liftSpeed', seq: input.seq });
     if (input.liftSkipPressed) this.pendingEvents.push({ kind: 'liftSkip', seq: input.seq });
+  }
+
+  /**
+   * Puts the rider at a spawn point, standing still and strapped in — "back
+   * to the start" of a piste. Refused (false) while a lift owns the body. A
+   * run in progress is aborted, never recorded: the next one opens at its
+   * gate like any other. Both tick states take the pose, so the renderer
+   * does not interpolate across the mountain.
+   */
+  warpTo(spawn: { position: Vec3; yawDeg: number }): boolean {
+    const { curr, prev } = this;
+    if (curr.transport.status !== 'RIDING') return false;
+    const player = curr.player;
+    player.position.x = spawn.position.x;
+    player.position.y = spawn.position.y;
+    player.position.z = spawn.position.z;
+    player.velocity.x = 0;
+    player.velocity.y = 0;
+    player.velocity.z = 0;
+    player.yaw = (spawn.yawDeg * Math.PI) / 180;
+    player.onFoot = false;
+    player.airtimeSec = 0;
+    this.physics.setTranslation(this.playerHandle, player.position);
+    this.physics.setLinvel(this.playerHandle, player.velocity);
+    this.tricks.reset(player);
+    this.riderCondition.reset(player);
+    if (this.controlMode === 'simple') {
+      this.resolver.seedAssistPressure(ASSIST_LIMITS.autoPressureBase);
+    } else {
+      this.resolver.reset();
+    }
+    this.popArmedUntilSec = -1;
+    this.skateArmedUntilSec = -1;
+    this.zeroIntent();
+    if (curr.run.status === 'RUNNING') this.mountainSystems?.runSystem.abortRun(curr.run);
+    copySimulationState(prev, curr);
+    return true;
   }
 
   /** Landed/botched jumps since the last drain (game layer scoring). */

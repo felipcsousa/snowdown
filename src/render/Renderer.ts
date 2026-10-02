@@ -487,10 +487,21 @@ export class Renderer {
    * and re-aims the sun, recolours sky/fog/fill and scales exposure. The
    * shared SUN_UNIFORM carries the direction to the snow glints.
    */
-  setTimeOfDay(tod: TimeOfDay): void {
+  setTimeOfDay(tod: TimeOfDay, environment: TimeOfDay | null = tod): void {
     this.tod = tod;
     const profile = this.lightingProfile;
-    this.sky?.setColors(tod.zenith, tod.mid, tod.horizon, tod.sunDir);
+    // The environment map is rebaked only when asked (a blend in progress
+    // recolours every frame and bakes once): from `tod` itself, or from the
+    // light the blend is heading to.
+    this.sky?.setColors(tod.zenith, tod.mid, tod.horizon, tod.sunDir, environment === tod);
+    if (environment && environment !== tod) {
+      this.sky?.bakeColors(
+        environment.zenith,
+        environment.mid,
+        environment.horizon,
+        environment.sunDir,
+      );
+    }
     SUN_UNIFORM.value.copy(tod.sunDir);
     applySunTint(tod);
     this.sunOffset.copy(tod.sunDir).multiplyScalar(profile.sunDistanceM);
@@ -551,6 +562,16 @@ export class Renderer {
   /** Camera heading (rad): the frame on-foot WASD is relative to. */
   cameraYaw(): number {
     return this.camera.headingYaw;
+  }
+
+  /** The day's weather in the air (the light is DayLight's part). */
+  setSnowfall(density: number, fallMs: number): void {
+    this.snowfall?.setWeather(density, fallMs);
+  }
+
+  /** Jacket earned in the notebook (sRGB; null = the rider's own). */
+  setJacket(color: number | null): void {
+    this.avatar.setJacket(color);
   }
 
   /** Front foot (regular / goofy) — presentation only. */

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PLAYER_JACKET_COLOR, installJacketRecolour } from './jacketRecolour';
 import type { Vec3 } from '../../simulation/state/Vec3';
 import { cross } from '../../simulation/physics/snowboardMath';
 import { disposeObject3D } from '../disposeObject3D';
@@ -129,6 +130,10 @@ export class SnowboarderAvatar {
   /** Uniform scale of the skinned rider (goofy mirrors its chest axis). */
   private skinnedScale = 1;
   private stance: Stance = 'regular';
+  /** Notebook jacket: target colour and how much of it shows (0 = the
+   *  model's own orange). Shared by every rider material's recolour. */
+  private readonly jacketColor = new THREE.Color(PLAYER_JACKET_COLOR);
+  private readonly jacketMix = { value: 0 };
   /** Rig-space shift that centres both boots on the deck (measured once on
    *  the first animated frame — the bbox centre is skewed by the backpack). */
   private footOffset: THREE.Vector3 | null = null;
@@ -307,6 +312,7 @@ export class SnowboarderAvatar {
         if (material instanceof THREE.MeshStandardMaterial) {
           material.flatShading = true;
           material.roughness = Math.min(material.roughness, 0.72);
+          installJacketRecolour(material, this.jacketColor, 'player-jacket', this.jacketMix);
           material.needsUpdate = true;
         }
       }
@@ -353,6 +359,13 @@ export class SnowboarderAvatar {
     if (this.clipActions.size === 0) {
       console.warn('SnowboarderAvatar: rider GLB ships no riding clips; bind pose only');
     }
+  }
+
+  /** Jacket colour (sRGB); null wears the model's own. Skinned rider only —
+   *  the fallback bodies keep their look. */
+  setJacket(color: number | null): void {
+    this.jacketMix.value = color === null ? 0 : 1;
+    if (color !== null) this.jacketColor.setHex(color);
   }
 
   /** Front foot: goofy mirrors the rider across its chest axis (right foot

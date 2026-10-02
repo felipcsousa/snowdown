@@ -4,6 +4,7 @@ import type { CompletedRun } from '../simulation/runs/RunSystem';
 import type { RunResult } from '../simulation/game/GameSession';
 import { formatKm, formatRunTime } from '../simulation/format';
 import { escapeHtml } from './escapeHtml';
+import { stampMark } from './notebookView';
 
 const MEDAL_LABEL = { gold: 'OURO', silver: 'PRATA', bronze: 'BRONZE' } as const;
 
@@ -32,7 +33,12 @@ export class ResultOverlay {
     }
   };
 
-  constructor(parent: HTMLElement, onDismiss: () => void = () => {}) {
+  constructor(
+    parent: HTMLElement,
+    onDismiss: () => void = () => {},
+    /** "Back to the start" of the piste just raced (absent = no button). */
+    private readonly onRetry?: () => void,
+  ) {
     this.onDismiss = onDismiss;
     this.root = document.createElement('div');
     this.root.className = 'result-overlay';
@@ -62,6 +68,24 @@ export class ResultOverlay {
       result?.bestSec != null
         ? `${result.newRecord ? 'NOVO RECORDE · ' : 'Recorde '}${formatRunTime(result.bestSec)}`
         : '';
+    const notebook = result?.notebook;
+    const news = notebook
+      ? [
+          ...notebook.earned.map(
+            (stamp) =>
+              `<p class="is-new">${stampMark(stamp)}Carimbo · ${escapeHtml(stamp.label)}</p>`,
+          ),
+          ...notebook.jackets.map(
+            (jacket) => `<p class="is-new">Jaqueta nova · ${escapeHtml(jacket.name)}</p>`,
+          ),
+          notebook.titleChanged
+            ? `<p class="is-new">Novo título · ${escapeHtml(notebook.title)}</p>`
+            : '',
+          notebook.next
+            ? `<p class="is-next">${stampMark(notebook.next)}${escapeHtml(`${notebook.next.label}: ${notebook.next.hint}`)}</p>`
+            : '<p class="is-next">Pista completa no caderno</p>',
+        ].join('')
+      : '';
     this.root.innerHTML = `
       <div class="result-panel">
         <h2>${title}</h2>
@@ -75,6 +99,7 @@ export class ResultOverlay {
                </div>`
             : ''
         }
+        ${news ? `<div class="result-stamps">${news}</div>` : ''}
         <div class="result-grid" ${detailed ? '' : 'hidden'}>
           <div class="result-item"><span class="result-label">Tempo</span><span class="result-value">${formatRunTime(s.timeSec)}</span></div>
           <div class="result-item"><span class="result-label">Distância</span><span class="result-value">${formatKm(s.distanceM)}</span></div>
@@ -89,9 +114,16 @@ export class ResultOverlay {
           <span class="result-label">ROTA</span>
           <span class="result-route-chain">${escapeHtml(run.routeDescription)}</span>
         </div>
-        <button class="result-close" type="button">${detailed ? 'Voltar à montanha' : 'Continuar · Enter'}</button>
+        <div class="result-actions">
+          <button class="result-close" type="button">${detailed ? 'Voltar à montanha' : 'Continuar · Enter'}</button>
+          ${result?.piste && this.onRetry ? '<button class="result-retry" type="button">Voltar à largada</button>' : ''}
+        </div>
       </div>
     `;
+    this.root.querySelector('.result-retry')?.addEventListener('click', () => {
+      this.hide();
+      this.onRetry?.();
+    });
     this.root.querySelector('.result-close')?.addEventListener('click', () => {
       this.hide();
       this.onDismiss();

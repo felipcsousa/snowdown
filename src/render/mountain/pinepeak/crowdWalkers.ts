@@ -89,7 +89,7 @@ export function buildWalkers(
   const standers: StanderView[] = standerSpecs.map((spec, i) => {
     const h = hash01(Math.round(spec.x * 10), Math.round(spec.z * 10), 97);
     const slot = stage.slot();
-    const figure = rig.figure(IDLE_CLIPS, Math.floor(h * JACKETS.length), slot);
+    const figure = rig.figure(IDLE_CLIPS, spec.jacket ?? Math.floor(h * JACKETS.length), slot);
     group.add(figure.root);
     const y = groundY(spec.x, spec.z);
     figure.root.position.set(spec.x, y, spec.z);

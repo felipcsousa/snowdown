@@ -17,7 +17,13 @@ import { renderTrailMap } from '../render/mountain/pinepeak/pinepeakTrailMap';
 import { PINEPEAK_PRESENTATION } from '../render/presentation';
 import type { PinePeakLibrary } from '../render/mountain/pinepeak/pinepeakLibrary';
 import { bakePinePeakSync, type PinePeakBaked } from './pinepeakBake';
+import type { Vec3 } from '../simulation/state/Vec3';
+import type { InstructorSpot } from '../simulation/mountain/pinepeak/pinepeakInstructors';
 import { LAKE, PISTES, SUMMIT_Y, VILLAGE } from '../simulation/mountain/pinepeak/pinepeakLayout';
+
+/** Trick points in one run for the style stamp: the park line asks for a
+ *  real session, the others for one good jump. */
+const STYLE_TARGETS: Record<string, number> = { 'village-descent': 3000 };
 
 /**
  * PinePeak data and world assembly consumed by GameApp. The bundle owns the
@@ -38,6 +44,12 @@ export interface PinePeakBundle {
     pistes: PisteInfo[];
     tokens: TokenInfo[];
     landmarks: MinimapLandmark[];
+    /** Where the instructors wait (lesson offers). */
+    instructors: InstructorSpot[];
+    /** The lodge's door (end of the day). */
+    lodgeDoor: Vec3;
+    /** Where the heliski guide stands. */
+    guide: Vec3;
     /** Trail-map altitude of world y = 0 and metres per world metre. */
     altitude: { baseM: number; scale: number };
     /** Per-piste length / average pitch for the trail-map legend. */
@@ -99,8 +111,17 @@ export function buildPinePeakBundle(
         name: p.name,
         startRegionId: `start-${p.id}`,
         medals: p.medals,
+        styleTarget: STYLE_TARGETS[p.id],
       })),
-      tokens: mountain.tokens.map((t) => ({ id: t.id, position: t.position, air: t.air })),
+      tokens: mountain.tokens.map((t) => ({
+        id: t.id,
+        position: t.position,
+        air: t.air,
+        pisteId: t.pisteId,
+      })),
+      instructors: mountain.instructors,
+      lodgeDoor: mountain.lodgeDoor,
+      guide: mountain.guide,
       landmarks: [
         { kind: 'lake', x: LAKE.x, z: LAKE.z, rx: LAKE.rx, rz: LAKE.rz },
         { kind: 'village', x: VILLAGE.x, z: VILLAGE.z, rx: VILLAGE.radius, rz: VILLAGE.radius },

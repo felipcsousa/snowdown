@@ -25,6 +25,8 @@ export interface GameHudContext {
   runPiste: PisteInfo | null;
   /** Map altitude of y = 0 and metres per world metre (display only). */
   altitude: { baseM: number; scale: number };
+  /** Something the interact button would do here besides a lift (a lesson). */
+  interactOffer?: string | null;
 }
 
 const BOARD_SPEED_MS = 4;
@@ -125,6 +127,7 @@ function promptLine(
       ? { text: `Aperte F para pegar o ${lift.name}`, action: 'interact' }
       : { text: `Freie (Shift) para embarcar no ${lift.name}`, action: null };
   }
+  if (ctx.interactOffer) return { text: ctx.interactOffer, action: 'interact' };
   return { text: '', action: null };
 }
 

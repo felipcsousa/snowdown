@@ -185,7 +185,12 @@ export class GameHud {
       prompt = prompt.replace('Aperte F', 'Aperte Y').replace('Shift', 'B');
     } else if (device === 'touch') {
       if (model.promptAction === 'interact') {
-        prompt = prompt.replace('Aperte F para pegar o ', 'Pegar o ');
+        prompt = prompt
+          .replace('Aperte F para pegar o ', 'Pegar o ')
+          .replace('Aperte F para ter aula', 'Ter aula')
+          .replace('Aperte F para repetir', 'Repetir')
+          .replace('Aperte F para entrar', 'Entrar')
+          .replace('Aperte F para falar', 'Falar');
       } else if (model.promptAction === 'liftSkip') {
         prompt = 'Pular para o topo';
       } else {

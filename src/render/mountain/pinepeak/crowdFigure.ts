@@ -7,6 +7,7 @@ import type { Rng } from '../../../simulation/Rng';
 import type { BoardSet } from './crowdBoards';
 import { cheers } from './crowdIdle';
 import { PROP_SCALE } from './pinepeakScale';
+import { installJacketRecolour } from '../../objects/jacketRecolour';
 
 /**
  * One member of the crowd: a skinned clone of the player's rider with its own
@@ -19,6 +20,9 @@ import { PROP_SCALE } from './pinepeakScale';
 export const JACKETS = [
   0x2f6fd6, 0x1f9e7a, 0xe8c12c, 0x8b3fc7, 0xece4d0, 0x2a2f38, 0xf07aa8, 0x3fb3e0,
 ];
+/** Ski-school red, worn only by the instructors (index past the palette). */
+const INSTRUCTOR_COLOR = 0xd21f2b;
+export const INSTRUCTOR_JACKET = JACKETS.length;
 /** The player is 1.8 m; the crowd is drawn at the uniform stylised scale. */
 const RIDER_HEIGHT_M = 1.8 * PROP_SCALE;
 /** Animate only inside this radius (m) of the camera. */
@@ -35,11 +39,7 @@ const LOD_NEAR_M = 21;
 const FULL_RATE_RADIUS_M = 70;
 const UP = new THREE.Vector3(0, 1, 0);
 
-/**
- * Jacket recolour: replaces the texture's red jacket texels (clearly red,
- * saturated) with the target hue, keeping the painted shading (scaled by the
- * texel's own brightness). Everything else — pants, helmet, pack — untouched.
- */
+/** A clone of the rider's material wearing one of the crowd's jackets. */
 function jacketMaterial(
   base: THREE.MeshStandardMaterial,
   jacket: number,
@@ -47,22 +47,7 @@ function jacketMaterial(
 ): THREE.MeshStandardMaterial {
   const m = base.clone();
   m.flatShading = true;
-  const target = new THREE.Color(jacket);
-  m.onBeforeCompile = (shader) => {
-    shader.uniforms.uJacket = { value: target };
-    shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform vec3 uJacket;\nvoid main() {')
-      .replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>
-        {
-          vec3 c = diffuseColor.rgb;
-          float red = step(c.g * 1.8, c.r) * step(c.b * 1.8, c.r) * smoothstep(0.08, 0.2, c.r);
-          diffuseColor.rgb = mix(c, clamp(uJacket * (c.r / 0.45), 0.0, 1.0), red);
-        }`,
-      );
-  };
-  m.customProgramCacheKey = () => `crowd-jacket-${key}`;
+  installJacketRecolour(m, new THREE.Color(jacket), `crowd-jacket-${key}`);
   return m;
 }
 
@@ -493,7 +478,7 @@ export class CrowdRig {
       if (!base && o instanceof THREE.SkinnedMesh) base = o.material as THREE.MeshStandardMaterial;
     });
     if (!base) throw new Error('pinepeakCrowd: template sem SkinnedMesh');
-    this.materials = JACKETS.map((c, i) => jacketMaterial(base!, c, i));
+    this.materials = [...JACKETS, INSTRUCTOR_COLOR].map((c, i) => jacketMaterial(base!, c, i));
     this.library = new Map((template.animations ?? []).map((c) => [c.name, c] as const));
     this.gestures = this.clips(gestures).map(gestureLayer);
     // Culling envelopes before anyone is cloned: the probe still stands in

@@ -27,23 +27,24 @@ estado e não decide regras de gameplay.
 
 ## Onde mudar cada parte
 
-| Caminho                                                | Responsabilidade                                                         |
-| ------------------------------------------------------ | ------------------------------------------------------------------------ |
-| `src/app/GameApp.ts`                                   | Composição, carregamento e loop principal                                |
-| `src/app/pinepeakBake.ts` e `pinepeakBake.worker.ts`   | Geração antecipada do terreno e do cenário; fallback na thread principal |
-| `src/app/pinepeakBundle.ts`                            | Definição, collider, visual e conteúdo de jogo do PinePeak               |
-| `src/simulation/mountain/pinepeak/pinepeakLayout.ts`   | Traçados, âncoras, metas de medalha e teleféricos                        |
-| `src/simulation/mountain/pinepeak/pinepeakTerrain.ts`  | Altura, groom e perfis das pistas                                        |
-| `src/simulation/mountain/pinepeak/pinepeakFeatures.ts` | Saltos, boxes, flocos e redes                                            |
-| `src/simulation/`                                      | Estado, física do snowboard, lifts, corridas, truques e pontuação        |
-| `src/physics/RapierPhysicsAdapter.ts`                  | Único adaptador que conhece Rapier                                       |
-| `src/render/mountain/pinepeak/`                        | Terreno, floresta, vila, lifts e mobiliário visuais                      |
-| `src/render/mountain/pinepeak/pinepeakCrowd.ts`        | Outros riders e o povo da vila (só apresentação; ver abaixo)             |
-| `src/render/Renderer.ts`                               | Cena, câmera, personagem e efeitos                                       |
-| `src/audio/`                                           | Mix procedural de prancha, vento, impacto e ambiente                     |
-| `src/input/`                                           | Dispositivos convertidos em `InputSnapshot`                              |
-| `src/ui/`                                              | Menu, HUD, resultado e mapa                                              |
-| `src/assets/`                                          | Manifest, cache e fallback dos modelos                                   |
+| Caminho                                                | Responsabilidade                                                             |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `src/app/GameApp.ts`                                   | Composição, carregamento e loop principal                                    |
+| `src/app/pinepeakBake.ts` e `pinepeakBake.worker.ts`   | Geração antecipada do terreno e do cenário; fallback na thread principal     |
+| `src/app/pinepeakBundle.ts`                            | Definição, collider, visual e conteúdo de jogo do PinePeak                   |
+| `src/simulation/mountain/pinepeak/pinepeakLayout.ts`   | Traçados, âncoras, metas de medalha e teleféricos                            |
+| `src/simulation/mountain/pinepeak/pinepeakTerrain.ts`  | Altura, groom e perfis das pistas                                            |
+| `src/simulation/mountain/pinepeak/pinepeakFeatures.ts` | Saltos, boxes, flocos e redes                                                |
+| `src/simulation/`                                      | Estado, física do snowboard, lifts, corridas, truques e pontuação            |
+| `src/simulation/game/`                                 | Camada de férias, pura: perfil salvo, caderno, aulas, relógio, clima, evento |
+| `src/physics/RapierPhysicsAdapter.ts`                  | Único adaptador que conhece Rapier                                           |
+| `src/render/mountain/pinepeak/`                        | Terreno, floresta, vila, lifts e mobiliário visuais                          |
+| `src/render/mountain/pinepeak/pinepeakCrowd.ts`        | Outros riders e o povo da vila (só apresentação; ver abaixo)                 |
+| `src/render/Renderer.ts`                               | Cena, câmera, personagem e efeitos                                           |
+| `src/audio/`                                           | Mix procedural de prancha, vento, impacto e ambiente                         |
+| `src/input/`                                           | Dispositivos convertidos em `InputSnapshot`                                  |
+| `src/ui/`                                              | Menu, HUD, resultado e mapa                                                  |
+| `src/assets/`                                          | Manifest, cache e fallback dos modelos                                       |
 
 O terreno visual e o collider nascem da mesma grade assada. Obstáculos
 sólidos são gerados junto com o cenário. `GameController` e `GameSession`

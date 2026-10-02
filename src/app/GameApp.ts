@@ -21,7 +21,9 @@ import {
   surfaceMix,
   type CrowdSpot,
 } from '../audio/rideAudioMix';
-import { nextTimeOfDay } from '../render/timeOfDay';
+import { nextTimeOfDay, timeOfDayPinned } from '../render/timeOfDay';
+import { DayLight } from '../render/DayLight';
+import { weatherLook } from '../render/weatherLook';
 import { loadStance } from '../render/stance';
 import { bakePinePeak } from './pinepeakBake';
 import { SpeedLines } from '../render/feedback/SpeedLines';
@@ -128,6 +130,7 @@ export class GameApp {
   });
   private readonly session = new MountainSession();
   private resultOverlay: ResultOverlay | null = null;
+  private dayLight: DayLight | null = null;
 
   private physics: RapierPhysicsAdapter | null = null;
   private readonly clock = new SimulationClock({
@@ -155,11 +158,11 @@ export class GameApp {
     document.body.dataset.inputDevice = 'keyboard';
     if (!this.simulation || e.repeat) return;
     this.audio.ensureStarted();
-    if (e.code === 'Escape' && !this.game?.mapOpen && !this.presentationMenu?.visible) {
+    if (e.code === 'Escape' && !this.game?.overlayOpen && !this.presentationMenu?.visible) {
       e.preventDefault();
       e.stopImmediatePropagation();
       this.openPause();
-    } else if (this.presentationMenu?.visible || this.game?.mapOpen) {
+    } else if (this.presentationMenu?.visible || this.game?.overlayOpen) {
       // Menu-owned shortcuts must not reach gameplay or developer controls.
       if (
         e.code !== 'Escape' &&
@@ -174,7 +177,7 @@ export class GameApp {
   };
   private openPause(): void {
     this.resultOverlay?.hide();
-    this.game?.closeMap();
+    this.game?.closeOverlays();
     this.setPaused(true);
     this.presentationMenu?.show();
   }
@@ -189,10 +192,33 @@ export class GameApp {
   private resume(): void {
     this.resultOverlay?.hide();
     this.presentationMenu?.hide();
-    this.game?.closeMap();
+    this.game?.closeOverlays();
     this.setPaused(false);
     this.audio.ensureStarted();
     this.audio.cue('back');
+  }
+
+  /** Today's weather on screen: snow in the air, the sky's cover in the light. */
+  private applyWeather(): void {
+    if (!this.game) return;
+    const look = weatherLook(this.game.weather);
+    this.renderer?.setSnowfall(look.snow, look.fallMs);
+    this.dayLight?.setOvercast(look.overcast);
+  }
+
+  private retryTarget(): ReturnType<GameController['retryTarget']> {
+    return this.simulation ? (this.game?.retryTarget(this.simulation.state) ?? null) : null;
+  }
+  /** Back to the start of the piste being raced (or the last one finished). */
+  private retryPiste(): void {
+    const target = this.retryTarget();
+    if (!target || !this.simulation?.warpTo(target.spawn)) return;
+    this.game?.onRetry();
+    // The warp is a cut: the hour it cost is simply there.
+    this.dayLight?.cutTo(this.game?.dayFraction ?? 0);
+    this.resultOverlay?.hide();
+    if (this.paused) this.resume();
+    this.audio.cue('start');
   }
 
   private readonly edgeChanges = new EdgeChangeDetector();
@@ -351,10 +377,14 @@ export class GameApp {
     this.physics = new RapierPhysicsAdapter(GRAVITY);
     this.renderer = new Renderer(this.container);
     this.renderer.setStance(loadStance());
-    this.resultOverlay = new ResultOverlay(this.container, () => {
-      if (this.paused) this.resume();
-      else this.audio.cue('back');
-    });
+    this.resultOverlay = new ResultOverlay(
+      this.container,
+      () => {
+        if (this.paused) this.resume();
+        else this.audio.cue('back');
+      },
+      () => this.retryPiste(),
+    );
     this.presentationMenu = new PresentationMenu(this.container, this.preferences, {
       resume: () => this.resume(),
       map: () => {
@@ -366,6 +396,15 @@ export class GameApp {
         this.resultOverlay?.showLast();
       },
       hasResult: () => this.resultOverlay?.hasLast ?? false,
+      retryName: () => this.retryTarget()?.name ?? null,
+      retry: () => this.retryPiste(),
+      notebook: () => this.game?.notebookView() ?? null,
+      equipJacket: (id) => this.game?.equipJacket(id),
+      lessonName: () => this.game?.lessonName ?? null,
+      endLesson: () => {
+        this.game?.endLesson();
+        this.resume();
+      },
       title: () => {
         location.hash = '';
         location.reload();
@@ -405,6 +444,11 @@ export class GameApp {
         this.audio.cue(open ? 'confirm' : 'back');
       },
       onFeedback: (tone) => this.audio.cue(tone === 'info' ? 'start' : tone),
+      // Waking up at the lodge is a cut: the morning light is simply there.
+      onDayChange: () => {
+        this.applyWeather();
+        this.dayLight?.cutTo(this.game?.dayFraction ?? 0);
+      },
     });
     this.minimapPistes = definition.pistes.map((piste) => ({
       id: piste.id,
@@ -434,6 +478,13 @@ export class GameApp {
     const liftSystem = this.simulation.mountainSystems!.liftSystem;
     stage('renderer-attach');
     bundle.attach(this.renderer, (liftId) => liftSystem.chairCount(liftId));
+
+    // The day's light follows the vacation clock — unless the URL pins one.
+    this.dayLight = timeOfDayPinned(window.location.hash)
+      ? null
+      : new DayLight(this.renderer, this.game.dayFraction, weatherLook(this.game.weather).overcast);
+    this.applyWeather();
+    this.game.announceDay();
 
     this.renderer.setCollisionProbe((origin, dir, maxDist) => {
       const hit = this.physics?.raycast(origin, dir, maxDist, this.simulation?.playerBody);
@@ -634,11 +685,21 @@ export class GameApp {
       runSystem.completed.length = 0;
       for (const ride of liftSystem.completedRides) {
         this.session.recordLift(ride.liftId);
+        this.game?.onLiftRide();
       }
       liftSystem.completedRides.length = 0;
       for (const liftId of liftSystem.liftIds()) {
         this.renderer.updateLiftChairs(liftId, liftSystem.chairPoses(liftId));
       }
+    }
+    if (this.dayLight && this.game) {
+      const transport = this.simulation.state.transport;
+      this.dayLight.update(
+        frameDeltaSec,
+        this.game.dayFraction,
+        transport.status === 'ON_LIFT' ? transport.rideProgress : null,
+        this.game.dayFractionAfterChair,
+      );
     }
     this.renderer.setMountainDebugView(this.debugControls.mountainViewEnabled);
     this.renderer.setOverviewCamera(this.debugControls.overviewEnabled);

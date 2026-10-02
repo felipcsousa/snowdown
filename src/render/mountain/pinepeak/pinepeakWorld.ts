@@ -31,7 +31,10 @@ import {
   nodeTraffic,
   pisteHazards,
   solidHazards,
+  yawToward,
 } from './pinepeakNodes';
+import { INSTRUCTOR_JACKET } from './crowdFigure';
+import { buildInstructorMarks } from './pinepeakInstructorMarks';
 import { LiftDepartures } from './pinepeakLiftDepartures';
 import { LiftTraffic } from './pinepeakLiftTraffic';
 import {
@@ -279,7 +282,27 @@ function planCrowd(mountain: PinePeakMountain, scenery: PinePeakScenery): CrowdP
     ...solidHazards(scenery.obstacles, mountain.terrain.heightAt, pistes),
   ];
   return {
-    standers: nodeStanders(ambientBlocksStanding),
+    standers: [
+      ...nodeStanders(ambientBlocksStanding),
+      // The instructors: ski-school red, turned to the piste they teach on.
+      ...mountain.instructors.map((spot) => ({
+        x: spot.position.x,
+        z: spot.position.z,
+        yaw: yawToward(spot.position.x, spot.position.z, spot.faces.x, spot.faces.z),
+        zone: 'village' as const,
+        role: 'watch' as const,
+        jacket: INSTRUCTOR_JACKET,
+      })),
+      // The heliski guide, turned to whoever crosses the plaza.
+      {
+        x: mountain.guide.x,
+        z: mountain.guide.z,
+        yaw: yawToward(mountain.guide.x, mountain.guide.z, mountain.guide.x, mountain.guide.z + 30),
+        zone: 'village' as const,
+        role: 'watch' as const,
+        jacket: INSTRUCTOR_JACKET,
+      },
+    ],
     strollers: nodeStrollers(),
     traffic: nodeTraffic(pistes, hazards).map((layout, i) => new LiftTraffic(layout, 101 + i)),
     departures: nodeDepartures(pistes).map((layout, i) => {
@@ -396,6 +419,14 @@ export function buildPinePeakWorld(
   root.add(tokens.group);
   disposers.push(() => tokens.dispose());
   updaters.push(() => tokens.update());
+  const instructorMarks = buildInstructorMarks([
+    ...mountain.instructors.map((spot) => spot.position),
+    mountain.lodgeDoor,
+    mountain.guide,
+  ]);
+  root.add(instructorMarks.group);
+  disposers.push(() => instructorMarks.dispose());
+  updaters.push(() => instructorMarks.update());
 
   const lifts = new Map<string, LiftChairView>();
   const liftVisuals = new Map<string, PinePeakLiftVisuals>();

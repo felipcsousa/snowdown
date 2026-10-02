@@ -102,6 +102,39 @@ describe('Integração Simulation + montanha contínua (via runScenario)', () =>
     expect(result.finalState.player.airtimeSec).toBeLessThan(0.1);
   });
 
+  it('warpTo aborts the run, parks the rider at the spawn and is refused on a lift', () => {
+    const { simulation } = runScenario(scenarioAt('spawn-top', 10, neutral), {
+      physics: new StubPhysicsWorld(),
+      mountain: definition,
+    });
+    expect(simulation.state.run.status).toBe('RUNNING');
+    const away = { position: { x: 80, y: 60 + PLAYER_HALF_EXTENT, z: 60 }, yawDeg: 90 };
+    expect(simulation.warpTo(away)).toBe(true);
+    expect(simulation.state.run.status).toBe('ABORTED');
+    expect(simulation.state.player.position).toEqual(away.position);
+    expect(simulation.state.player.velocity).toEqual({ x: 0, y: 0, z: 0 });
+    expect(simulation.state.player.yaw).toBeCloseTo(Math.PI / 2);
+    expect(simulation.previousState.player.position).toEqual(away.position);
+    expect(simulation.mountainSystems!.runSystem.completed).toHaveLength(0);
+    simulation.step();
+    const p = simulation.state.player.position;
+    expect(Math.hypot(p.x - 80, p.z - 60)).toBeLessThan(1);
+
+    const boarding = (tick: number, state: Readonly<SimulationState>): InputSnapshot => {
+      const snap = neutral(tick);
+      if (state.transport.status === 'RIDING' && tick === 90) snap.interactPressed = true;
+      return snap;
+    };
+    const lift = runScenario(scenarioAt('spawn-lift-base', 200, boarding), {
+      physics: new StubPhysicsWorld(),
+      mountain: definition,
+    });
+    expect(lift.simulation.state.transport.status).not.toBe('RIDING');
+    const before = { ...lift.simulation.state.player.position };
+    expect(lift.simulation.warpTo(away)).toBe(false);
+    expect(lift.simulation.state.player.position).toEqual(before);
+  });
+
   it('mesma seed + mesmos inputs em montanha → estados idênticos (determinismo)', () => {
     const scripted = (tick: number): InputSnapshot => {
       const snap = neutral(tick);

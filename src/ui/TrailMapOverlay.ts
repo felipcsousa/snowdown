@@ -9,6 +9,8 @@ import { isTouchDevice } from '../render/quality';
 import { icon } from './icons';
 import { MenuNavigation } from './MenuNavigation';
 import { escapeHtml } from './escapeHtml';
+import { stampRow } from './notebookView';
+import type { StampStatus } from '../simulation/game/Notebook';
 
 export type LegendBadge = 'green' | 'blue' | 'red' | 'black' | 'orange';
 
@@ -23,10 +25,14 @@ export interface TrailMapLegend {
     avgDeg: number;
     best: string | null;
     medal: 'gold' | 'silver' | 'bronze' | null;
+    /** Notebook stamps of the piste (earned or not). */
+    stamps?: StampStatus[];
   }>;
   lifts: Array<{ name: string; lengthM: number; rideMin: number }>;
   score: number;
   flakes: string;
+  /** Title and stamp count ("Aprendiz · 4/20 carimbos"). */
+  notebook?: string;
 }
 
 export interface TrailMapSource {
@@ -158,6 +164,7 @@ export class TrailMapOverlay {
           <span class="tm-name">${escapeHtml(p.name)}</span>
           <span class="tm-meta">${p.lengthKm.toFixed(1)} km · ${Math.round(p.avgDeg)}°</span>
           <span class="tm-best">${p.best ? `${p.medal ? MEDAL[p.medal] + ' ' : ''}${p.best}` : 'Sem recorde'}</span>
+          ${p.stamps ? `<span class="tm-stamps">${stampRow(p.stamps)}</span>` : ''}
         </button>`,
       )
       .join('');
@@ -175,10 +182,19 @@ export class TrailMapOverlay {
       <div class="tm-sub">PINEPEAK MOUNTAIN RESORT</div>
       <div class="tm-section">Pistas · melhor tempo</div>
       ${rows}
-      <div class="tm-selection" aria-live="polite">${this.selected >= 0 && legend.pistes[this.selected] ? `<strong>${escapeHtml(legend.pistes[this.selected]!.name)}</strong><p>${escapeHtml(legend.pistes[this.selected]!.access ?? '')}</p><p>${escapeHtml(legend.pistes[this.selected]!.targets ?? '')}</p>` : 'Escolha uma pista para ver os alvos e o lift mais próximo.'}</div>
+      <div class="tm-selection" aria-live="polite">${
+        this.selected >= 0 && legend.pistes[this.selected]
+          ? `<strong>${escapeHtml(legend.pistes[this.selected]!.name)}</strong><p>${escapeHtml(legend.pistes[this.selected]!.access ?? '')}</p><p>${escapeHtml(legend.pistes[this.selected]!.targets ?? '')}</p>${(
+              legend.pistes[this.selected]!.stamps ?? []
+            )
+              .filter((stamp) => !stamp.earned)
+              .map((stamp) => `<p>${escapeHtml(`${stamp.label}: ${stamp.hint}`)}</p>`)
+              .join('')}`
+          : 'Escolha uma pista para ver os alvos e o lift mais próximo.'
+      }</div>
       <div class="tm-section">Teleféricos</div>
       ${lifts}
-      <div class="tm-foot">Pontos <strong>${legend.score.toLocaleString('en-US')}</strong> · ${icon('flake')} ${escapeHtml(legend.flakes.replace('❄ ', ''))}</div>
+      <div class="tm-foot">Pontos <strong>${legend.score.toLocaleString('en-US')}</strong> · ${icon('flake')} ${escapeHtml(legend.flakes.replace('❄ ', ''))}${legend.notebook ? ` · ${escapeHtml(legend.notebook)}` : ''}</div>
       <div class="tm-hint">M ou Esc para fechar</div>`;
     this.legendEl.querySelectorAll<HTMLButtonElement>('[data-piste]').forEach((button) =>
       button.addEventListener('click', () => {

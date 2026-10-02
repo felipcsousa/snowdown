@@ -90,6 +90,8 @@ export interface Stander {
   yaw: number;
   zone: NodeZone;
   role: StanderRole;
+  /** Fixed jacket (index into the crowd rig's materials); default: by place. */
+  jacket?: number;
 }
 
 /** Someone walking between stops with their board in hand, pausing at each. */
