@@ -4,6 +4,7 @@ import {
   liftById,
   liftLoadingPlan,
   liftStationFrame,
+  UNLOAD_CHUTE,
   liftUnloadPlan,
   stationToWorld,
   type XZ,
@@ -81,7 +82,11 @@ export function baseCafeCentre(liftId: string): XZ {
  *   terrace  talking in a loose group around the tables;
  *   watch    turned to the slope, a hand over the goggles, following riders down.
  */
-export type StanderRole = 'fire' | 'terrace' | 'watch';
+export type StanderRole = 'fire' | 'terrace' | 'watch' | 'teach' | 'guide';
+
+/** The resort's staff: characters of their own (assets/characters/staff.glb),
+ *  not the crowd's rider in another jacket. */
+export type StaffLook = 'lia' | 'teo' | 'bento' | 'guide';
 
 /** Someone standing in a node, board planted in the snow beside them. */
 export interface Stander {
@@ -92,6 +97,9 @@ export interface Stander {
   role: StanderRole;
   /** Fixed jacket (index into the crowd rig's materials); default: by place. */
   jacket?: number;
+  /** A member of staff: drawn as that character once its model has loaded
+   *  (until then, the crowd's rider in the fixed jacket). */
+  staff?: StaffLook;
 }
 
 /** Someone walking between stops with their board in hand, pausing at each. */
@@ -681,18 +689,6 @@ export function nodeTraffic(
 // riders: getting off at the top
 // ---------------------------------------------------------------------------
 
-/**
- * Off the chair and out of a top station, template frame (lift_station.py,
- * TOP variant): from the unloading point along the arriving lane, out between
- * the chute rails (the +X column at y = 1.8 is left out for it) to the exit.
- */
-export const UNLOAD_CHUTE: ReadonlyArray<readonly [number, number]> = [
-  [2.6, 7.7],
-  [3.0, 5.0],
-  [5.4, 3.7],
-  [10.0, 3.0],
-  [11.5, 3.0],
-];
 /** Riders stop to strap in this far past the exit, a little off the line (m). */
 const STRAP_AHEAD_M = 9;
 const STRAP_ASIDE_M = 3;

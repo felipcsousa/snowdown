@@ -36,7 +36,8 @@ está em [Férias em PinePeak](design/VACATION.md).
 
 ## Aulas
 
-Os instrutores, de jaqueta vermelha e com um marcador flutuante, esperam
+Os instrutores — personagens próprios, de uniforme vermelho e branco, rosto
+à mostra e um marcador flutuante — esperam
 logo acima dos portais: Lia na Lake Route (curvas ligadas, carve limpo,
 frenagem) e Teo na Village Descent (pop carregado, grab, pouso firme). Pare
 ao lado e aperte `F` (ou o botão de contexto no toque). Cada passo só é
@@ -45,8 +46,8 @@ erro observado. A aula continua enquanto você desce e sobe de lift;
 "Encerrar aula" fica no menu de pausa. Aulas concluídas ficam salvas no
 caderno e podem ser repetidas.
 
-Nara, na largada da Ridge Run, dá a aula avançada (carve em velocidade,
-curvas rápidas, giro de 360°). Na vila, ao lado do alojamento, o guia de
+Bento, na largada da Ridge Run, dá a aula avançada (carve em velocidade,
+curvas rápidas, giro de 360°). Na vila, ao lado do helicóptero estacionado no heliponto (lado leste da praça), o guia de
 heliski mostra o que falta para liberar a expedição: essa aula, uma medalha
 e uma linha limpa na Ridge Run. A liberação fica salva e vale uma jaqueta; a
 área de heliski em si ainda não existe.
@@ -75,8 +76,12 @@ Caderno de férias e no alojamento, que também mostra a previsão de amanhã.
 ## Modos e movimento
 
 **Simple** transforma direção e sugestões de borda/peso em uma intenção de
-controle assistida. **Pro** dá controle direto de heel/toe edge (`Q`/`E`) e
-peso longitudinal (`W`/`S`). Os dois modos usam a mesma física. O modo é
+controle assistida: a prancha nunca gira mais rápido do que a borda consegue
+levar o rider, então mais direção é sempre mais curva, em qualquer
+velocidade. O freio devolve a derrapagem (prancha atravessada). **Pro** dá
+controle direto de heel/toe edge (`Q`/`E`) e peso longitudinal (`W`/`S`),
+sem esse limite: inclinar (`A`/`D`) mais do que a borda aguenta derrapa. Os
+dois modos usam a mesma física. O modo é
 escolhido antes de iniciar e permanece fixo até reiniciar (`R`).
 
 `A`/`D` dirigem no chão e giram o corpo no ar; `Espaço` carrega o pop e soltar
@@ -116,13 +121,26 @@ efeitos visuais reforçam velocidade e aterrissagens.
 
 ## Teleféricos e apresentação
 
-Pare na zona de embarque e aperte `F`: o rider desliza até a linha de carga,
-senta numa ponta da cadeira e quem estava pronto na fila sobe ao lado. No topo
-ele se levanta e desliza pela rampa de saída. Durante a subida, `G` acelera o lift
+A zona de embarque fica ao lado do labirinto da fila, marcada por um
+losango flutuante: pare ali e aperte `F`. O rider sobe por fora da grade,
+entra no cercado pelo portão lateral, cruza até a linha de carga e senta
+numa ponta da cadeira; quem estava pronto na fila sobe ao lado. As grades
+externas da fila são sólidas. No topo ele se levanta e sai pelo corredor de
+desembarque. No Summit Express, segurar esquerda ou direita ao levantar
+escolhe a saída: Pine Traverse à esquerda, Ridge Run à direita, Summit Line
+em frente. Durante a subida, `G` acelera o lift
 e `H` pula até o topo. `T` alterna dia, fim de tarde e manhã até a próxima
 cadeira (a luz segue o dia de férias). `#low` reduz a qualidade visual;
 `#golden` e `#morning` fixam a luz e desligam o relógio de luz. Opções de
 diagnóstico ficam em [desenvolvimento e assets](DEVELOPMENT.md).
+
+## Quedas
+
+A queda depende de como o rider vinha: devagar, ele senta atrás da prancha
+(borda de trás) ou vai aos joelhos (borda da frente); em velocidade média
+bate na neve e gira deslizando; acima de uns 55 km/h capota por cima da
+prancha, e duas vezes acima de uns 80 km/h. Depois se levanta em 1,2 s e
+volta a andar.
 
 ## Outros riders
 

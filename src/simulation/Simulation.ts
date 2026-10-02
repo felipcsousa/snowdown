@@ -495,6 +495,7 @@ export class Simulation {
     interactPressed: false,
     liftSpeedToggle: false,
     liftSkipToTop: false,
+    steer: 0,
   };
 
   private liftCommand(): LiftInput {
@@ -502,6 +503,7 @@ export class Simulation {
     c.interactPressed = this.tickDiscrete.interact;
     c.liftSpeedToggle = this.tickDiscrete.liftSpeed;
     c.liftSkipToTop = this.tickDiscrete.liftSkip;
+    c.steer = this.currentInput.moveRight;
     return c;
   }
 

@@ -129,6 +129,29 @@ export interface LiftDefinition {
    * and unloads at its end, on the side AWAY from the return rope.
    */
   returnSide?: 1 | -1;
+  /**
+   * Other ways off the top: holding left / right while getting off the chair
+   * releases the rider facing that way instead of the exit spawn's heading.
+   */
+  exitChoices?: { left?: LiftExitChoice; right?: LiftExitChoice };
+  /**
+   * The way in and the way out, as points on the ground (XZ): from the
+   * boarding zone to the loading point, and from the unloading point to the
+   * exit spawn. The rider is carried along them — through the station's own
+   * gates and chute — instead of straight across whatever stands between.
+   */
+  boardingVia?: Array<{ x: number; z: number }>;
+  unloadVia?: Array<{ x: number; z: number }>;
+}
+
+export interface LiftExitChoice {
+  /** Where the rider is released, and the heading (deg, 0 = −Z, + = right). */
+  position: Vec3;
+  yawDeg: number;
+  /** Points passed (XZ) between the exit spawn's own way out and this one. */
+  via?: Array<{ x: number; z: number }>;
+  /** Where it leads, for the HUD ("Ridge Run"). */
+  label: string;
 }
 
 export type RegionKind = 'run-start' | 'run-finish' | 'lift-boarding';

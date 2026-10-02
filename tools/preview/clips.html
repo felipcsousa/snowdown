@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <title>PinePeak — clipes do rider</title>
+    <style>
+      body {
+        margin: 0;
+        background: #1b2a33;
+        font: 14px system-ui;
+        color: #e8f0f3;
+      }
+      header {
+        padding: 10px 14px;
+      }
+      select,
+      button {
+        font: inherit;
+        padding: 4px 8px;
+      }
+      #sheet {
+        display: block;
+        width: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      Clipe
+      <select id="clip"></select>
+      · vista
+      <select id="view">
+        <option value="front">frente</option>
+        <option value="side">lado</option>
+        <option value="back">costas</option>
+      </select>
+    </header>
+    <canvas id="sheet"></canvas>
+    <script type="module" src="./clips.ts"></script>
+  </body>
+</html>

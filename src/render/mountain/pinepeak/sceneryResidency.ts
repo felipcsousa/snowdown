@@ -39,6 +39,9 @@ export class SceneryResidency {
     private readonly graceSec = 5,
     private readonly buildsPerUpdate = 2,
     private readonly frustumMargin = 0,
+    /** Chunks this close are hidden while off screen but never evicted: the
+     *  camera can swing back onto them within a frame. */
+    private readonly keepWithin = 0,
   ) {
     this.entries = chunks.map((chunk) => ({ chunk, visual: null, lastNeeded: -Infinity }));
     this.snapshot = {
@@ -73,7 +76,7 @@ export class SceneryResidency {
         } else wanted.push({ entry, distance });
       } else if (entry.visual) {
         entry.visual.root.visible = false;
-        if (now - entry.lastNeeded >= this.graceSec) {
+        if (distance >= this.keepWithin && now - entry.lastNeeded >= this.graceSec) {
           entry.visual.root.removeFromParent();
           entry.visual.dispose();
           entry.visual = null;
@@ -82,9 +85,14 @@ export class SceneryResidency {
       }
     }
     wanted.sort((a, b) => a.distance - b.distance);
+    // After a jump (a warp to a start, the top of a lift) a whole
+    // neighbourhood is missing at once: catch up faster than the trickle
+    // that normal riding needs.
+    const budget =
+      wanted.length > this.buildsPerUpdate * 4 ? this.buildsPerUpdate * 3 : this.buildsPerUpdate;
     let built = 0;
     for (const { entry } of wanted) {
-      if (built >= this.buildsPerUpdate) break;
+      if (built >= budget) break;
       const visual = entry.chunk.create();
       if (!visual) continue;
       entry.visual = visual;

@@ -83,8 +83,60 @@ export class SnowboardPhysicsSystem {
       edgeAuthority *
       (1 + this.tuning.tailAuthorityBonus * tailness) *
       (grounded ? 1 : this.tuning.airSteerFactor);
-    const yawRate =
+    const stickYawRate =
       controls.steerYaw * this.tuning.yawRateMax * authority * stabilityDamp * control;
+
+    // --- 2b. what the edge can carry: the carve rate ---
+    // Turn rate (rad/s) the edge's grip pays for right now (last tick's
+    // slip): the yardstick of the assist's yaw limit.
+    const nosiness = Math.max(0, -controls.frontBackWeight);
+    const pressure01 = Math.min(
+      1,
+      Math.max(controls.pressure01, player.board.edgePressure) +
+        this.tuning.nosePressureBonus * nosiness,
+    );
+    // Surface roughness (P8) is feel-only: it bleeds grip, never launches.
+    const roughGrip = 1 - player.surfaceRoughness * this.tuning.roughGripLoss;
+    const gripScale =
+      (1 - this.tuning.brakeGripRelease * controls.brake01) * // brake breaks traction earlier (skid tool)
+      roughGrip *
+      control;
+    const carveRate = grounded
+      ? (availableLateralGrip(
+          {
+            edgeAngleDeg: edgeMagnitude,
+            slipAngleDeg: player.board.slipAngleDeg,
+            speed: Math.hypot(velocity.x, velocity.z),
+            pressure01,
+          },
+          this.tuning,
+        ) *
+          gripScale *
+          this.tuning.assistGripShare) /
+        Math.max(speed, this.tuning.assistLimitFromMs)
+      : 0;
+
+    let yawRate = stickYawRate;
+
+    // Grip-limited yaw (Simple assist): the board is not turned faster than
+    // the edge can bring the rider round, plus the little it takes to hold
+    // a hint of slide — so more stick is always more turn, at any speed.
+    // Fades in with speed (a slow board pivots) and out with the brake.
+    if (grounded && controls.yawGripLimit01 > 0 && yawRate !== 0) {
+      // Slip is travel − board: positive `lead` = the board already ahead of
+      // the travel in the direction it is being turned.
+      const lead = -Math.sign(yawRate) * player.board.slipAngleDeg;
+      const open =
+        (Math.max(0, this.tuning.assistSlipTargetDeg - lead) *
+          Math.PI *
+          this.tuning.assistSlipGain) /
+        180;
+      const limited = Math.sign(yawRate) * Math.min(Math.abs(yawRate), carveRate + open);
+      const weight =
+        controls.yawGripLimit01 *
+        smoothstep01(speed, this.tuning.assistLimitFromMs, this.tuning.assistLimitFullMs);
+      yawRate += (limited - yawRate) * weight;
+    }
     player.yaw += yawRate * dtSec;
 
     // --- 3. board frame from yaw + surface ---
@@ -115,23 +167,13 @@ export class SnowboardPhysicsSystem {
 
     // --- 6. grip budget: how much velocity rotation the edge can pay for ---
     const gN = normalLoad(normal.y);
-    // Nose weight bites a bit more; pressure commitment adds to edge load.
-    const nosiness = Math.max(0, -controls.frontBackWeight);
-    const pressure01 = Math.min(
-      1,
-      Math.max(controls.pressure01, player.board.edgePressure) +
-        this.tuning.nosePressureBonus * nosiness,
-    );
-    // Surface roughness (P8) is feel-only: it bleeds grip, never launches.
-    const roughGrip = 1 - player.surfaceRoughness * this.tuning.roughGripLoss;
+    // Nose weight bites a bit more; pressure commitment adds to edge load
+    // (pressure01 and the brake/roughness scale come from step 2b).
     const aMax = grounded
       ? availableLateralGrip(
           { edgeAngleDeg: edgeMagnitude, slipAngleDeg, speed: horizontalSpeed, pressure01 },
           this.tuning,
-        ) *
-        (1 - this.tuning.brakeGripRelease * controls.brake01) * // brake breaks traction earlier (skid tool)
-        roughGrip *
-        control
+        ) * gripScale
       : 0;
 
     const deltaYaw = yawRate * dtSec;

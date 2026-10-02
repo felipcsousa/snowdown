@@ -1,5 +1,7 @@
 import {
   placeGuide,
+  placeHelipad,
+  type Helipad,
   placeInstructors,
   placeLodgeDoor,
   type InstructorSpot,
@@ -19,11 +21,12 @@ import { bakePinePeakTerrain, type PinePeakTerrain, type PisteProfile } from './
 import {
   ANCHORS,
   LIFTS,
-  LOADING_GATE,
   PISTES,
   VILLAGE,
-  liftLoadingPlan,
+  liftPriorityLane,
+  liftUnloadVia,
   liftUnloadPlan,
+  type LiftExitChoiceLayout,
   type LiftLayout,
   type XZ,
 } from './pinepeakLayout';
@@ -82,6 +85,8 @@ export interface PinePeakMountain {
   lodgeDoor: Vec3;
   /** Where the heliski guide stands. */
   guide: Vec3;
+  /** Where the heliski helicopter is parked (next to the guide). */
+  helipad: Helipad;
 }
 
 function yawToward(from: XZ, to: XZ): number {
@@ -93,6 +98,26 @@ function sampleAt(profile: PisteProfile, s: number): PisteProfile['samples'][num
   const samples = profile.samples;
   for (const p of samples) if (p.s >= s) return p;
   return samples[samples.length - 1]!;
+}
+
+/** The lift's side exits, on the snow: release pose and where it leads. */
+function exitChoices(
+  layout: LiftLayout,
+  heightAt: (x: number, z: number) => number,
+): LiftDefinition['exitChoices'] {
+  const choices = layout.exit.choices;
+  if (!choices) return undefined;
+  const choice = (c: LiftExitChoiceLayout | undefined) => {
+    const name = PISTES.find((p) => p.id === c?.pisteId)?.name;
+    if (!c || !name) return undefined;
+    return {
+      position: { x: c.release.x, y: heightAt(c.release.x, c.release.z) + 1.1, z: c.release.z },
+      yawDeg: yawToward(c.release, c.toward),
+      via: c.via,
+      label: name,
+    };
+  };
+  return { left: choice(choices.left), right: choice(choices.right) };
 }
 
 /** Cable polyline over the terrain: towers every ~110 m, chord clearance. */
@@ -289,18 +314,14 @@ export function buildPinePeakMountain(
     });
     const boardingId = `board-${layout.id}`;
     const bottom = path[0]!;
-    const load = liftLoadingPlan(layout);
+    // The rider boards from the side gate's zone, beside the queue maze —
+    // never from inside the lane, which meant riding through the queue.
+    const lane = liftPriorityLane(layout);
     regions.push({
       id: boardingId,
       kind: 'lift-boarding',
-      position: { x: load.gate.x, y: heightAt(load.gate.x, load.gate.z), z: load.gate.z },
-      radius: Math.hypot(LOADING_GATE.length, LOADING_GATE.width) / 2,
-      box: {
-        dirX: load.along.x,
-        dirZ: load.along.z,
-        halfLength: LOADING_GATE.length / 2,
-        halfWidth: LOADING_GATE.width / 2,
-      },
+      position: { x: lane.zone.x, y: heightAt(lane.zone.x, lane.zone.z), z: lane.zone.z },
+      radius: lane.radius,
     });
     const top = path[path.length - 1]!;
     lifts.push({
@@ -315,6 +336,9 @@ export function buildPinePeakMountain(
       exitSpawnId: exitId,
       seatDropM: SEAT_DROP_M,
       returnSide: layout.returnSide,
+      exitChoices: exitChoices(layout, heightAt),
+      boardingVia: lane.via,
+      unloadVia: liftUnloadVia(layout),
     });
   }
 
@@ -328,6 +352,7 @@ export function buildPinePeakMountain(
     instructors: placeInstructors(terrain),
     lodgeDoor: placeLodgeDoor(terrain),
     guide: placeGuide(terrain),
+    helipad: placeHelipad(terrain),
     nets: placeSafetyNets(terrain),
     definition: {
       id: 'pinepeak',

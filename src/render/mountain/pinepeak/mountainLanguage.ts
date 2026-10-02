@@ -298,20 +298,9 @@ export function placeMountainLanguage(mountain: PinePeakMountain): PropPlacement
       const hx = f.p.x - f.dirX * 3 - f.nx * (side + 1);
       const hz = f.p.z - f.dirZ * 3 - f.nz * (side + 1);
       out.push({ kind: 'timingHut', x: hx, z: hz, yaw: yaw + Math.PI / 2 });
-      // Corral: two short barrier runs funnel into the gate.
-      for (const sgn of [-1, 1]) {
-        for (let k = 0; k < 3; k++) {
-          const along = -4 - k * 3.1;
-          out.push({
-            kind: 'barrier',
-            x: f.p.x + f.dirX * along + f.nx * sgn * 6,
-            z: f.p.z + f.dirZ * along + f.nz * sgn * 6,
-            // Banner faces into the lane.
-            yaw: Math.atan2(f.dirX, f.dirZ) + (Math.PI / 2) * sgn,
-            face: { kind: 'barrier' },
-          });
-        }
-      }
+      // No corral: the gate is a landmark, not a chute (the run starts
+      // anywhere across the piste). Solid barriers funnelling into it caught
+      // riders coming across from the lift.
     }
     // Trail markers: alternating edges, numbered, facing uphill.
     let side = 1;

@@ -319,7 +319,10 @@ describe('graybox: surface follow na montanha real (P8, Rapier — stub não ace
           state.player.velocity.y,
           state.player.velocity.z,
         );
-        snap.brake = speed > 16 ? 0.5 : 0; // descida controlada, não reto a fundo
+        // Descida controlada, não reto a fundo. The assist no longer over-rotates
+        // the board, so the bot's turns stopped scrubbing speed by accident:
+        // it holds the same ~16 m/s envelope with the brake itself.
+        snap.brake = speed > 15.5 ? 0.7 : 0;
         return snap;
       };
       const result = runScenario(

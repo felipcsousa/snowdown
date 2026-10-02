@@ -39,7 +39,8 @@ const RIDER_LOOPS = [
   'fall_toe',
   'recover',
   'recover_toe',
-  'shake',
+  'fall_sit',
+  'recover_sit',
 ] as const;
 export const RIDER_CLIPS: readonly string[] = RIDER_LOOPS;
 
@@ -89,6 +90,7 @@ interface RiderPose {
   grab?: boolean;
   fallT?: number;
   fallToe?: boolean;
+  fallSit?: boolean;
   fallLie?: number;
 }
 
@@ -339,13 +341,13 @@ export function buildRiders(
         figure.scrub('skate', pose.push);
         return 9;
       case 'fall': {
-        // Down in the snow, up again, the snow shaken off: clip times follow
-        // the fall's own clock.
+        // Down in the snow and up again: clip times follow the fall's own
+        // clock. Which fall it is — pitched forward, sat down, slammed back —
+        // was settled when the rider went down.
         const { stage: part, progress } = fallStage(pose.fallT ?? 0, pose.fallLie ?? 1);
-        const clip =
-          part === 'shake'
-            ? 'shake'
-            : `${part === 'recover' ? 'recover' : 'fall'}${pose.fallToe ? '_toe' : ''}`;
+        const clip = `${part === 'recover' ? 'recover' : 'fall'}${
+          pose.fallToe ? '_toe' : pose.fallSit ? '_sit' : ''
+        }`;
         figure.aim(clip, 1);
         figure.scrub(clip, progress);
         return part === 'fall' ? 16 : 7;

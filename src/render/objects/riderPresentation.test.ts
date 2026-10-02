@@ -156,11 +156,57 @@ describe('RiderPresentation — feedback scalars', () => {
     expect(frame.feedback.trailBrake).toBe(0);
   });
 
-  it('shake puffs fire only inside the RECOVERING shake window', () => {
+  it('a body sliding on the snow throws it up; a rider getting up does not', () => {
     const pres = new RiderPresentation();
-    const at = (sec: number) => riding(6, { condition: 'RECOVERING', conditionSec: sec });
-    expect(pres.frame(at(0.5), at(0.5), false, INPUT, DT).feedback.shakePuffs).toBe(false);
-    expect(pres.frame(at(1.6), at(1.6), false, INPUT, DT).feedback.shakePuffs).toBe(true);
-    expect(pres.frame(at(3.5), at(3.5), false, INPUT, DT).feedback.shakePuffs).toBe(false);
+    const down = riding(10, { condition: 'FALLEN', conditionSec: 0.2 });
+    expect(pres.frame(down, down, false, INPUT, DT).feedback.tumblePuffs).toBe(1);
+    const stopped = riding(0, { condition: 'FALLEN', conditionSec: 0.8 });
+    expect(pres.frame(stopped, stopped, false, INPUT, DT).feedback.tumblePuffs).toBe(0);
+    const up = riding(0, { condition: 'RECOVERING', conditionSec: 0.5 });
+    expect(pres.frame(up, up, false, INPUT, DT).feedback.tumblePuffs).toBe(0);
+  });
+
+  it('the fall is styled once, from how the rider was riding when they went down', () => {
+    const fallFrom = (speed: number, edgeAngleDeg: number, sec: number) => {
+      const pres = new RiderPresentation();
+      const before = riding(speed);
+      before.board.edgeAngleDeg = edgeAngleDeg;
+      const down = riding(speed * 0.5, { condition: 'FALLEN', conditionSec: 0 });
+      pres.frame(before, down, false, INPUT, DT);
+      const later = riding(1, { condition: 'FALLEN', conditionSec: sec });
+      return pres.frame(later, later, false, INPUT, DT);
+    };
+    // Slow, heel side: sat down, no tumble, no spin.
+    const slow = fallFrom(4, -20, 0.5);
+    expect(slow.anim).toMatchObject({ fallSide: 'heel', fallKind: 'sit' });
+    expect(slow.rot.fallRollRad).toBe(0);
+    expect(slow.rot.fallSpinRad).toBe(0);
+    // Mid speed: slammed, spinning on the snow, not over the board.
+    const mid = fallFrom(11, -20, 0.5);
+    expect(mid.anim).toMatchObject({ fallSide: 'heel', fallKind: 'slam' });
+    expect(mid.rot.fallRollRad).toBe(0);
+    expect(Math.abs(mid.rot.fallSpinRad)).toBeGreaterThan(0.5);
+    // Fast: over the board — forward on the toe side, backward on the heel.
+    const toe = fallFrom(18, 25, 0.5);
+    const heel = fallFrom(18, -25, 0.5);
+    expect(toe.anim.fallSide).toBe('toe');
+    expect(toe.rot.fallRollRad).toBeGreaterThan(Math.PI);
+    expect(heel.rot.fallRollRad).toBeCloseTo(-toe.rot.fallRollRad, 6);
+    // Very fast: twice over, and upright again by the time the slide ends.
+    expect(fallFrom(26, 25, 0.9).rot.fallRollRad).toBeCloseTo(4 * Math.PI, 6);
+  });
+
+  it('whatever spin is left is turned back as the rider gets up', () => {
+    const pres = new RiderPresentation();
+    const before = riding(11);
+    before.board.edgeAngleDeg = -20;
+    pres.frame(before, riding(5, { condition: 'FALLEN', conditionSec: 0 }), false, INPUT, DT);
+    const at = (sec: number) => riding(0, { condition: 'RECOVERING', conditionSec: sec });
+    const start = Math.abs(pres.frame(at(0), at(0), false, INPUT, DT).rot.fallSpinRad);
+    const mid = Math.abs(pres.frame(at(0.25), at(0.25), false, INPUT, DT).rot.fallSpinRad);
+    expect(start).toBeGreaterThan(0.5);
+    expect(mid).toBeLessThan(start);
+    expect(pres.frame(at(0.6), at(0.6), false, INPUT, DT).rot.fallSpinRad).toBe(0);
+    expect(pres.frame(riding(6), riding(6), false, INPUT, DT).rot.fallSpinRad).toBe(0);
   });
 });

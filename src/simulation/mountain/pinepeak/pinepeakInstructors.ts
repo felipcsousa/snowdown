@@ -38,10 +38,36 @@ export function placeLodgeDoor(terrain: PinePeakTerrain): Vec3 {
   return { x, y: terrain.heightAt(x, z), z };
 }
 
-/** The heliski guide: on the plaza, a few steps from the lodge's door. */
+/** Where the heliski helicopter is parked. */
+export interface Helipad {
+  /** Centre of the pad (under the rotor mast), on the snow. */
+  position: Vec3;
+  /** Heading of the nose (rad about +Y, 0 = +Z). */
+  yaw: number;
+}
+
+/** Radius of the painted pad (m). */
+export const HELIPAD_RADIUS_M = 8;
+/** The parked helicopter as a solid box (m), and how far behind the mast its
+ *  middle lies (the cabin is short, the tail long). */
+export const HELICOPTER_BOX = { width: 3.0, depth: 10.6, height: 3.4, behindM: 1.7 } as const;
+
+/**
+ * The helipad: the open east side of the plaza, 58 m from its centre — clear
+ * of the chalets, the terraces and every way down to the lifts. The nose
+ * points back at the plaza, a little off the line to it.
+ */
+export function placeHelipad(terrain: PinePeakTerrain): Helipad {
+  const x = VILLAGE.x + 58;
+  const z = VILLAGE.z - 2;
+  return { position: { x, y: terrain.heightAt(x, z), z }, yaw: -Math.PI / 2 + 0.45 };
+}
+
+/** The heliski guide: at the edge of the helipad, on the plaza's side of it. */
 export function placeGuide(terrain: PinePeakTerrain): Vec3 {
-  const x = VILLAGE.x + 11;
-  const z = VILLAGE.z - 42;
+  const pad = placeHelipad(terrain).position;
+  const x = pad.x - HELIPAD_RADIUS_M - 1.5;
+  const z = pad.z + 3;
   return { x, y: terrain.heightAt(x, z), z };
 }
 

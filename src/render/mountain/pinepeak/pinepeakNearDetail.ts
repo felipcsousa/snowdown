@@ -195,10 +195,13 @@ export function addNearDetailColliders(
 
 export function buildNearDetail(
   placements: readonly (readonly NearDetailProp[])[],
+  /** The library's young conifer (kept by the library); else the procedural one. */
+  sapling?: THREE.BufferGeometry,
 ): NearDetailVisuals {
   const group = new THREE.Group();
   group.name = 'pinepeak-near-detail';
-  const geos = [saplingGeometry(), moundGeometry(), rockGeometry()];
+  const owned = [...(sapling ? [] : [saplingGeometry()]), moundGeometry(), rockGeometry()];
+  const geos = sapling ? [sapling, ...owned] : owned;
   const material = new THREE.MeshStandardMaterial({
     vertexColors: true,
     flatShading: true,
@@ -239,7 +242,7 @@ export function buildNearDetail(
     touch: (events) => foliage.touch(events),
     update: (time) => foliage.update(time),
     dispose() {
-      for (const g of geos) g.dispose();
+      for (const g of owned) g.dispose();
       material.dispose();
       for (const m of meshes) m.dispose();
       group.removeFromParent();

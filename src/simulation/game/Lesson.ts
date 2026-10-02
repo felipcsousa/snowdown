@@ -95,7 +95,7 @@ export const LESSONS: readonly LessonDefinition[] = [
   {
     id: 'avancado',
     name: 'Linha de expedição',
-    instructor: 'Nara',
+    instructor: 'Bento',
     where: 'largada da Ridge Run',
     steps: [
       {

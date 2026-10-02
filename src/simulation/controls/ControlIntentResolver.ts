@@ -1,6 +1,7 @@
 import { clamp01 } from '../state/InputSnapshot';
 import {
   ASSIST_LIMITS,
+  assistEdgeHold,
   resolveControls,
   type AssistSettings,
   type ControlMode,
@@ -41,7 +42,7 @@ export class ControlIntentResolver {
     const resolved = resolveControls(intent, { mode, assist });
 
     if (mode === 'simple' && assist.autoPressure) {
-      const demand = Math.abs(intent.steering) * (intent.brake > 0.5 ? 0 : 1);
+      const demand = Math.abs(intent.steering) * assistEdgeHold(intent.brake);
       const target =
         demand > 0.05
           ? Math.min(

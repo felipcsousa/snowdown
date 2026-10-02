@@ -72,7 +72,13 @@ export interface PisteLayout {
   /** Anchor the piste starts / ends on (pins the groomed profile height). */
   from: AnchorId;
   to: AnchorId;
-  /** Medal targets (s): gold / silver / bronze. */
+  /**
+   * Medal targets (s): gold / silver / bronze, from the two autopilots of
+   * tools/pinepeak/flow.ts (rerun it after any change to a piste or to the
+   * board): bronze = the cautious bot + 8% (a clean run with one mistake),
+   * silver = halfway between the two bots, gold = the fast bot (RIDE_FAST=1,
+   * tucked, 1.5× cruise) − 3%.
+   */
   medals: [number, number, number];
 }
 
@@ -84,7 +90,7 @@ export const PISTES: PisteLayout[] = [
     width: 46,
     from: 'summit',
     to: 'village',
-    medals: [66, 78, 98],
+    medals: [68, 81, 100],
     points: [
       { x: -6, z: 845 },
       { x: -24, z: 812 },
@@ -110,7 +116,7 @@ export const PISTES: PisteLayout[] = [
     width: 50,
     from: 'summit',
     to: 'pine-base',
-    medals: [76, 88, 108],
+    medals: [75, 89, 109],
     points: [
       { x: -16, z: 855 },
       { x: -66, z: 832 },
@@ -134,7 +140,7 @@ export const PISTES: PisteLayout[] = [
     width: 38,
     from: 'summit',
     to: 'ridge-base',
-    medals: [58, 70, 90],
+    medals: [58, 70, 87],
     points: [
       { x: 19, z: 848 },
       { x: 44, z: 822 },
@@ -158,7 +164,7 @@ export const PISTES: PisteLayout[] = [
     width: 42,
     from: 'pine-base',
     to: 'village',
-    medals: [63, 72, 90],
+    medals: [52, 62, 76],
     points: [
       px(372, 582),
       px(420, 612),
@@ -177,7 +183,7 @@ export const PISTES: PisteLayout[] = [
     width: 44,
     from: 'ridge-base',
     to: 'village',
-    medals: [56, 66, 86],
+    medals: [54, 67, 83],
     points: [
       px(1118, 568),
       px(1102, 612),
@@ -190,6 +196,14 @@ export const PISTES: PisteLayout[] = [
     ],
   },
 ];
+
+export interface LiftExitChoiceLayout {
+  pisteId: string;
+  /** Points passed between the chute's mouth and the release point. */
+  via?: XZ[];
+  release: XZ;
+  toward: XZ;
+}
 
 export interface LiftLayout {
   id: string;
@@ -208,7 +222,13 @@ export interface LiftLayout {
   returnSide: ReturnSide;
   /** Where the unload ramp leads (the cat-track); the exit itself is derived
    *  from the top station (liftUnloadPlan). */
-  exit: { toward: XZ };
+  exit: {
+    toward: XZ;
+    /** Pistes a rider may pick while getting off, by the side they lie on:
+     *  where they are released (clear of the station and of any rise in the
+     *  way) and the point they are sent toward. */
+    choices?: { left?: LiftExitChoiceLayout; right?: LiftExitChoiceLayout };
+  };
   speedMs: number;
 }
 
@@ -228,7 +248,29 @@ export const LIFTS: LiftLayout[] = [
     topStation: { x: 8, z: 848 },
     returnSide: -1,
     // Released beside the plaza lip: every summit piste is downhill from here.
-    exit: { toward: { x: -22, z: 812 } },
+    // Straight ahead is the Summit Line; the other two summit pistes open to
+    // either side and are picked by leaning that way while getting off.
+    exit: {
+      toward: { x: -22, z: 812 },
+      choices: {
+        // West: the Pine Traverse leaves from the plaza itself, a metre
+        // above the chute (below it, the Summit Line's roll-off is a trough
+        // with a bank to climb). Released on the plaza, along the piste's
+        // own first metres: over its crest and down.
+        left: { pisteId: 'pine-traverse', release: { x: -8, z: 854 }, toward: { x: -30, z: 847 } },
+        // East: south of the station, then under the line to the Ridge Run.
+        // Out past the chute's rail and the operator's hut first.
+        right: {
+          pisteId: 'ridge-run',
+          via: [
+            { x: -2.5, z: 848.8 },
+            { x: -1.9, z: 841.8 },
+          ],
+          release: { x: 5, z: 837 },
+          toward: { x: 45, z: 826 },
+        },
+      },
+    },
     // P17: real detachable-quad line speed (was 12 — chairs read as rockets);
     // G (4×) and H (skip) stay for players who want to be up faster.
     speedMs: 6,
@@ -317,6 +359,23 @@ export function stationToWorld(f: StationFrame, bx: number, by: number): XZ {
   return { x: f.origin.x + f.ax.x * bx + f.ay.x * by, z: f.origin.z + f.ax.z * bx + f.ay.z * by };
 }
 
+/** The player's way into a lift's base station, in world XZ. */
+export function liftPriorityLane(lift: LiftLayout): { zone: XZ; radius: number; via: XZ[] } {
+  const frame = liftStationFrame(lift, false);
+  return {
+    zone: stationToWorld(frame, PRIORITY_LANE.zone[0], PRIORITY_LANE.zone[1]),
+    radius: PRIORITY_LANE.radiusM,
+    via: PRIORITY_LANE.via.map(([bx, by]) => stationToWorld(frame, bx, by)),
+  };
+}
+
+/** The way from a lift's unloading point out through its chute (world XZ),
+ *  short of the exit itself. */
+export function liftUnloadVia(lift: LiftLayout): XZ[] {
+  const frame = liftStationFrame(lift, true);
+  return UNLOAD_CHUTE.slice(1, -1).map(([bx, by]) => stationToWorld(frame, bx, by));
+}
+
 /** World XZ → template frame (x across, y toward the line). */
 export function worldToStation(f: StationFrame, x: number, z: number): { x: number; y: number } {
   const dx = x - f.origin.x;
@@ -394,6 +453,41 @@ export const LOADING_GATE = { length: 4, width: 3 } as const;
 export const UNLOAD_RAMP_START_OUT_M = 7.4;
 export const UNLOAD_EXIT_OUT_M = 8.9;
 export const UNLOAD_CHUTE_ALONG_M = 4.7;
+
+/**
+ * The rider's way into a base station, template frame (x across, +y toward
+ * the line; tools/blender/lift_station.py): the queue maze is the crowd's —
+ * the player takes the side gate. They stop in `zone`, beside the maze's
+ * outer wall, and are carried up the outside of it, through the gate in the
+ * pen's fence, across the pen and onto the loading carpet.
+ */
+export const PRIORITY_LANE = {
+  zone: [-12.4, -3.2],
+  radiusM: 2.1,
+  /** Where the gate stands in the pen's outer fence (x of the fence, y span). */
+  gate: { x: -10.2, y0: 4.0, y1: 5.6 },
+  via: [
+    [-11.1, -3.0],
+    [-11.1, 4.6],
+    [-10.2, 4.8],
+    [-7.6, 5.1],
+    [-5.3, 7.0],
+    [-3.7, 7.5],
+  ],
+} as const;
+
+/**
+ * Off the chair and out of a top station, template frame (lift_station.py,
+ * TOP variant): from the unloading point along the arriving lane, out between
+ * the chute rails (the +X column at y = 1.8 is left out for it) to the exit.
+ */
+export const UNLOAD_CHUTE: ReadonlyArray<readonly [number, number]> = [
+  [2.6, 7.7],
+  [3.0, 5.0],
+  [5.4, 3.7],
+  [10.0, 3.0],
+  [11.5, 3.0],
+];
 
 export interface LiftLoadingPlan {
   /** Loading point of the up rope (the cable's lower end). */

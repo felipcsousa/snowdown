@@ -38,7 +38,7 @@ export interface GameHudModel {
   /** Action the touch context button performs for `prompt`, if any. */
   promptAction: HudTouchAction | null;
   /** Chairlift ride progress (0..1) or null. */
-  lift: { name: string; progress: number } | null;
+  lift: { name: string; progress: number; exits: string } | null;
 }
 
 const MEDAL_ICON: Record<MedalTarget['medal'], string> = {
@@ -203,7 +203,9 @@ export class GameHud {
 
     if (model.lift) {
       this.liftBar.style.display = 'flex';
-      this.liftName.textContent = model.lift.name;
+      this.liftName.textContent = model.lift.exits
+        ? `${model.lift.name} · ${model.lift.exits}`
+        : model.lift.name;
       this.liftFill.style.width = `${Math.round(model.lift.progress * 100)}%`;
     } else {
       this.liftBar.style.display = 'none';

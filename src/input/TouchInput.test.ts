@@ -15,6 +15,21 @@ describe('TouchInput', () => {
     expect(back.moveForward).toBe(0);
   });
 
+  it('steering is finer around the centre, full at full travel, and symmetric', () => {
+    const touch = new TouchInput(() => 0);
+    touch.setSpeed(20);
+    const steer = (x: number): number => {
+      touch.setStick(x, 0);
+      return touch.sample().moveRight;
+    };
+    expect(steer(0)).toBe(0);
+    expect(steer(1)).toBe(1);
+    expect(steer(0.5)).toBeCloseTo(0.5 ** 1.5, 6);
+    expect(steer(0.5)).toBeLessThan(0.5);
+    expect(steer(-0.5)).toBeCloseTo(-steer(0.5), 6);
+    for (let x = 0.1; x <= 1; x += 0.1) expect(steer(x)).toBeGreaterThan(steer(x - 0.1));
+  });
+
   it('pushing forward on a slow board skates in short taps', () => {
     let now = 0;
     const touch = new TouchInput(() => now);

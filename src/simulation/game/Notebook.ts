@@ -310,7 +310,7 @@ export class Notebook {
    */
   heliskiRequirements(): Array<{ label: string; done: boolean }> {
     return [
-      { label: 'Aula "Linha de expedição" com Nara', done: this.lessonDone(ADVANCED_LESSON_ID) },
+      { label: 'Aula "Linha de expedição" com Bento', done: this.lessonDone(ADVANCED_LESSON_ID) },
       { label: 'Medalha na Ridge Run', done: this.earned.has(stampId(HELISKI_PISTE_ID, 'medal')) },
       {
         label: 'Linha limpa na Ridge Run',

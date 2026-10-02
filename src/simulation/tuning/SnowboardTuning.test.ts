@@ -102,7 +102,12 @@ describe('SnowboardTuning — constantes relocadas dos sistemas (ADR-012)', () =
     expect(DEFAULT_TUNING.nosePressureBonus).toBeCloseTo(0.08, 6);
     expect(DEFAULT_TUNING.brakeGripRelease).toBeCloseTo(0.45, 6);
     expect(DEFAULT_TUNING.tailScrubBonus).toBeCloseTo(0.25, 6);
-    expect(DEFAULT_TUNING.slipScrubSaturationFactor).toBeCloseTo(2, 6);
+    // Scrub saturates soon after the edge lets go (no dead band between).
+    expect(DEFAULT_TUNING.slipScrubSaturationFactor).toBeCloseTo(1.25, 6);
+    // A released edge holds at least what sliding snow gives (μ·g).
+    expect(DEFAULT_TUNING.slipRemainder * DEFAULT_TUNING.baseLateralGrip).toBeGreaterThanOrEqual(
+      DEFAULT_TUNING.surface.kineticFriction * 9.81,
+    );
   });
 
   it('janelas de buffer de pop/skate (tempo de simulação)', () => {

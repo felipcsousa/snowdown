@@ -264,13 +264,15 @@ const START_KICK_M = 50;
  * per piste at FLOW_FLOOR_OF_MEAN × its mean grade so both pads stay pinned.
  */
 const FLOW_GRADE_DEG: Record<PisteDifficulty, number> = {
-  green: 4,
+  // A green is gentle, not slow: at 4° a board tops out near 28 km/h and the
+  // run became a crawl. ~6.5° cruises at 40 km/h (55 in a tuck).
+  green: 7,
   orange: 4.5,
   blue: 5,
   red: 6,
   black: 6,
 };
-const FLOW_FLOOR_OF_MEAN = 0.75;
+const FLOW_FLOOR_OF_MEAN = 0.85;
 /** Steepest groomed pitch per difficulty (deg) — the challenge ladder. */
 const MAX_GRADE_DEG: Record<PisteDifficulty, number> = {
   green: 15,

@@ -180,7 +180,7 @@ export const AMBIENT_SPOTS: readonly AmbientSpot[] = [
   s('pine-top', 'toboggan', -505.5, 633, 2.4),
   s('ridge-top', 'toboggan', 391, 658, 0.3),
   // --- Easter egg: an igloo in a clearing off the Lake Route.
-  s('igloo', 'igloo', -726, -448, 0.8),
+  s('igloo', 'igloo', -732, -452, 0.8),
   // --- Foxes on open snow at the tree line, 14 m off a piste edge with a clear
   // line of sight from it (tests/pinepeakAmbientProps asserts the distances).
   s('fox', 'fox', 593.2, -4.1, 2.0),

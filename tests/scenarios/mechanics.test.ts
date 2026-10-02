@@ -17,16 +17,18 @@ import {
   type TelemetrySample,
 } from '../../src/simulation/telemetry/TelemetryRecorder';
 import type { WorldSetup } from '../../src/simulation/Simulation';
+import { SIMPLE_ASSIST, type AssistSettings } from '../../src/simulation/controls/ControlTypes';
 
 async function runWithRapier(
   definition: ScenarioDefinition,
   tuning?: SnowboardTuning,
+  assist?: AssistSettings,
 ): Promise<TelemetryRecorder> {
   const physics = new RapierPhysicsAdapter(GRAVITY);
   await physics.init();
   try {
     const recorder = new TelemetryRecorder({ scenario: definition.name, seed: definition.seed });
-    await runScenario(definition, { physics, recorder, tuning });
+    await runScenario(definition, { physics, recorder, tuning, assist });
     return recorder;
   } finally {
     physics.dispose();
@@ -118,8 +120,11 @@ describe('Mecânica — straight / carve / skid / J-turn', () => {
       worldSetup: flatWithSpeed(12),
       input: constantInput({ moveRight: 0.3 }),
     };
-    const packed = await runWithRapier(definition);
-    const ice = await runWithRapier(definition, { ...DEFAULT_TUNING, surface: SURFACES.ice });
+    // The board model itself, without the assist's grip-limited yaw: asked
+    // to turn the same, ice cannot pay for it.
+    const raw = { ...SIMPLE_ASSIST, gripLimitedYaw: false };
+    const packed = await runWithRapier(definition, undefined, raw);
+    const ice = await runWithRapier(definition, { ...DEFAULT_TUNING, surface: SURFACES.ice }, raw);
 
     const p = packed.getSamples().slice(120);
     const i = ice.getSamples().slice(120);
@@ -132,6 +137,30 @@ describe('Mecânica — straight / carve / skid / J-turn', () => {
     const speedLossIce = 12 - i[i.length - 1]!.speed;
     const speedLossPacked = 12 - p[p.length - 1]!.speed;
     expect(speedLossIce).toBeGreaterThan(speedLossPacked + 0.5);
+  }, 60000);
+
+  it('assist: on ice the same stick turns less instead of skidding', async () => {
+    const definition: ScenarioDefinition = {
+      name: 'assist-grip-loss',
+      seed: 12,
+      ticks: 180,
+      worldSetup: flatWithSpeed(16),
+      input: constantInput({ moveRight: 1 }),
+    };
+    const packed = (await runWithRapier(definition)).getSamples();
+    const ice = (
+      await runWithRapier(definition, { ...DEFAULT_TUNING, surface: SURFACES.ice })
+    ).getSamples();
+    for (const samples of [packed, ice]) {
+      // Full stick at speed: the board never runs away from the travel.
+      expect(Math.max(...samples.map((s) => Math.abs(s.slipAngle)))).toBeLessThan(10);
+      expect(avg(samples.slice(60).map((s) => s.skidRatio))).toBeLessThan(0.2);
+    }
+    const turned = (samples: readonly TelemetrySample[]): number =>
+      samples[samples.length - 1]!.boardHeading;
+    expect(turned(packed)).toBeGreaterThan(60);
+    expect(turned(ice)).toBeGreaterThan(15);
+    expect(turned(ice)).toBeLessThan(turned(packed) * 0.7);
   }, 60000);
 
   it('skid: brake + steering = derrapada controlada com desaceleração forte', async () => {

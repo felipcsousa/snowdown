@@ -3,7 +3,8 @@ import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
 import type { WorldFocus } from '../../Renderer';
 import { BOARDS, BOARD_SCALE } from './crowdBoards';
 import { ANIMATE_RADIUS_M, JACKETS, type Figure, type Stage } from './crowdFigure';
-import { IDLE_CLIPS, inSight, nextIdle, regard, type IdleClip } from './crowdIdle';
+import { IDLE_CLIPS, idlesOf, inSight, nextIdle, regard, type IdleClip } from './crowdIdle';
+import type { StaffRig } from './crowdStaff';
 import { CrowdTrack, type TrackSample } from './crowdTrack';
 import type { Stander, Stroller } from './pinepeakNodes';
 import { PROP_SCALE } from './pinepeakScale';
@@ -17,6 +18,8 @@ export interface Walkers {
   update(dt: number, focus: WorldFocus): void;
   /** A trick was landed at (x, z): whoever stands near may cheer. */
   cheer(x: number, z: number, size: number): void;
+  /** The staff's own models arrived: whoever is staff changes into theirs. */
+  setStaff(staff: StaffRig): void;
 }
 
 /** Clips the figures of each kind play. */
@@ -50,6 +53,7 @@ const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 
 interface StanderView {
   figure: Figure;
+  slot: number;
   spec: Stander;
   idle: IdleClip;
   /** Seconds left of the current idle. */
@@ -89,7 +93,11 @@ export function buildWalkers(
   const standers: StanderView[] = standerSpecs.map((spec, i) => {
     const h = hash01(Math.round(spec.x * 10), Math.round(spec.z * 10), 97);
     const slot = stage.slot();
-    const figure = rig.figure(IDLE_CLIPS, spec.jacket ?? Math.floor(h * JACKETS.length), slot);
+    const figure = rig.figure(
+      idlesOf(spec.role),
+      spec.jacket ?? Math.floor(h * JACKETS.length),
+      slot,
+    );
     group.add(figure.root);
     const y = groundY(spec.x, spec.z);
     figure.root.position.set(spec.x, y, spec.z);
@@ -105,7 +113,7 @@ export function buildWalkers(
     q.setFromEuler(new THREE.Euler(0, spec.yaw + 0.3 * side, Math.PI / 2 - 0.12 * side, 'YXZ'));
     boards.place(slot, m.compose(v2.set(spec.x, y, spec.z).add(off), q, BOARD_SCALE));
     boards.colour(slot, Math.floor(hash01(i, 7, 101) * BOARDS.length));
-    return { figure, spec, idle: first.clip, left: first.holdSec * hash01(i, 17, 97) };
+    return { figure, slot, spec, idle: first.clip, left: first.holdSec * hash01(i, 17, 97) };
   });
 
   const strollers: StrollerView[] = strollerSpecs.map((spec, i) => {
@@ -147,8 +155,11 @@ export function buildWalkers(
       view.idle = next.clip;
       view.left = next.holdSec;
     }
+    // A wave or a cheer is layered over a plain stance: over a hand already
+    // on a hip or at the goggles it would bend the arm twice.
+    const gesturing = figure.gesturing;
     figure.rest();
-    figure.aim(view.idle, 1);
+    figure.aim(gesturing ? 'stand' : view.idle, 1);
     const { x: px, z: pz } = focus.position;
     if (
       sinceWave > WAVE_EVERY_SEC &&
@@ -157,10 +168,10 @@ export function buildWalkers(
       Math.hypot(px - spec.x, pz - spec.z) < WAVE_RADIUS_M &&
       inSight(spec.x, spec.z, spec.yaw, px, pz)
     ) {
-      figure.gesture('wave', 0.2);
+      figure.gesture('wave', 0.35);
       sinceWave = 0;
     }
-    figure.animate(dt, stage.frame, 2.2, regard(spec.x, spec.z, spec.yaw, px, pz));
+    figure.animate(dt, stage.frame, gesturing ? 7 : 2.2, regard(spec.x, spec.z, spec.yaw, px, pz));
   }
 
   /** Moves a stroller toward their next stop; they pause at each. */
@@ -226,6 +237,20 @@ export function buildWalkers(
     cheer(x, z, size) {
       for (const { figure, spec } of standers)
         figure.applaud(size, Math.hypot(spec.x - x, spec.z - z), rng);
+    },
+    setStaff(staff) {
+      for (const view of standers) {
+        const look = view.spec.staff;
+        if (!look || !staff.has(look)) continue;
+        const next = staff.figure(idlesOf(view.spec.role), look, view.slot);
+        next.root.position.copy(view.figure.root.position);
+        next.root.quaternion.copy(view.figure.root.quaternion);
+        next.snapTo(view.idle);
+        view.figure.root.removeFromParent();
+        view.figure.dispose();
+        group.add(next.root);
+        view.figure = next;
+      }
     },
   };
 }

@@ -106,6 +106,8 @@ export interface TrafficRider {
   fallT: number;
   /** Caught the toe edge (pitched forward) rather than sat back. */
   fallToe: boolean;
+  /** Went down slowly on the heel side: sat down behind the board. */
+  fallSit: boolean;
   /** How long this rider stays down before getting up (s). */
   fallLie: number;
   /** Seconds into a hop (−1: on the snow) and how long it lasts. */
@@ -229,24 +231,23 @@ const TRICK_RATE = [0, 1 / 34, 1 / 13];
 const TRICK_FAIL = [1, 0.3, 0.07];
 const DEFAULT_MIX: readonly [number, number, number] = [0.25, 0.5, 0.25];
 
-/** Going down (s), getting up (s), shaking the snow off (s): the clip lengths. */
+/** Going down (s) and getting up (s): the clip lengths. */
 export const FALL_SEC = 0.7;
 export const RECOVER_SEC = 1.2;
-export const SHAKE_SEC = 1.2;
+/** A heel-side fall slower than this is sat down rather than slammed (m/s). */
+const SIT_FALL_BELOW_MS = 7;
 
 /**
  * Where a fall is `t` seconds in, for a rider who lies `lie` seconds: which
- * clip plays and how far through it (0..1). Past the shake it is over.
+ * clip plays and how far through it (0..1). Once up, it is over.
  */
 export function fallStage(
   t: number,
   lie: number,
-): { stage: 'fall' | 'recover' | 'shake' | 'done'; progress: number } {
+): { stage: 'fall' | 'recover' | 'done'; progress: number } {
   if (t < FALL_SEC + lie) return { stage: 'fall', progress: Math.min(1, t / FALL_SEC) };
   const up = t - FALL_SEC - lie;
   if (up < RECOVER_SEC) return { stage: 'recover', progress: up / RECOVER_SEC };
-  if (up < RECOVER_SEC + SHAKE_SEC)
-    return { stage: 'shake', progress: (up - RECOVER_SEC) / SHAKE_SEC };
   return { stage: 'done', progress: 1 };
 }
 
@@ -356,6 +357,7 @@ export class LiftTraffic {
         calm: 0,
         fallT: -1,
         fallToe: false,
+        fallSit: false,
         fallLie: 1.5,
         airT: -1,
         airDur: 0.7,
@@ -639,6 +641,7 @@ export class LiftTraffic {
     r.fallT = 0;
     r.airT = -1;
     r.fallToe = this.rng.next() < 0.45;
+    r.fallSit = !r.fallToe && r.speed < SIT_FALL_BELOW_MS;
     // Beginners take a moment before they try again.
     r.fallLie = r.skill === 0 ? this.rng.range(1.2, 3.2) : this.rng.range(0.4, 1.2);
   }
@@ -646,7 +649,7 @@ export class LiftTraffic {
   private advance(r: Rider, dt: number, stop: number, limit: number, canGlide: boolean): void {
     const room = r.toGo - stop;
     if (r.fallT >= 0) {
-      // Down: slides to a stop, gets up, shakes it off, drops back in.
+      // Down: slides to a stop, gets up, drops back in.
       r.fallT += dt;
       r.speed = Math.max(0, r.speed - 7 * dt);
       r.toGo -= Math.min(r.speed * dt, Math.max(0, room));

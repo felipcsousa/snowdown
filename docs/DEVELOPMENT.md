@@ -27,19 +27,26 @@ GLBs distribuídos estão em `public/assets/characters/` e
 e `assets/pinepeak/`. O checkout já traz os GLBs, então Blender não é
 necessário para rodar o jogo.
 
-| Asset                                 | Fonte e gerador                                                                                                                      |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Rider animado                         | `assets/characters/explorer_rigged.blend` → `tools/blender/animate_rider.py`                                                         |
-| Rider de fallback (poses e rígido)    | `public/assets/characters/snowboarder-poses.glb` e `snowboarder.glb`; `assets/characters/snowboarder_poses.blend`; sem script        |
-| Prancha e bindings                    | `tools/blender/build_snowboard.py` → `assets/characters/snowboard.blend` e `public/assets/characters/snowboard.glb`                  |
-| Pinheiros, lifts e racks              | `tools/blender/build_pinepeak_library.py` → `assets/pinepeak/pinepeak_library.blend` e `public/assets/pinepeak/pinepeak-library.glb` |
-| Placas, pórticos e mobiliário do park | `tools/blender/build_park_library.py` → `assets/pinepeak/park_library.blend` e `public/assets/pinepeak/park-library.glb`             |
+| Asset                                 | Fonte e gerador                                                                                                                                          |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rider animado                         | `assets/characters/explorer_rigged.blend` → `tools/blender/animate_rider.py`                                                                             |
+| Instrutores e guia (equipe)           | `assets/characters/staff/*.glb` (malhas geradas por IA) → `tools/blender/build_staff.py` → `public/assets/characters/staff.glb`                          |
+| Rider do jogador                      | `assets/characters/rider_hero.glb` (malha gerada por IA, 4 vistas) → `tools/blender/build_staff.py` → `public/assets/characters/rider-hero.glb`          |
+| Helicóptero do heliski                | `assets/pinepeak/helicopter/helicopter_source.glb` (malha gerada por IA) → `tools/blender/build_helicopter.py` → `public/assets/pinepeak/helicopter.glb` |
+| Pinheiros da floresta                 | `assets/pinepeak/pines/*.glb` (malhas geradas por IA) → `tools/blender/build_pines.py` → `public/assets/pinepeak/pines.glb`                              |
+| Rider de fallback (poses e rígido)    | `public/assets/characters/snowboarder-poses.glb` e `snowboarder.glb`; `assets/characters/snowboarder_poses.blend`; sem script                            |
+| Prancha e bindings                    | `tools/blender/build_snowboard.py` → `assets/characters/snowboard.blend` e `public/assets/characters/snowboard.glb`                                      |
+| Pinheiros, lifts e racks              | `tools/blender/build_pinepeak_library.py` → `assets/pinepeak/pinepeak_library.blend` e `public/assets/pinepeak/pinepeak-library.glb`                     |
+| Placas, pórticos e mobiliário do park | `tools/blender/build_park_library.py` → `assets/pinepeak/park_library.blend` e `public/assets/pinepeak/park-library.glb`                                 |
 
 Para reconstruir os GLBs, execute na raiz do repositório com Blender
 disponível no `PATH`:
 
 ```bash
 blender -b assets/characters/explorer_rigged.blend -P tools/blender/animate_rider.py
+blender -b assets/characters/explorer_rigged.blend -P tools/blender/build_staff.py
+blender -b --factory-startup -P tools/blender/build_helicopter.py
+blender -b --factory-startup -P tools/blender/build_pines.py
 blender -b --factory-startup -P tools/blender/build_snowboard.py
 blender -b -P tools/blender/build_pinepeak_library.py
 blender -b -P tools/blender/build_park_library.py
@@ -50,6 +57,73 @@ rígida; se todas falharem, usa um avatar primitivo. A biblioteca de park é
 opcional e tem visual procedural como fallback. Terreno e cenário são
 assados em um Web Worker enquanto o menu aparece, com fallback na thread
 principal.
+
+## Revisar clipes do rider
+
+Com `npm run dev`, `/tools/preview/clips.html?clip=wave&view=front` mostra um
+clipe de `explorer-rigged.glb` em seis quadros (vistas `front`, `side`,
+`back`). `?fall=18,25` mostra uma queda inteira como o jogo a toca: velocidade
+em m/s e ângulo de borda (positivo = borda da frente). `&who=lia` (ou `teo`,
+`bento`, `guide`) toca o clipe num personagem da equipe.
+
+## LOD e carregamento
+
+- **Pinheiros:** dois (pinheiro e abeto carregado de neve; o abeto domina
+  conforme a altitude sobe), gerados no estilo do rider e levados a ~980
+  triângulos com a cor da textura passada para as faces — o mesmo custo dos
+  que substituíram, sem textura. Cada um tem as próprias versões de
+  distância, feitas do mesmo modelo: completa até 45 m (20 m no celular),
+  leve (380) até 180 m (80 m), torno do perfil da árvore (95) até 650 m
+  (380 m) e um impostor comum (9) além disso; a muda da beira da pista (55)
+  sai do mesmo perfil. Blocos de 150 m; toda troca é dissolvida
+  (`forestDissolve`), inclusive completa ↔ leve, que compartilham os buffers
+  de instância e dividem a mesma máscara. Detalhe perto da câmera fica
+  residente mesmo fora da tela. `pines.glb` (0,3 MB) baixa em paralelo com a
+  biblioteca, ainda no menu; sem ele valem os pinheiros da biblioteca.
+- **Personagens:** a multidão usa a malha simplificada além de 26 m; a equipe,
+  além de 55 m (32 m no celular). O rider do jogador nunca simplifica.
+- **Helicóptero:** some além de 900 m (350 m no celular) e só projeta sombra
+  até 160 m.
+- **Ordem de carga:** rider da multidão e rider do jogador em paralelo; depois
+  a prancha; por último, equipe e helicóptero em paralelo. Cada um tem
+  fallback se falhar.
+- **Texturas no celular:** `capTextureSize` reduz os mapas de cor na carga
+  (jogador, equipe e helicóptero a 1024 px; multidão a 2048 px).
+
+## Rider do jogador
+
+O jogador veste `rider-hero.glb` (~25 mil triângulos): a mesma identidade do
+rider antigo, com mais definição, feito pelo mesmo processo da equipe. Foi
+gerado a partir de quatro vistas (frente, esquerda, costas, direita, nessa
+ordem — com duas, o serviço toma a segunda por lateral e funde dois corpos em
+cruz), para que a mochila, que a câmera vê o tempo todo, seja modelada e não
+inventada. `explorer-rigged.glb` continua sendo o corpo da multidão e a fonte
+de todos os clipes; se o `rider-hero.glb` não carregar, o jogador volta a ele.
+A troca de jaqueta reconhece o vermelho da textura: o nível de vermelho de
+cada uma (`RIDER_JACKET_RED`, `HERO_JACKET_RED`) é impresso pelo
+`build_staff.py`.
+
+## Helicóptero
+
+`build_helicopter.py` põe a malha gerada em escala (9,5 m), nariz para a
+frente, esquis no chão e origem sob o mastro, e separa o rotor principal
+(`HELI_ROTOR`) do corpo (`HELI_BODY`) para o jogo girá-lo. A malha vem em
+ilhas soltas: o rotor é tudo o que está acima do mastro e não é vermelho (a
+ponta da deriva da cauda também fica lá em cima). Fica estacionado no
+heliponto da vila, com caixa de colisão; o guia espera ao lado.
+
+## Personagens da equipe
+
+Lia, Teo, Bento e o guia de heliski têm modelo próprio (~23 mil triângulos e
+textura de 2048 px cada, mais que o dobro do rider): quem o jogador procura
+tem mais detalhe que a multidão. Cada um nasce de uma arte gerada a partir do
+render do rider em T-pose e convertida em malha (Tripo, via Higgsfield);
+`build_staff.py` vira a malha para a frente do rider, ajusta à envergadura
+dele, copia os pesos de pele superfície a superfície e prende tudo acima da
+gola ao osso da cabeça. Por compartilharem o esqueleto, usam os clipes do
+`explorer-rigged.glb` — o `staff.glb` não tem animação. Ele carrega por
+último; até lá (ou se falhar) a equipe aparece como rider de jaqueta
+vermelha.
 
 ## Inspecionar terreno e desempenho
 

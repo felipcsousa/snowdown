@@ -6,6 +6,12 @@ import {
   retrySpawnId,
 } from '../src/simulation/mountain/pinepeak/pinepeakMountain';
 import { bakePinePeakTerrain } from '../src/simulation/mountain/pinepeak/pinepeakTerrain';
+import {
+  HELICOPTER_BOX,
+  HELIPAD_RADIUS_M,
+} from '../src/simulation/mountain/pinepeak/pinepeakInstructors';
+import { placePinePeakScenery } from '../src/render/mountain/pinepeak/pinepeakWorld';
+import { ambientKeepOuts } from '../src/render/mountain/pinepeak/pinepeakAmbientProps';
 
 /**
  * The instructors stand where a lesson can start: beside their piste's top,
@@ -50,5 +56,44 @@ describe('PinePeak instructors', () => {
     }
     // Far enough apart that standing at one never offers the other.
     expect(Math.hypot(lodgeDoor.x - guide.x, lodgeDoor.z - guide.z)).toBeGreaterThan(8 + 2);
+  });
+
+  it('the helicopter is parked on open, flat plaza with the guide beside it', () => {
+    const { helipad, guide, terrain } = mountain;
+    const { x, z } = helipad.position;
+    const scenery = placePinePeakScenery(mountain);
+    const reach = HELIPAD_RADIUS_M + 2;
+    for (const b of scenery.buildings) {
+      const clear = Math.hypot(b.x - x, b.z - z) - Math.hypot(b.width, b.depth) / 2;
+      expect(clear).toBeGreaterThan(reach);
+    }
+    for (const prop of ambientKeepOuts()) {
+      expect(Math.hypot(prop.x - x, prop.z - z) - prop.radius).toBeGreaterThan(HELIPAD_RADIUS_M);
+    }
+    for (const lift of definition.lifts) {
+      for (const p of lift.path) expect(Math.hypot(p.x - x, p.z - z)).toBeGreaterThan(40);
+    }
+    // Flat under the skids, and never on groomed snow.
+    const { grid } = terrain;
+    for (let a = 0; a < 12; a++) {
+      const px = x + Math.cos((a * Math.PI) / 6) * reach;
+      const pz = z + Math.sin((a * Math.PI) / 6) * reach;
+      expect(Math.abs(terrain.heightAt(px, pz) - helipad.position.y)).toBeLessThan(0.2);
+      const c = Math.round((px - grid.originX) / grid.cellSize);
+      const r = Math.round((pz - grid.originZ) / grid.cellSize);
+      expect(grid.groomed[r * grid.cols + c]).toBe(0);
+    }
+    // The guide waits at the pad's edge, outside the machine's own box.
+    const d = Math.hypot(guide.x - x, guide.z - z);
+    expect(d).toBeGreaterThan(HELIPAD_RADIUS_M);
+    expect(d).toBeLessThan(HELIPAD_RADIUS_M + 6);
+    const fx = Math.sin(helipad.yaw);
+    const fz = Math.cos(helipad.yaw);
+    const along = (guide.x - x) * fx + (guide.z - z) * fz + HELICOPTER_BOX.behindM * 1.2;
+    const across = (guide.x - x) * fz - (guide.z - z) * fx;
+    const inside =
+      Math.abs(along) < HELICOPTER_BOX.depth * 0.6 + 1 &&
+      Math.abs(across) < HELICOPTER_BOX.width * 0.6 + 1;
+    expect(inside).toBe(false);
   });
 });

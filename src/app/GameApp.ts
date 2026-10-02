@@ -6,7 +6,8 @@ import { InputManager } from '../input/InputManager';
 import { KeyboardInput } from '../input/KeyboardInput';
 import { TouchInput } from '../input/TouchInput';
 import { TouchControls } from '../ui/TouchControls';
-import { isTouchDevice } from '../render/quality';
+import { isMobileTier, isTouchDevice } from '../render/quality';
+import { capTextureSize } from '../render/textureBudget';
 import { RapierPhysicsAdapter } from '../physics/RapierPhysicsAdapter';
 import { Renderer } from '../render/Renderer';
 import { RideAudio } from '../audio/RideAudio';
@@ -66,7 +67,11 @@ import {
   ambientPropsManifest,
   pinepeakLibraryManifest,
   parkLibraryManifest,
+  pinesManifest,
+  helicopterManifest,
+  heroRiderManifest,
   snowboardManifest,
+  staffManifest,
   type AssetEntry,
 } from '../assets/AssetManifest';
 import {
@@ -76,6 +81,33 @@ import {
 import { extractParkLibrary } from '../render/mountain/pinepeak/parkLibrary';
 import { characterAssetManager, loadCharacterByPriority } from '../assets/characterFallback';
 import { createSingleFlightLoader } from '../assets/singleFlight';
+
+/** Colour-map budgets on the phone tier (px on the longer side): the files
+ *  ship 2048–4096 px, which is tens of megabytes of GPU memory apiece. */
+const HERO_TEXTURE_PX = 1024;
+const STAFF_TEXTURE_PX = 1024;
+const PROP_TEXTURE_PX = 1024;
+const CROWD_TEXTURE_PX = 2048;
+
+/** One optional GLB: null (after `onFail`) when it does not load. */
+async function optional(
+  manifest: readonly AssetEntry[],
+  id: string,
+  phoneTexturePx: number,
+  /** What the game falls back on, for the console. */
+  fallback: string,
+): Promise<ThreeGroup | null> {
+  try {
+    const assets = new AssetManager(manifest);
+    await assets.loadAll();
+    const model = assets.get(id) as ThreeGroup;
+    if (isMobileTier()) capTextureSize(model, phoneTexturePx);
+    return model;
+  } catch (error) {
+    console.warn(`GameApp: ${id} não carregou; ${fallback}`, error);
+    return null;
+  }
+}
 
 /** Boarding zones of ALL lifts (HUD prompt); empty when absent. */
 function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[] {
@@ -247,7 +279,7 @@ export class GameApp {
     async (): Promise<PinePeakLibrary> => {
       // The main library and the two optional GLBs are independent fetches:
       // load them in parallel (each optional one falls back on its own).
-      const [group, park, ambient] = await Promise.all([
+      const [group, park, ambient, pines] = await Promise.all([
         (async () => {
           const assets = new AssetManager(pinepeakLibraryManifest);
           await assets.loadAll();
@@ -265,8 +297,14 @@ export class GameApp {
           (loaded) => loaded,
           'GameApp: props de ambiente indisponíveis; sem decoração extra',
         ),
+        optionalLibrary(
+          pinesManifest,
+          'pines',
+          (loaded) => loaded,
+          'GameApp: pinheiros novos indisponíveis; pinheiros da biblioteca mantidos',
+        ),
       ]);
-      return extractPinePeakLibrary(group, park, ambient);
+      return extractPinePeakLibrary(group, park, ambient, pines);
     },
   );
   private readonly onRestartKey = (e: KeyboardEvent): void => {
@@ -556,9 +594,19 @@ export class GameApp {
     // must not race the attach (nowhere to attach → nothing to do).
     const renderer = this.renderer;
     if (!renderer) return;
+    // The player wears the hero mesh when it loads; the rigged rider stays
+    // the crowd's body and lends the hero its clips (same skeleton). The two
+    // download side by side: the avatar appears once, already as the hero.
+    const heroLoad = optional(
+      heroRiderManifest,
+      'character-hero',
+      HERO_TEXTURE_PX,
+      'rider padrão mantido',
+    );
     const attach = await loadCharacterByPriority(characterAssetManager());
     if (attach) {
-      renderer.setCharacterModel(attach.model, attach);
+      if (isMobileTier()) capTextureSize(attach.model, CROWD_TEXTURE_PX);
+      renderer.setCharacterModel(attach.model, attach, attach.skinned ? await heroLoad : null);
     }
     // The Blender board swaps in after the rider (procedural board until then).
     try {
@@ -571,6 +619,21 @@ export class GameApp {
     } catch (error) {
       console.warn('GameApp: prancha Blender não carregou; prancha procedural mantida', error);
     }
+    // The staff and the helicopter come last, side by side: until they land
+    // (or if they fail) the instructors stand as riders in ski-school red and
+    // the helipad is empty.
+    if (!attach?.skinned) return;
+    const [staff, helicopter] = await Promise.all([
+      optional(
+        staffManifest,
+        'character-staff',
+        STAFF_TEXTURE_PX,
+        'instrutores genéricos mantidos',
+      ),
+      optional(helicopterManifest, 'helicopter', PROP_TEXTURE_PX, 'heliponto fica vazio'),
+    ]);
+    if (staff) renderer.setStaffModel(staff);
+    if (helicopter) renderer.setHelicopterModel(helicopter);
   }
 
   private mountTouch(touch: TouchInput): void {

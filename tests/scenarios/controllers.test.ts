@@ -26,6 +26,7 @@ function resolved(partial: Partial<ResolvedControls>): ResolvedControls {
     popScale: 1,
     skate: false,
     stabilization: 0,
+    yawGripLimit01: 0,
     ...partial,
   };
 }

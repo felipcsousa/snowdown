@@ -308,14 +308,14 @@ describe('LiftTraffic', () => {
     expect(tricks[2]).toBeGreaterThan(3);
   });
 
-  it('a fall runs down, up and shake before the rider carries on', () => {
+  it('a fall runs down and up before the rider carries on', () => {
     expect(fallStage(0.35, 2)).toEqual({ stage: 'fall', progress: 0.5 });
     const up = fallStage(0.7 + 2 + 0.6, 2);
     expect(fallStage(2, 2).stage).toBe('fall');
     expect(up.stage).toBe('recover');
     expect(up.progress).toBeCloseTo(0.5);
-    expect(fallStage(0.7 + 2 + 1.2 + 0.6, 2).stage).toBe('shake');
-    expect(fallStage(0.7 + 2 + 2.5, 2).stage).toBe('done');
+    expect(fallStage(0.7 + 2 + 1.19, 2).stage).toBe('recover');
+    expect(fallStage(0.7 + 2 + 1.2, 2).stage).toBe('done');
   });
 
   it('steers round the player instead of riding through them', () => {

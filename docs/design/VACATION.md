@@ -105,7 +105,7 @@ heliski, sempre com prancha padrão nas provas.
    ligado ao clima (recorde, manobras, linha limpa, fora de pista), com
    janela em cadeiras. Faltam: seguir um rider, trilha de flocos temporária
    e marcação do evento no mapa.
-5. **Feito em parte.** Aula avançada com Nara na Ridge Run, guia na vila com
+5. **Feito em parte.** Aula avançada com Bento na Ridge Run, guia na vila com
    a lista de requisitos e liberação salva no perfil (vale uma jaqueta).
    **Falta a área de heliski e a expedição**: exigem decidir onde ela fica
    (maciço novo ou faces não usadas da PinePeak) e autorar terreno.

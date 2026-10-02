@@ -137,5 +137,12 @@ function liftProgress(ctx: GameHudContext): GameHudModel['lift'] {
   if (state.transport.status !== 'ON_LIFT' || state.transport.rideProgress === null) return null;
   const lift = definition.lifts.find((l) => l.id === state.transport.liftId);
   if (!lift) return null;
-  return { name: lift.name, progress: state.transport.rideProgress };
+  const { left, right } = lift.exitChoices ?? {};
+  const sides = [left ? `◀ ${left.label}` : '', right ? `${right.label} ▶` : ''].filter(Boolean);
+  return {
+    name: lift.name,
+    progress: state.transport.rideProgress,
+    // Side exits: lean that way while getting off the chair.
+    exits: sides.length > 0 ? `Ao descer, incline: ${sides.join(' · ')}` : '',
+  };
 }

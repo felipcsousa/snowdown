@@ -6,8 +6,8 @@ import {
 import { buildPinePeakMountain } from '../src/simulation/mountain/pinepeak/pinepeakMountain';
 import {
   LIFTS,
-  LOADING_GATE,
-  liftLoadingPlan,
+  PRIORITY_LANE,
+  stationToWorld,
   liftStationFrame,
   liftUnloadPlan,
   UNLOAD_MIN_OUTWARD,
@@ -111,35 +111,54 @@ function makeSystem(def = mountain().definition, at = { x: 0, y: 0, z: 0 }) {
 
 const PRESS: LiftInput = { interactPressed: true, liftSpeedToggle: false, liftSkipToTop: false };
 
-describe('PinePeak boarding gate', () => {
-  it('the gate is a ~3 × 4 m box on the up lane just before the loading point', () => {
+/** Stops in the lift's boarding zone and rides the hold out to the chair,
+ *  returning every position on the way (station template frame). */
+function boardFromZone(def: ReturnType<typeof mountain>['definition'], liftIndex: number) {
+  const lift = def.lifts[liftIndex]!;
+  const layout = LIFTS.find((l) => l.id === lift.id)!;
+  const zone = regionById(def, lift.boardingRegionId)!;
+  const frame = liftStationFrame(layout, false);
+  const { system } = makeSystem(def);
+  const player = testPlayerState({
+    position: { x: zone.position.x, y: lift.path[0]!.y - 1.8, z: zone.position.z },
+    velocity: { x: 0, y: 0, z: 0 },
+    grounded: true,
+  });
+  system.update(0, FIXED_DT, player, PRESS);
+  const trail = [worldToStation(frame, player.position.x, player.position.z)];
+  let tick = 1;
+  while (system.transport.status === 'LIFT_BOARDING' && tick < 600) {
+    system.update(tick++, FIXED_DT, player, { ...PRESS, interactPressed: false });
+    trail.push(worldToStation(frame, player.position.x, player.position.z));
+  }
+  return { system, player, lift, layout, trail, ticks: tick };
+}
+
+describe('PinePeak boarding', () => {
+  it('the boarding zone is a small disc beside the queue maze, outside its fence', () => {
     const def = mountain().definition;
     for (const lift of def.lifts) {
       const layout = LIFTS.find((l) => l.id === lift.id)!;
       const region = regionById(def, lift.boardingRegionId)!;
-      expect(region.box, lift.id).toBeDefined();
-      expect(region.box!.halfLength * 2).toBeCloseTo(LOADING_GATE.length, 9);
-      expect(region.box!.halfWidth * 2).toBeCloseTo(LOADING_GATE.width, 9);
-      // Ends exactly at the loading point, on the lane.
-      const load = liftLoadingPlan(layout);
-      const back = {
-        x: region.position.x + region.box!.dirX * region.box!.halfLength,
-        z: region.position.z + region.box!.dirZ * region.box!.halfLength,
-      };
-      expect(back.x).toBeCloseTo(load.load.x, 6);
-      expect(back.z).toBeCloseTo(load.load.z, 6);
+      expect(region.box, lift.id).toBeUndefined();
+      expect(region.radius).toBe(PRIORITY_LANE.radiusM);
+      const local = worldToStation(
+        liftStationFrame(layout, false),
+        region.position.x,
+        region.position.z,
+      );
+      expect(local.x).toBeCloseTo(PRIORITY_LANE.zone[0], 6);
+      expect(local.y).toBeCloseTo(PRIORITY_LANE.zone[1], 6);
+      // Wholly outside the maze's outer wall (x = −10.2), on the queue side.
+      expect(local.x + region.radius).toBeLessThan(-10.2);
     }
   });
 
-  it('boards only inside the gate — not at the top, the return lane or a few metres off', () => {
+  it('boards only from the zone — not in the lane, the maze, a few metres off or at the top', () => {
     const def = mountain().definition;
     for (const lift of def.lifts) {
       const layout = LIFTS.find((l) => l.id === lift.id)!;
-      const load = liftLoadingPlan(layout);
-      const at = (along: number, out: number) => ({
-        x: load.load.x + load.along.x * along + load.out.x * out,
-        z: load.load.z + load.along.z * along + load.out.z * out,
-      });
+      const frame = liftStationFrame(layout, false);
       const tryBoard = (p: { x: number; z: number }): boolean => {
         const { system } = makeSystem(def);
         const player = testPlayerState({
@@ -150,48 +169,50 @@ describe('PinePeak boarding gate', () => {
         system.update(0, FIXED_DT, player, PRESS);
         return system.transport.status === 'LIFT_BOARDING';
       };
-      // Inside: the middle and the corners of the gate.
-      expect(tryBoard(at(-2, 0)), `${lift.id} gate centre`).toBe(true);
-      expect(tryBoard(at(-0.2, 1.3)), `${lift.id} corner`).toBe(true);
-      expect(tryBoard(at(-3.8, -1.3)), `${lift.id} far corner`).toBe(true);
-      // Outside: past the loading point, before the gate, off to a side,
-      // in the return lane, and at the top station.
-      expect(tryBoard(at(1.5, 0)), `${lift.id} past the loading point`).toBe(false);
-      expect(tryBoard(at(-6, 0)), `${lift.id} short of the gate`).toBe(false);
-      expect(tryBoard(at(-2, 2.5)), `${lift.id} beside the gate`).toBe(false);
-      expect(tryBoard(at(-2, -LIFT_CABLE_GAP_M)), `${lift.id} return lane`).toBe(false);
+      const at = (bx: number, by: number) => stationToWorld(frame, bx, by);
+      const [zx, zy] = PRIORITY_LANE.zone;
+      expect(tryBoard(at(zx, zy)), `${lift.id} zone centre`).toBe(true);
+      expect(tryBoard(at(zx - 1.5, zy + 1)), `${lift.id} in the zone`).toBe(true);
+      expect(tryBoard(at(zx - 4, zy)), `${lift.id} a few metres off`).toBe(false);
+      expect(tryBoard(at(-7.5, -3)), `${lift.id} inside the maze`).toBe(false);
+      expect(tryBoard(at(-2.6, 6)), `${lift.id} in the loading lane`).toBe(false);
+      expect(tryBoard(at(2.6, 6)), `${lift.id} return lane`).toBe(false);
       const top = lift.path[lift.path.length - 1]!;
       expect(tryBoard(top), `${lift.id} top station`).toBe(false);
-      // The old 16 m disc around the loading point is gone.
-      expect(tryBoard(at(-8, 0)), `${lift.id} old disc`).toBe(false);
     }
   });
 
-  it('walks the rider in to the loading point during the hold', () => {
+  it('is carried round the maze, through the side gate and the pen, onto the chair', () => {
     const def = mountain().definition;
-    const lift = def.lifts[1]!;
-    const layout = LIFTS.find((l) => l.id === lift.id)!;
-    const load = liftLoadingPlan(layout);
-    const { system } = makeSystem(def);
-    const start = { x: load.gate.x, z: load.gate.z };
-    const player = testPlayerState({
-      position: { x: start.x, y: lift.path[0]!.y - 1.8, z: start.z },
-      velocity: { x: 0, y: 0, z: 0 },
-      grounded: true,
-    });
-    system.update(0, FIXED_DT, player, PRESS);
-    let last = Math.hypot(player.position.x - lift.path[0]!.x, player.position.z - lift.path[0]!.z);
-    for (let i = 1; i <= 72; i++) {
-      system.update(i, FIXED_DT, player, { ...PRESS, interactPressed: false });
-      const d = Math.hypot(
-        player.position.x - lift.path[0]!.x,
-        player.position.z - lift.path[0]!.z,
-      );
-      expect(d).toBeLessThanOrEqual(last + 1e-9); // only ever closer
-      last = d;
+    for (let index = 0; index < def.lifts.length; index++) {
+      const { system, player, lift, trail, ticks } = boardFromZone(def, index);
+      expect(system.transport.status, lift.id).toBe('ON_LIFT');
+      // A skating pace, not a dash and not a wait: a few seconds.
+      expect(ticks * FIXED_DT).toBeGreaterThan(3);
+      expect(ticks * FIXED_DT).toBeLessThan(8);
+      const gate = PRIORITY_LANE.gate;
+      for (let i = 1; i < trail.length; i++) {
+        const a = trail[i - 1]!;
+        const b = trail[i]!;
+        // Never a jump.
+        expect(Math.hypot(b.x - a.x, b.y - a.y)).toBeLessThan(0.15);
+        // Never inside the maze (its box: x −10.2…−4.9, y −7.6…3.4).
+        expect(b.x > -10.2 && b.x < -4.9 && b.y < 3.4, `${lift.id} in the maze at ${i}`).toBe(
+          false,
+        );
+        // Through the pen's outer fence only at the gate…
+        if (a.x < gate.x !== b.x < gate.x) {
+          expect(b.y).toBeGreaterThan(gate.y0);
+          expect(b.y).toBeLessThan(gate.y1);
+        }
+        // …and into the lane only past the end of the lane-side fence.
+        if (a.x < -4.9 !== b.x < -4.9) expect(b.y).toBeGreaterThan(5.2);
+      }
+      // On the seat at the loading point.
+      expect(
+        Math.hypot(player.position.x - lift.path[0]!.x, player.position.z - lift.path[0]!.z),
+      ).toBeLessThan(0.5);
     }
-    expect(system.transport.status).toBe('ON_LIFT');
-    expect(last).toBeLessThan(0.5);
   });
 });
 
@@ -252,25 +273,23 @@ describe('PinePeak unload exit', () => {
     const def = mountain().definition;
     const lift = def.lifts[1]!;
     const exit = spawnById(def, lift.exitSpawnId)!;
-    const layout = LIFTS.find((l) => l.id === lift.id)!;
-    const load = liftLoadingPlan(layout);
-    const { system } = makeSystem(def);
-    const player = testPlayerState({
-      position: { x: load.gate.x, y: lift.path[0]!.y - 1.8, z: load.gate.z },
-      velocity: { x: 0, y: 0, z: 0 },
-      grounded: true,
-    });
-    system.update(0, FIXED_DT, player, PRESS);
-    for (let i = 1; i <= 72; i++) {
-      system.update(i, FIXED_DT, player, { ...PRESS, interactPressed: false });
-    }
+    const { system, player, layout } = boardFromZone(def, 1);
     expect(system.transport.status).toBe('ON_LIFT');
-    system.update(80, FIXED_DT, player, { ...PRESS, interactPressed: false, liftSkipToTop: true });
+    system.update(800, FIXED_DT, player, { ...PRESS, interactPressed: false, liftSkipToTop: true });
     expect(system.transport.status).toBe('DISEMBARKING');
-    // Slides from the seat to the exit rather than appearing there.
-    let tick = 81;
-    while (system.transport.status === 'DISEMBARKING' && tick < 400) {
+    // Slides from the seat out through the chute rather than appearing at
+    // the exit: between the rails (y 0.9…5.6) all the way along them.
+    const top = liftStationFrame(layout, true);
+    let tick = 801;
+    while (system.transport.status === 'DISEMBARKING' && tick < 1300) {
       system.update(tick++, FIXED_DT, player, { ...PRESS, interactPressed: false });
+      const p = worldToStation(top, player.position.x, player.position.z);
+      if (p.x > 6.6 && p.x < 10) {
+        const upper = 5.6 - ((p.x - 6.6) / 3.4) * 0.6;
+        const lower = 2.0 - ((p.x - 6.6) / 3.4) * 1.1;
+        expect(p.y).toBeLessThan(upper - 0.3);
+        expect(p.y).toBeGreaterThan(lower + 0.3);
+      }
     }
     expect(system.transport.status).toBe('RIDING');
     expect(player.position.x).toBeCloseTo(exit.position.x, 3);

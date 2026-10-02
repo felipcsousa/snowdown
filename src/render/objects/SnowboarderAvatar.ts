@@ -45,7 +45,8 @@ const CARRY_EDGE_M = 0.15;
 /** Nose raised and tail lowered, like a relaxed grip beside the hip. */
 const CARRY_PITCH_RAD = 0.35;
 /** R_Hand is the wrist joint; the grip sits on the glove's outside surface. */
-const CARRY_GRIP_OUTSET_M = 0.04;
+// (Far enough out to clear the cargo pockets of the player's rider too.)
+const CARRY_GRIP_OUTSET_M = 0.065;
 const CARRY_AXIS = new THREE.Vector3(0, 0, 1);
 const CARRY_PITCH_AXIS = new THREE.Vector3(1, 0, 0);
 const CARRY_PITCH_Q = new THREE.Quaternion().setFromAxisAngle(CARRY_PITCH_AXIS, CARRY_PITCH_RAD);
@@ -296,7 +297,7 @@ export class SnowboarderAvatar {
    * skeleton drives the pose. Planted/scaled exactly like attachModel; every
    * clip plays in one AnimationMixer and setAnimState drives the blend.
    */
-  attachSkinnedModel(gltfScene: THREE.Object3D): void {
+  attachSkinnedModel(gltfScene: THREE.Object3D, jacketRed?: number): void {
     gltfScene.updateWorldMatrix(true, true);
     const box = new THREE.Box3().setFromObject(gltfScene);
     const size = new THREE.Vector3();
@@ -312,7 +313,13 @@ export class SnowboarderAvatar {
         if (material instanceof THREE.MeshStandardMaterial) {
           material.flatShading = true;
           material.roughness = Math.min(material.roughness, 0.72);
-          installJacketRecolour(material, this.jacketColor, 'player-jacket', this.jacketMix);
+          installJacketRecolour(
+            material,
+            this.jacketColor,
+            'player-jacket',
+            this.jacketMix,
+            jacketRed,
+          );
           material.needsUpdate = true;
         }
       }

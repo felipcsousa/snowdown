@@ -35,6 +35,7 @@ import type { Stance } from './stance';
 import { applySunTint, SUN_UNIFORM, timeOfDayFromHash, type TimeOfDay } from './timeOfDay';
 import { disposeObject3D } from './disposeObject3D';
 import { isTouchDevice, renderQuality } from './quality';
+import { HERO_JACKET_RED } from './objects/jacketRecolour';
 
 /** Optional debug visualization payload (gizmos read sim + input state). */
 export type DebugFrameData = Omit<DebugGizmoData, 'position'>;
@@ -66,6 +67,8 @@ export interface WorldFocus extends FoliageRider {
 export const PLAYER_SEAT_SIDE_M = 0.52;
 /** Boarding: the rider skates to the loading line, then sits as the chair
  *  comes in; getting off they stay seated for the first of the slide. */
+/** Height of the rider's middle over the board (m): what a tumble turns about. */
+const TUMBLE_PIVOT_M = 0.6;
 const BOARD_SIT_FROM = 0.84;
 const BOARD_SKATE_UNTIL = 0.6;
 const UNLOAD_SEATED_UNTIL = 0.15;
@@ -99,6 +102,11 @@ export interface WorldVisuals {
   /** The skinned rider is ready (its GLB scene, clips on `.animations`):
    *  worlds may populate crowds from it. Called once, whichever lands first. */
   setCharacter?(template: THREE.Object3D): void;
+  /** The staff's models are ready (one skinned mesh per person, on the
+   *  rider's skeleton): the instructors and the guide may wear them. */
+  setStaff?(template: THREE.Object3D): void;
+  /** The heliski helicopter's model is ready (it parks on the helipad). */
+  setHelicopter?(template: THREE.Object3D): void;
   /** The Blender snowboard deck is ready (crowd boards may use it). */
   setBoardModel?(board: THREE.Object3D): void;
   /** Personal bests per piste (start boards show them). */
@@ -189,6 +197,9 @@ export class Renderer {
   private readonly trail = new SnowTrail();
   /** Skinned rider scene, kept for world crowds (setCharacter). */
   private characterTemplate: THREE.Object3D | null = null;
+  private helicopterTemplate: THREE.Object3D | null = null;
+  /** Staff characters, kept for world crowds (setStaff). */
+  private staffTemplate: THREE.Object3D | null = null;
   /** Blender deck, kept for world crowds (setBoardModel). */
   private boardTemplate: THREE.Object3D | null = null;
   private readonly trailSample = {
@@ -348,6 +359,18 @@ export class Renderer {
     if (pres.rot.yawRad !== 0) this.avatar.object.rotateY(pres.rot.yawRad);
     if (pres.rot.pitchRad !== 0) this.avatar.object.rotateX(pres.rot.pitchRad);
     if (pres.rot.slideYawRad > 0) this.avatar.object.rotateY(pres.rot.slideYawRad);
+    if (pres.rot.fallSpinRad !== 0) this.avatar.object.rotateY(pres.rot.fallSpinRad);
+    if (pres.rot.fallRollRad !== 0) {
+      // Over the board's long axis, about the rider's middle rather than the
+      // snow: the body goes round in the air above the board's track instead
+      // of swinging through the ground.
+      const rider = this.avatar.object;
+      // Positive = over the toe rail: the rider's local +X, so a negative
+      // turn about the board's forward axis (+Z).
+      rider.translateY(TUMBLE_PIVOT_M);
+      rider.rotateZ(-pres.rot.fallRollRad);
+      rider.translateY(-TUMBLE_PIVOT_M);
+    }
     this.avatar.setAnimState(pres.anim);
     this.avatar.setOnFoot(player.onFoot);
     this.avatar.updateSkinned(frameDeltaSec);
@@ -395,13 +418,14 @@ export class Renderer {
         curtain: fb.sprayCurtain,
         outward: this.sprayOutward,
       });
-    } else if (fb.shakePuffs) {
+    } else if (fb.tumblePuffs > 0) {
+      // A body sliding on the snow throws it up from where it lies.
       this.sprayOrigin.set(this.interpolated.x, this.interpolated.y + 0.1, this.interpolated.z);
-      this.sprayVelocity.set(0, 0, 0);
+      this.sprayVelocity.set(player.velocity.x, 0, player.velocity.z);
       this.spray.update(frameDeltaSec, {
         origin: this.sprayOrigin,
         velocity: this.sprayVelocity,
-        strength: 0.35,
+        strength: 0.25 + 0.55 * fb.tumblePuffs,
       });
     } else {
       this.spray.update(frameDeltaSec, null);
@@ -542,14 +566,30 @@ export class Renderer {
   setCharacterModel(
     model: THREE.Object3D,
     opts?: { preStanced?: boolean; skinned?: boolean },
+    /** A denser mesh on the same skeleton, for the player alone: `model`
+     *  stays the crowd's template and lends it the clips. */
+    hero?: THREE.Object3D | null,
   ): void {
     if (opts?.skinned) {
-      this.avatar.attachSkinnedModel(model);
+      if (hero) hero.animations = model.animations;
+      this.avatar.attachSkinnedModel(hero ?? model, hero ? HERO_JACKET_RED : undefined);
       this.characterTemplate = model;
       this.world?.setCharacter?.(model);
     } else {
       this.avatar.attachModel(model, opts);
     }
+  }
+
+  /** The heliski helicopter (see WorldVisuals.setHelicopter). */
+  setHelicopterModel(model: THREE.Object3D): void {
+    this.helicopterTemplate = model;
+    this.world?.setHelicopter?.(model);
+  }
+
+  /** The instructors' and the guide's own models (see WorldVisuals.setStaff). */
+  setStaffModel(model: THREE.Object3D): void {
+    this.staffTemplate = model;
+    this.world?.setStaff?.(model);
   }
 
   /** Blender snowboard for the rider (deck + binding templates). */
@@ -596,6 +636,8 @@ export class Renderer {
     this.world = world;
     this.scene.add(world.root);
     if (this.characterTemplate) world.setCharacter?.(this.characterTemplate);
+    if (this.staffTemplate) world.setStaff?.(this.staffTemplate);
+    if (this.helicopterTemplate) world.setHelicopter?.(this.helicopterTemplate);
     if (this.boardTemplate) world.setBoardModel?.(this.boardTemplate);
     this.signsGroup = buildSigns(definition.signs, groundY);
     this.scene.add(this.signsGroup);
