@@ -1,6 +1,6 @@
 import type { BodyHandle, PhysicsWorld } from '../../physics/PhysicsWorld';
 import type { PlayerState } from '../state/PlayerState';
-import { DOWN, PLAYER_HALF_EXTENT } from '../config';
+import { DOWN, PLAYER_HALF_EXTENT, PLAYER_CAPSULE } from '../config';
 import { DEFAULT_TUNING, type SnowboardTuning } from '../tuning/SnowboardTuning';
 import type { GroundProbeSystem } from './GroundProbeSystem';
 import { isFiniteVec3 } from '../state/Vec3';
@@ -52,7 +52,11 @@ export class SurfaceFollowSystem {
     // a convex crease interpenetrates the facet ahead and Rapier's
     // depenetration turns the snap into a launch. A 5 cm float settles by
     // gravity in ~2 ticks while the probe margin keeps it grounded.
-    const sink = Math.max(0, hit.distance - PLAYER_HALF_EXTENT - 0.05);
+    // The capsule stays vertical: on a slope its lower hemisphere needs
+    // radius / normal.y vertical clearance, not just the flat half extent.
+    const groundY = curr.position.y - hit.distance;
+    const support = PLAYER_CAPSULE.halfHeight + PLAYER_CAPSULE.radius / Math.max(0.1, n.y);
+    const sink = Math.max(0, hit.distance - support - 0.05);
     if (sink > 1e-4) {
       this.physics.setTranslation(this.handle, {
         x: curr.position.x,
@@ -79,7 +83,7 @@ export class SurfaceFollowSystem {
     curr.airtimeSec = 0;
     curr.distanceFromGround = 0;
     curr.groundPoint.x = curr.position.x;
-    curr.groundPoint.y = curr.position.y - PLAYER_HALF_EXTENT;
+    curr.groundPoint.y = groundY;
     curr.groundPoint.z = curr.position.z;
     // Same degenerate-normal guard as the probe; keep the previous one else.
     if (n.y > 0.05 || Math.abs(n.x) > 0.05 || Math.abs(n.z) > 0.05) {

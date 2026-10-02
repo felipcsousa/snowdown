@@ -36,6 +36,12 @@ export const VILLAGE_Y = 2;
 export const LAKE_Y = 30;
 
 export const SUMMIT_PLAZA: XZ & { radius: number } = { x: 4, z: 864, radius: 20 };
+/** Higher starting shoulder, clear of the Summit Express unloading apron. */
+export const SUMMIT_LAUNCH_POINTS: XZ[] = [
+  { x: -24, z: 870 },
+  { x: -28, z: 850 },
+  { x: -21.8, z: 822.2 },
+];
 export const VILLAGE: XZ & { radius: number } = { x: 30, z: -950, radius: 185 };
 export const LAKE: XZ & { rx: number; rz: number } = { x: -1010, z: -720, rx: 225, rz: 160 };
 

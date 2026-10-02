@@ -13,10 +13,27 @@ src/render/mountain/pinepeak/pinepeakVillageTypes.ts — keep in sync).
 """
 
 import math
+import json
+import os
 
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
+
+COLLISIONS = {}
+
+# The authored contact mesh is a BUDGET, not a copy of the art: walls, roofs,
+# decks, canopies, stoops and chimneys keep their physical silhouettes; rails,
+# sills, shutters and other joinery the wall behind them already blocks do not.
+CONTACT_TRIANGLE_BUDGET = 480
+
+# Visual materials that are pure decoration for contact purposes: joinery
+# the wall behind already blocks, and fabric (awnings) a rider ploughs
+# through — a grounded capsule never reaches them, and an inclined sheet at
+# head height only deflects fast riders INTO the wall below it.
+JOINERY_MATS = ("V_GLASS", "V_TRIM", "V_SHUTTER", "V_SIGN", "V_FASCIA", "V_AWNING", "V_AWNING2")
+# Faces smaller than this belong to joinery, not to a wall or a roof plane.
+REFERENCE_FACE_AREA = 1.5
 
 NOMINAL = {
     "CHALET": (10.0, 8.0),
@@ -66,13 +83,108 @@ def materials():
     return mats
 
 
+def _contact_box(mat, sx, sy, sz):
+    """A box earns a contact copy when it blocks a rider-scale volume:
+    walls, plinths, decks, canopies, stoops, chimneys, dormers — sorted
+    (thinnest, middle, longest) each clear their bar. Rails and sills are
+    thin AND narrow; door leaves are thin; corbels and louvers are small.
+    Snow boxes (sills, caps) are decoration; roof snow reaches the contact
+    mesh through its hull, not its boxes.
+    """
+    if mat not in ("V_WOOD", "V_STONE", "V_PLASTER", "V_DOOR", "V_FASCIA"):
+        return False
+    a, b, c = sorted((sx, sy, sz))
+    return a >= 0.12 and b >= 0.30 and c >= 0.90
+
+
+def _validate_contacts(name, visual, order, collision):
+    """Rays a snowboarder could ride or land along must meet the contact
+    mesh within tolerance of the visual surface: horizontal approaches at
+    body and deck heights from every side, and landings straight down across
+    the footprint. Joinery (frames, rails, sills) and small faces are not
+    part of the reference — the wall behind them already is."""
+    from mathutils.bvhtree import BVHTree
+
+    visual.faces.ensure_lookup_table()
+    collision.faces.ensure_lookup_table()
+    visual_faces = set(
+        f.index for f in visual.faces
+        if order[f.material_index] not in JOINERY_MATS
+        and f.calc_area() >= REFERENCE_FACE_AREA)
+    vis = BVHTree.FromBMesh(visual)
+    con = BVHTree.FromBMesh(collision)
+
+    def cast(tree, origin, direction, distance):
+        """(face index, distance along the ray) or None."""
+        res = tree.ray_cast(origin, direction, distance)
+        if res is None or res[0] is None or res[2] is None:
+            return None
+        return (res[2], res[3] if len(res) > 3 else (origin - res[0]).length)
+
+    def compare(kind, origin, direction, distance, failures):
+        hit = cast(vis, origin, direction, distance)
+        if hit is None or hit[0] not in visual_faces:
+            return 0
+        contact = cast(con, origin, direction, distance)
+        ok = contact is not None and hit[1] - 0.45 <= contact[1] <= hit[1] + 0.60
+        if not ok:
+            failures.append(
+                f"{kind} from ({origin.x:.1f}, {origin.y:.1f}, {origin.z:.1f}) "
+                f"dir ({direction.x:.1f}, {direction.y:.1f}, {direction.z:.1f}): "
+                f"art at {hit[1]:.2f} m, contact "
+                f"{'MISSING' if contact is None else f'at {contact[1]:.2f} m'}")
+        return 1
+
+    lo = Vector((min(v.co.x for v in visual.verts),
+                 min(v.co.y for v in visual.verts),
+                 min(v.co.z for v in visual.verts)))
+    hi = Vector((max(v.co.x for v in visual.verts),
+                 max(v.co.y for v in visual.verts),
+                 max(v.co.z for v in visual.verts)))
+    centre = (lo + hi) / 2
+    failures = []
+    checked = 0
+    reach = max(hi.x - lo.x, hi.y - lo.y) * 0.75 + 6.0
+    for i in range(16):
+        a = i * math.pi / 8
+        d = Vector((math.cos(a), math.sin(a), 0.0))
+        for h in (0.5, 1.2, 1.9, 3.0, 4.5):
+            if h > hi.z:
+                continue
+            origin = Vector((centre.x - d.x * reach, centre.y - d.y * reach, h))
+            checked += compare("approach", origin, d, reach * 1.3, failures)
+    down = Vector((0.0, 0.0, -1.0))
+    top = hi.z + 6.0
+    x = lo.x + 0.45
+    while x < hi.x:
+        y = lo.y + 0.45
+        while y < hi.y:
+            checked += compare("landing", Vector((x, y, top)), down, top - lo.z + 8.0, failures)
+            y += 0.9
+        x += 0.9
+    if failures:
+        raise ValueError(
+            f"{name}: contact mesh misses reachable art ({len(failures)} of "
+            f"{checked} rays) —\n  " + "\n  ".join(failures[:10]))
+    print(f"{name}: {checked} approach/landing rays blocked within tolerance")
+
+
 class Builder:
-    """Accumulates parts per material into one bmesh (one slot per material)."""
+    """Accumulates parts per material into one bmesh (one slot per material).
+
+    Two meshes come out: the detailed art (`bm`) and, alongside it, a small
+    contact mesh (`collision`) with the solids a snowboarder can actually
+    reach — walls, roofs, decks, canopies, stoops, chimneys. The contact
+    silhouette is authored here once, with the art, so the two can never
+    drift apart.
+    """
 
     def __init__(self, mats):
         self.bm = bmesh.new()
         self.mats = mats
         self.order = []
+        self.collision = bmesh.new()
+        self.name = None
 
     def _tag(self, before, mat):
         if mat not in self.order:
@@ -82,10 +194,20 @@ class Builder:
             if f not in before:
                 f.material_index = idx
 
+    def contact_matrix(self, m):
+        """An explicit contact solid (a whole awning slope, a deck…)."""
+        bmesh.ops.create_cube(self.collision, size=1.0, matrix=m)
+
     def box(self, mat, cx, cy, cz, sx, sy, sz, rz=0.0):
         before = set(self.bm.faces)
         m = Matrix.Translation((cx, cy, cz)) @ Matrix.Rotation(rz, 4, "Z") @ Matrix.Diagonal((sx, sy, sz, 1.0))
         new = bmesh.ops.create_cube(self.bm, size=1.0, matrix=m)["verts"]
+        # Structural solids, with the same origin and dimensions as the art:
+        # a box earns a contact copy when it is a rider-scale solid — thin
+        # or small joinery (rails, sills, corbels, leaves) is carried by the
+        # wall behind it.
+        if _contact_box(mat, sx, sy, sz):
+            self.contact_matrix(m)
         # Small joinery catches highlights; primary wall masses stay inexpensive.
         if min(sx, sy, sz) >= 0.09 and max(sx, sy, sz) < 6:
             edges = list({e for v in new for e in v.link_edges})
@@ -93,12 +215,41 @@ class Builder:
                             segments=1, affect="EDGES")
         self._tag(before, mat)
 
-    def hull(self, mat, points):
+    def hull(self, mat, points, contact=None):
+        part = bmesh.new()
+        verts = [part.verts.new(p) for p in points]
+        res = bmesh.ops.convex_hull(part, input=verts)
+        bmesh.ops.delete(part, geom=list(res["geom_interior"]), context="VERTS")
+        part.normal_update()
+        if contact is None:
+            contact = mat in ("V_SNOW", "V_WOOD", "V_PLASTER", "V_STONE")
+        if contact:
+            # The contact copy is the RAW silhouette — a couple of triangles
+            # per face, not the sculpted snow — biased up so the sculpted
+            # surface settles around it instead of the rider sinking through
+            # its crests.
+            lift = {v: v.co + Vector((0, 0, 0.12)) if v.normal.z > 0.15 else v.co
+                    for v in part.verts}
+            copy = {v: self.collision.verts.new(lift[v]) for v in part.verts}
+            for face in part.faces:
+                self.collision.faces.new([copy[v] for v in face.verts])
+        if mat == "V_SNOW":
+            # Rounded, uneven settled snow, instead of two white roof plates.
+            bmesh.ops.bevel(part, geom=list(part.edges), offset=.10,
+                            segments=3, affect="EDGES")
+            long_edges = [e for e in part.edges if e.calc_length() > 1.4]
+            bmesh.ops.subdivide_edges(part, edges=long_edges, cuts=5, use_grid_fill=True)
+            part.normal_update()
+            for v in part.verts:
+                if v.normal.z > .15:
+                    x,y,z = v.co
+                    v.co.z += .16*math.sin(x*.53+y*.38) + .08*math.cos(y*.61)
+            part.normal_update()
         before = set(self.bm.faces)
-        verts = [self.bm.verts.new(p) for p in points]
-        res = bmesh.ops.convex_hull(self.bm, input=verts)
-        # drop interior leftovers
-        bmesh.ops.delete(self.bm, geom=[g for g in res["geom_interior"]], context="VERTS")
+        copy = {v: self.bm.verts.new(v.co) for v in part.verts}
+        for face in part.faces:
+            self.bm.faces.new([copy[v] for v in face.verts])
+        part.free()
         self._tag(before, mat)
 
     def ring(self, mat, cx, cy, cz, w, h, t, depth, rz=0.0):
@@ -142,9 +293,22 @@ class Builder:
         self._tag(before, mat)
 
     def build(self, name):
+        self.name = name
         me = bpy.data.meshes.new(name)
         self.bm.normal_update()
         bmesh.ops.recalc_face_normals(self.bm, faces=self.bm.faces[:])
+        self.collision.normal_update()
+        bmesh.ops.recalc_face_normals(self.collision, faces=list(self.collision.faces))
+        # The contact mesh is validated against the art it must stand in for
+        # BEFORE it ships: every rider-reachable visual surface needs a contact
+        # face within tolerance of it.
+        _validate_contacts(name, self.bm, self.order, self.collision)
+        triangles = len(self.collision.faces)
+        if triangles > CONTACT_TRIANGLE_BUDGET:
+            raise ValueError(
+                f"{name}: contact mesh is {triangles} triangles, over the "
+                f"{CONTACT_TRIANGLE_BUDGET}-triangle budget — the detail belongs "
+                f"to the art, not to the physics")
         self.bm.to_mesh(me)
         self.bm.free()
         ob = bpy.data.objects.new(name, me)
@@ -152,7 +316,17 @@ class Builder:
         for mat in self.order:
             me.materials.append(self.mats[mat])
         for p in me.polygons:
-            p.use_smooth = False
+            p.use_smooth = self.order[p.material_index] == "V_SNOW"
+        bmesh.ops.triangulate(self.collision, faces=list(self.collision.faces))
+        self.collision.verts.ensure_lookup_table()
+        self.collision.verts.index_update()
+        # Blender Z-up -> glTF Y-up: (x,z,-y).
+        COLLISIONS[name.removeprefix('BLD_')] = {
+            'positions': [round(float(q), 4) for v in self.collision.verts for q in (v.co.x, v.co.z, -v.co.y)],
+            'indices': [v.index for f in self.collision.faces for v in f.verts],
+        }
+        self.collision.free()
+        print(f"{name}: {triangles} contact triangles")
         return ob
 
 
@@ -255,7 +429,7 @@ def door(b, x, y_face, z0, w=1.2, h=2.1, canopy=True, step=0.3):
     """
     b.box("V_DOOR", x, y_face - 0.05, z0 + h / 2, w, 0.1, h)  # leaf
     for f in (0.28, 0.68):  # two raised panels
-        b.box("V_TRIM", x, y_face - 0.09, z0 + h * f, w * 0.66, 0.06, h * 0.28)
+        b.box("V_WOOD", x, y_face - 0.09, z0 + h * f, w * 0.66, 0.06, h * 0.28)
     b.box("V_TRIM", x + w * 0.34, y_face - 0.11, z0 + h * 0.46, 0.09, 0.07, 0.09)  # handle
     b.box("V_TRIM", x, y_face - 0.09, z0 + h * 0.88, w * 0.86, 0.06, 0.09)  # lintel band
     b.box("V_STONE", x, y_face - step / 2, z0 + 0.08, w + 0.5, step, 0.16)  # stoop
@@ -293,19 +467,18 @@ def chimney(b, x, y, z0, h):
 
 def facade_details(b, w, d, bottom, top, timber=True):
     """Low relief siding, stone courses, corner posts and eave trim."""
-    for x in (-w/2+.12,w/2-.12):
-        b.box("V_FASCIA",x,-d/2-.035,(bottom+top)/2,.18,.11,top-bottom)
+    for x in (-w/2, w/2):
+        for y in (-d/2, d/2):
+            b.box("V_WOOD", x, y, (bottom+top)/2, .22, .22, top-bottom)
     for z in (bottom,top):
-        b.box("V_TRIM",0,-d/2-.04,z,w,.13,.12)
         for side in (-1,1):
-            b.box("V_FASCIA",side*(w/2+.02),0,z,.10,d,.10)
-    if timber:
-        for i in range(1,int((top-bottom)/.38)):
-            z=bottom+i*.38
-            b.box("V_FASCIA",0,-d/2-.014,z,w-.3,.025,.018)
-            b.box("V_FASCIA",0,d/2+.014,z,w-.3,.025,.018)
-            for side in (-1,1):
-                b.box("V_FASCIA",side*(w/2+.014),0,z,.025,d-.3,.018)
+            b.box("V_WOOD",0,side*(d/2+.045),z,w+.22,.19,.16)
+            b.box("V_WOOD",side*(w/2+.045),0,z,.19,d+.22,.16)
+    # Raised ends under the eaves cast small, readable joinery shadows.
+    for side in (-1,1):
+        for i in range(max(2,int(d/.9))):
+            y=-d/2+.4+i*.9
+            b.box("V_WOOD",side*(w/2+.20),y,top-.18,.55,.14,.20)
     # Mortar reveals stay behind windows and inside the foundation projection.
     for z in (.30,.65,.98):
         if z>=bottom: continue
@@ -566,3 +739,14 @@ def stonehouse(mats):
 def build_all(mats=None):
     mats = mats or materials()
     return [chalet(mats), lchalet(mats), hotel(mats), shop(mats), aframe(mats), stonehouse(mats)]
+
+
+def write_collision_templates(root):
+    """Write the same structural solids for menu-time physics baking."""
+    path = os.path.join(root, 'src/render/mountain/pinepeak/villageCollisionTemplates.ts')
+    with open(path, 'w') as f:
+        f.write('// Generated by tools/blender/village_buildings.py. Do not hand edit.\n')
+        f.write("import type { BuildingType } from './pinepeakVillageTypes';\n")
+        f.write('export const VILLAGE_COLLISION_TEMPLATES: Record<BuildingType, {positions: number[]; indices: number[]}> = ')
+        f.write(json.dumps(COLLISIONS, separators=(',', ':')))
+        f.write(';\n')

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SUN_TINT_UNIFORM, SUN_UNIFORM } from '../../timeOfDay';
 import { renderQuality } from '../../quality';
+import { SceneryRegions, type SceneryRegion } from './sceneryRegions';
 import type { PinePeakTerrain } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import {
   baseHeight,
@@ -305,6 +306,8 @@ export function coreAlbedo(
 
 export interface PinePeakTerrainVisuals {
   group: THREE.Group;
+  /** Regional visibility for the far-range tiles (update with the camera). */
+  regions: SceneryRegions;
   dispose(): void;
 }
 
@@ -396,8 +399,9 @@ export function buildPinePeakTerrain(terrain: PinePeakTerrain): PinePeakTerrainV
   }
 
   const far = buildFarTerrain(farMaterial);
-  group.add(far);
-  disposables.push(far.geometry);
+  group.add(far.group);
+  const farRegions = new SceneryRegions(far.regions);
+  disposables.push(...far.geometries);
 
   const lake = buildLake();
   group.add(lake);
@@ -405,6 +409,7 @@ export function buildPinePeakTerrain(terrain: PinePeakTerrain): PinePeakTerrainV
 
   return {
     group,
+    regions: farRegions,
     dispose(): void {
       for (const d of disposables) d.dispose();
       group.removeFromParent();
@@ -476,10 +481,18 @@ export function farSurfaceHeight(x: number, z: number): number {
 
 /**
  * Far ranges: one coarse, flat-shaded grid over ±9.5 km whose vertices
- * inside the core sink below the baked terrain. Albedo: snow, grey rock on
- * steep facets, dark forest tint on low gentle valleys.
+ * inside the core sink below the baked terrain, split into tiles so the
+ * camera submits only the ranges it can see (a single 147k-triangle mesh
+ * was always drawn whole). Albedo: snow, grey rock on steep facets, dark
+ * forest tint on low gentle valleys.
  */
-function buildFarTerrain(material: THREE.Material): THREE.Mesh {
+const FAR_TILES = 4;
+
+function buildFarTerrain(material: THREE.Material): {
+  group: THREE.Group;
+  regions: SceneryRegion[];
+  geometries: THREE.BufferGeometry[];
+} {
   const n = FAR_N;
   const CELL = FAR_CELL_M;
   const EXTENT = FAR_EXTENT_M;
@@ -514,29 +527,62 @@ function buildFarTerrain(material: THREE.Material): THREE.Mesh {
       colors[k * 3 + 2] = color.b;
     }
   }
-  const indices: number[] = [];
-  for (let r = 0; r < n - 1; r++) {
-    for (let c = 0; c < n - 1; c++) {
-      const a = r * n + c;
-      const b = a + 1;
-      const d = a + n;
-      const e = d + 1;
-      if ((r + c) % 2 === 0) indices.push(a, d, b, b, d, e);
-      else indices.push(a, d, e, a, e, b);
+  const group = new THREE.Group();
+  group.name = 'far-ranges';
+  const regions: SceneryRegion[] = [];
+  const geometries: THREE.BufferGeometry[] = [];
+  const step = Math.ceil((n - 1) / FAR_TILES);
+  for (let r0 = 0; r0 < n - 1; r0 += step) {
+    for (let c0 = 0; c0 < n - 1; c0 += step) {
+      const r1 = Math.min(n - 1, r0 + step);
+      const c1 = Math.min(n - 1, c0 + step);
+      const w = c1 - c0 + 1;
+      const hgt = r1 - r0 + 1;
+      const tilePos = new Float32Array(w * hgt * 3);
+      const tileCol = new Float32Array(w * hgt * 3);
+      for (let r = r0; r <= r1; r++) {
+        for (let c = c0; c <= c1; c++) {
+          const v = ((r - r0) * w + (c - c0)) * 3;
+          const k = (r * n + c) * 3;
+          tilePos[v] = positions[k]!;
+          tilePos[v + 1] = positions[k + 1]!;
+          tilePos[v + 2] = positions[k + 2]!;
+          tileCol[v] = colors[k]!;
+          tileCol[v + 1] = colors[k + 1]!;
+          tileCol[v + 2] = colors[k + 2]!;
+        }
+      }
+      const indices: number[] = [];
+      for (let r = 0; r < hgt - 1; r++) {
+        for (let c = 0; c < w - 1; c++) {
+          const a = r * w + c;
+          const b = a + 1;
+          const d = a + w;
+          const e = d + 1;
+          // The FULL grid's diagonal parity: farSurfaceHeight samples the
+          // same split, and a tile boundary must not switch it.
+          if ((r0 + r + c0 + c) % 2 === 0) indices.push(a, d, b, b, d, e);
+          else indices.push(a, d, e, a, e, b);
+        }
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(tilePos, 3));
+      geometry.setAttribute('color', new THREE.BufferAttribute(tileCol, 3));
+      geometry.setAttribute('groom', new THREE.BufferAttribute(new Float32Array(w * hgt), 1));
+      geometry.setAttribute('gdir', new THREE.BufferAttribute(new Float32Array(w * hgt * 2), 2));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      geometry.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = `far-ranges-${r0}-${c0}`;
+      mesh.receiveShadow = false;
+      mesh.castShadow = false;
+      group.add(mesh);
+      geometries.push(geometry);
+      regions.push({ root: mesh, bounds: geometry.boundingSphere!, castsShadows: false });
     }
   }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geometry.setAttribute('groom', new THREE.BufferAttribute(new Float32Array(n * n), 1));
-  geometry.setAttribute('gdir', new THREE.BufferAttribute(new Float32Array(n * n * 2), 2));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.name = 'far-ranges';
-  mesh.receiveShadow = false;
-  mesh.castShadow = false;
-  return mesh;
+  return { group, regions, geometries };
 }
 
 /** Crystal Lake: frozen, faceted blue ice sitting on the flattened basin. */

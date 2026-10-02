@@ -1,6 +1,6 @@
 import { Rng } from '../../../simulation/Rng';
 import type { XZ } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
-import type { CrowdTrack, TrackSample } from './crowdTrack';
+import { CrowdTrack, type TrackSample } from './crowdTrack';
 import { skateSurge, type RiderMode } from './pinepeakLiftTraffic';
 
 /**
@@ -16,8 +16,9 @@ import { skateSurge, type RiderMode } from './pinepeakLiftTraffic';
  */
 
 export interface DepartureWay {
-  /** Strap-in area → down the hill. */
-  track: CrowdTrack;
+  /** Strap-in area → down the hill, as plain waypoints (layouts are static
+   *  data; the live CrowdTrack is compiled where it is used). */
+  path: readonly XZ[];
   weight: number;
   /** Where the way ends on a piste: that lift's traffic takes the rider over
    *  `s` metres down the piste's route. */
@@ -26,13 +27,23 @@ export interface DepartureWay {
 
 export interface DepartureLayout {
   liftId: string;
-  /** Unloading point → out of the chute → the strap-in area. */
-  chute: CrowdTrack;
+  /** Unloading point → out of the chute → the strap-in area, as plain
+   *  waypoints — see DepartureWay.path. */
+  chutePath: readonly XZ[];
   /** Unit vector across the strap-in area: riders spread along it. */
   spread: XZ;
   ways: readonly DepartureWay[];
   /** Riders this top station shows at once. */
   capacity: number;
+}
+
+/** A layout with its tracks compiled for the runtime. */
+export interface CompiledWay extends Omit<DepartureWay, 'path'> {
+  track: CrowdTrack;
+}
+export interface CompiledLayout extends Omit<DepartureLayout, 'chutePath' | 'ways'> {
+  chute: CrowdTrack;
+  ways: readonly CompiledWay[];
 }
 
 export interface DepartRider {
@@ -74,6 +85,7 @@ const SEED_EVERY_SEC = 7;
 
 export class LiftDepartures {
   readonly riders: DepartRider[] = [];
+  readonly layout: CompiledLayout;
   private readonly rng: Rng;
   private readonly sample: TrackSample = { x: 0, z: 0, tx: 0, tz: 1 };
   private readonly sampleA: TrackSample = { x: 0, z: 0, tx: 0, tz: 1 };
@@ -81,10 +93,12 @@ export class LiftDepartures {
   private readonly done: DepartRider[] = [];
   private readonly totalWeight: number;
 
-  constructor(
-    readonly layout: DepartureLayout,
-    seed: number,
-  ) {
+  constructor(layout: DepartureLayout, seed: number) {
+    this.layout = {
+      ...layout,
+      chute: new CrowdTrack(layout.chutePath),
+      ways: layout.ways.map((w) => ({ ...w, track: new CrowdTrack(w.path) })),
+    };
     this.rng = new Rng(seed);
     this.totalWeight = layout.ways.reduce((sum, w) => sum + w.weight, 0);
     for (let id = 0; id < layout.capacity; id++) {

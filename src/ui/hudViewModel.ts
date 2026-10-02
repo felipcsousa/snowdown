@@ -32,7 +32,8 @@ export interface HudViewContext {
   renderInfo: { calls: number; triangles: number; geometries?: number; textures?: number };
   sceneryStats?: Record<
     string,
-    { total: number; resident: number; queued: number; evicted: number }
+    | { total: number; resident: number; queued: number; evicted: number }
+    | { total: number; visible: number; shadowCasters: number }
   >;
   camera: { fovDeg: number; rollDeg: number };
   physicsName: string | null;
@@ -139,8 +140,18 @@ export function buildDebugRows(ctx: HudViewContext): DebugRow[] {
           },
         ]),
     ...Object.entries(ctx.sceneryStats ?? {}).map(([name, stats]) => ({
-      label: name === 'forest' ? 'Forest chunks' : 'Snowgun chunks',
-      value: `${stats.resident}/${stats.total} resident · ${stats.queued} queued · ${stats.evicted} retired`,
+      label:
+        name === 'forest'
+          ? 'Forest chunks'
+          : name === 'village'
+            ? 'Village regions'
+            : name === 'farRanges'
+              ? 'Far range tiles'
+              : 'Snowgun chunks',
+      value:
+        'resident' in stats
+          ? `${stats.resident}/${stats.total} resident · ${stats.queued} queued · ${stats.evicted} retired`
+          : `${stats.visible}/${stats.total} visible · ${stats.shadowCasters} casting`,
     })),
     { label: 'FPS', value: `${ctx.perf.fps}` },
     {

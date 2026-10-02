@@ -170,6 +170,23 @@ describe('Simulation readback — NaN do engine é contido', () => {
   });
 });
 
+describe('SurfaceFollowSystem — vertical capsule on a sloped contact', () => {
+  it('retains normal-dependent support and stores the actual ray contact point', () => {
+    const n = { x: 0, y: Math.SQRT1_2, z: Math.SQRT1_2 };
+    const physics = new FixedRaycastPhysics({ distance: 1.06, normal: n });
+    const handle = testHandle(physics);
+    const probe = new GroundProbeSystem(physics, handle);
+    const prev = createPlayerState({ x: 0, y: 2, z: 0 });
+    const curr = createPlayerState({ x: 0, y: 2.1, z: 0 });
+    prev.grounded = true;
+    new SurfaceFollowSystem(physics, handle, probe).retain(prev, curr, FIXED_DT);
+    const surfaceY = 2.1 - 1.06;
+    expect(curr.grounded).toBe(true);
+    expect(curr.position.y - surfaceY).toBeCloseTo(0.5 + 0.3 / n.y + 0.05);
+    expect(curr.groundPoint.y).toBeCloseTo(surfaceY);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Boarding preserves the fall (3g); condition clears only on disembark
 // ---------------------------------------------------------------------------

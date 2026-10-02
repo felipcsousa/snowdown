@@ -79,6 +79,23 @@ export function terrainHeightAt(grid: TerrainSampleGrid, x: number, z: number): 
   return lerp(lerp(h00, h10, tx), lerp(h01, h11, tx), tz);
 }
 
+/** Height on the exact (a,c,b)/(b,c,d) triangles drawn and collided with.
+ * Bilinear sampling remains useful while authoring, but cannot seat props
+ * or riders on a non-planar grid cell. */
+export function terrainMeshHeightAt(grid: TerrainSampleGrid, x: number, z: number): number {
+  const fx = clampF((x - grid.originX) / grid.cellSize, 0, grid.cols - 1);
+  const fz = clampF((z - grid.originZ) / grid.cellSize, 0, grid.rows - 1);
+  const c = Math.min(grid.cols - 2, Math.floor(fx));
+  const r = Math.min(grid.rows - 2, Math.floor(fz));
+  const u = fx - c,
+    v = fz - r;
+  const a = grid.heights[r * grid.cols + c]!;
+  const b = grid.heights[r * grid.cols + c + 1]!;
+  const cc = grid.heights[(r + 1) * grid.cols + c]!;
+  const d = grid.heights[(r + 1) * grid.cols + c + 1]!;
+  return u + v <= 1 ? a + (b - a) * u + (cc - a) * v : d + (cc - d) * (1 - u) + (b - d) * (1 - v);
+}
+
 /** Surface normal via central differences (1 m spacing), normalized. */
 export function terrainNormalAt(grid: TerrainSampleGrid, x: number, z: number, out?: Vec3): Vec3 {
   const d = 1;

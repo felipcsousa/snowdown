@@ -2,7 +2,7 @@ import {
   buildPinePeakMountain,
   type PinePeakMountain,
 } from '../simulation/mountain/pinepeak/pinepeakMountain';
-import { terrainHeightAt } from '../simulation/mountain/TerrainGrid';
+import { terrainMeshHeightAt } from '../simulation/mountain/TerrainGrid';
 import {
   placePinePeakScenery,
   type PinePeakScenery,
@@ -36,7 +36,7 @@ export function toTransferable(baked: PinePeakBaked): unknown {
 export function fromTransferable(data: unknown): PinePeakBaked {
   const baked = data as PinePeakBaked;
   const grid = baked.mountain.terrain.grid;
-  baked.mountain.terrain.heightAt = (x, z) => terrainHeightAt(grid, x, z);
+  baked.mountain.terrain.heightAt = (x, z) => terrainMeshHeightAt(grid, x, z);
   return baked;
 }
 

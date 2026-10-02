@@ -1,4 +1,9 @@
-import { createTerrainGrid, terrainHeightAt, type TerrainGrid } from '../TerrainGrid';
+import {
+  createTerrainGrid,
+  terrainHeightAt,
+  terrainMeshHeightAt,
+  type TerrainGrid,
+} from '../TerrainGrid';
 import { fbm, mix, noise2, ridged, smoothstep } from './noise';
 import {
   ANCHORS,
@@ -10,6 +15,8 @@ import {
   PISTES,
   STATION_PAD_BOUNDS,
   SUMMIT_PLAZA,
+  SUMMIT_LAUNCH_POINTS,
+  SUMMIT_Y,
   VILLAGE,
   liftLoadingPlan,
   liftStationFrame,
@@ -555,6 +562,46 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
     }
   }
 
+  // A dedicated summit launch lane, above the blended three-piste junction.
+  // Overlapping shoulders used to flatten the opening. Station pads and
+  // unload ramps stamp afterward so their level surfaces stay authoritative.
+  let launchArc = 0;
+  const launchCurve = sampleCurve(SUMMIT_LAUNCH_POINTS, SAMPLE_STEP_M);
+  const launchSamples = launchCurve.map((point, i) => {
+    if (i > 0)
+      launchArc += Math.hypot(point.x - launchCurve[i - 1]!.x, point.z - launchCurve[i - 1]!.z);
+    return { ...point, s: launchArc };
+  });
+  for (let r = 0; r < rows; r++) {
+    const z = grid.originZ + r * cellSize;
+    if (z < launchSamples[0]!.z - 100 || z > launchSamples[0]!.z + 20) continue;
+    for (let c = 0; c < cols; c++) {
+      const x = grid.originX + c * cellSize;
+      let distance = Infinity,
+        along = 0;
+      for (let i = 1; i < launchSamples.length && launchSamples[i - 1]!.s < 85; i++) {
+        const a = launchSamples[i - 1]!,
+          b = launchSamples[i]!;
+        const dx = b.x - a.x,
+          dz = b.z - a.z;
+        const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz)));
+        const d = Math.hypot(x - a.x - t * dx, z - a.z - t * dz);
+        if (d < distance) {
+          distance = d;
+          along = mix(a.s, b.s, t);
+        }
+      }
+      const weight =
+        (1 - smoothstep(7, 16, distance)) * (1 - smoothstep(launchArc - 18, launchArc, along));
+      if (weight <= 0) continue;
+      const k = r * cols + c;
+      h[k] = mix(h[k]!, SUMMIT_Y + 4 - SUMMIT_KICK_GRADE * along, weight);
+      groom[k] = Math.max(groom[k]!, weight);
+      clearing[k] = Math.max(clearing[k]!, weight);
+      if (weight > 0.5) grid.groomed[k] = 1;
+    }
+  }
+
   // --- lift terminals: a flat, groomed, tree-free pad under each footprint.
   // Last, so neither a corridor ending on a plaza nor the natural slope tilts
   // the station (its apron is a slab, not a retaining wall). The pad takes the
@@ -629,7 +676,7 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
           const z = cellZ(Math.floor(k / cols));
           const local = worldToStation(frame, x, z);
           const sd = padSignedDistance(pad, local.x, local.y);
-          h[k] = mix(h[k]!, padY, 1 - smoothstep(0, STATION_PAD_FALLOFF_M, sd));
+          h[k] = mix(h[k]!, padY, 1 - smoothstep(3, STATION_PAD_FALLOFF_M, sd));
           // Groom: the pad and a soft, wobbling margin, corduroy along the line.
           const wobble = noise2(x * 0.06, z * 0.06, 41) * 7;
           groomTo(
@@ -716,7 +763,7 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
     clearing,
     anchorY,
     pisteProfiles,
-    heightAt: (x, z) => terrainHeightAt(grid, x, z),
+    heightAt: (x, z) => terrainMeshHeightAt(grid, x, z),
   };
 }
 

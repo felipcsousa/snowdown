@@ -31,6 +31,7 @@ import {
   nodeTraffic,
   pisteHazards,
   solidHazards,
+  type StaticCrowdPlan,
 } from './pinepeakNodes';
 import { LiftDepartures } from './pinepeakLiftDepartures';
 import { LiftTraffic } from './pinepeakLiftTraffic';
@@ -38,6 +39,7 @@ import {
   buildPlazaLife,
   buildVillage,
   villageBuildings,
+  villageCollisionGeometry,
   type BuildingFilter,
   type BuildingFootprint,
   type VillageBuilding,
@@ -103,6 +105,11 @@ export interface PinePeakScenery {
   buildings: BuildingFootprint[];
   /** Chalet specs + their collider boxes (computed once, shared by both). */
   village: VillageBuilding[];
+  /** The crowd's static plan (plain data, cloneable to the main thread):
+   *  who stands where and the routes everyone walks, cut around the same
+   *  hazards the rider rides past — computed HERE, in the bake, so the
+   *  visual assembly never re-runs placement or obstacle rasterisation. */
+  crowd: StaticCrowdPlan;
   obstacles: TrimeshDesc;
   rideable: TrimeshDesc;
 }
@@ -186,7 +193,12 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
     (r) => !keepOut.some((o) => Math.hypot(r.x - o.x, r.z - o.z) < o.radius + r.scale),
   );
   const builder = new ObstacleColliderBuilder();
-  for (const b of buildings) builder.addBox(b.x, b.y, b.z, b.width, b.height, b.depth, b.yaw);
+  const buildingMatrix = new THREE.Matrix4();
+  for (const b of village) {
+    const geometry = villageCollisionGeometry(b);
+    builder.addGeometry(geometry, buildingMatrix);
+    geometry.dispose();
+  }
   addTreeColliders(builder, trees.core);
   addSnowgunColliders(builder, snowguns);
   addRockColliders(builder, rocks);
@@ -243,6 +255,25 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
   addRescueSledColliders(builder, mountain.terrain.heightAt);
   addLanguageColliders(builder, language, mountain.terrain.heightAt);
   addNearDetailColliders(builder, nearDetail);
+  const obstacles = builder.build();
+  const { pistes } = mountain.definition;
+  // The crowd's corridors are cut from the SAME obstacle collider the rider
+  // hits and the SAME language placement the scenery draws (one placement,
+  // one rasterisation — both in the bake, never again on the main thread).
+  const hazards = [
+    ...pisteHazards({
+      kickers: mountain.definition.kickers ?? [],
+      jibs: mountain.definition.jibs ?? [],
+      props: language,
+    }),
+    ...solidHazards(obstacles, mountain.terrain.heightAt, pistes),
+  ];
+  const crowd: StaticCrowdPlan = {
+    standers: nodeStanders(ambientBlocksStanding),
+    strollers: nodeStrollers(),
+    traffic: nodeTraffic(pistes, hazards),
+    departures: nodeDepartures(pistes),
+  };
   return {
     trees,
     snowguns,
@@ -253,7 +284,8 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
     village,
     beacons,
     berms: enclosure.berms,
-    obstacles: builder.build(),
+    crowd,
+    obstacles,
     rideable: { ...park.build(), querySurface: 'ground' },
   };
 }
@@ -270,19 +302,16 @@ const TOP_SEED = { summit: 5, other: 2 };
 
 /**
  * Everyone who stands, strolls, queues, rides and gets off on this mountain:
- * the layouts of pinepeakNodes with their simulations started.
+ * the baked static plan (scenery.crowd) with its simulations started. The
+ * heavy preparation — placement, hazard rasterisation, corridor cutting —
+ * already happened in the bake; this only constructs the live state.
  */
-function planCrowd(mountain: PinePeakMountain, scenery: PinePeakScenery): CrowdPlan {
-  const { pistes, kickers = [], jibs = [] } = mountain.definition;
-  const hazards = [
-    ...pisteHazards({ kickers, jibs, props: placeMountainLanguage(mountain) }),
-    ...solidHazards(scenery.obstacles, mountain.terrain.heightAt, pistes),
-  ];
+export function mountCrowd(plan: StaticCrowdPlan): CrowdPlan {
   return {
-    standers: nodeStanders(ambientBlocksStanding),
-    strollers: nodeStrollers(),
-    traffic: nodeTraffic(pistes, hazards).map((layout, i) => new LiftTraffic(layout, 101 + i)),
-    departures: nodeDepartures(pistes).map((layout, i) => {
+    standers: plan.standers,
+    strollers: plan.strollers,
+    traffic: plan.traffic.map((layout, i) => new LiftTraffic(layout, 101 + i)),
+    departures: plan.departures.map((layout, i) => {
       const top = new LiftDepartures(layout, 211 + i);
       top.seed(layout.liftId === 'summit-express' ? TOP_SEED.summit : TOP_SEED.other);
       return top;
@@ -307,6 +336,7 @@ export function buildPinePeakWorld(
   const terrain = buildPinePeakTerrain(mountain.terrain);
   root.add(terrain.group);
   disposers.push(() => terrain.dispose());
+  updaters.push((camera) => terrain.regions.update(camera));
 
   const forestTrees = scenery.trees;
   let forest = buildForest(forestTrees);
@@ -345,8 +375,9 @@ export function buildPinePeakWorld(
   let village = buildVillage(scenery.village);
   root.add(village.group);
   disposers.push(() => village.dispose());
+  updaters.push((camera) => village.regions.update(camera));
   // Shown as low-poly placeholders until the rider GLB lands and the crowd mounts.
-  const crowdPlan = planCrowd(mountain, scenery);
+  const crowdPlan = mountCrowd(scenery.crowd);
   const life = buildPlazaLife(heightAt, [
     ...crowdPlan.standers,
     ...crowdPlan.strollers.map((s) => ({ x: s.stops[0]!.x, z: s.stops[0]!.z, yaw: 0 })),
@@ -438,7 +469,12 @@ export function buildPinePeakWorld(
   return {
     root,
     lifts,
-    sceneryStats: () => ({ forest: forest.stats(), snowguns: gunVisuals.stats() }),
+    sceneryStats: () => ({
+      forest: forest.stats(),
+      snowguns: gunVisuals.stats(),
+      village: village.regions.stats(),
+      farRanges: terrain.regions.stats(),
+    }),
     setCollectedTokens: (ids) => tokens.setCollected(ids),
     setCharacter(template) {
       if (crowd || disposed) return;
