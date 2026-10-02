@@ -38,6 +38,10 @@ export class RapierPhysicsAdapter implements PhysicsWorld {
   async init(): Promise<void> {
     await ensureRapierInitialized();
     this.world = new RAPIER.World(this.gravity);
+    // Fast riders can hit a roof/wall seam more than once within a tick.
+    // One CCD substep leaves visible penetration at these compound contacts.
+    this.world.maxCcdSubsteps = 4;
+    this.world.numSolverIterations = 8;
   }
 
   private assertWorld(): RAPIER.World {
@@ -125,8 +129,8 @@ export class RapierPhysicsAdapter implements PhysicsWorld {
   /**
    * Grid terrain as a trimesh: one quad per grid cell split into two
    * +y-facing triangles. We build the buffers ourselves so the surface is
-   * bit-exact with the TerrainGrid bilinear sampler (within the shared
-   * diagonal split) — the native heightfield collider's index conventions
+   * identical to terrainMeshHeightAt and the rendered surface — the native
+   * heightfield collider's index conventions
    * proved unreliable to contract on (probed empirically, see ADR). Trimesh
    * is also what the future GLB terrain pipeline produces natively.
    */

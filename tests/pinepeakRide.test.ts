@@ -15,9 +15,11 @@ describe('PinePeak — every piste is a completable timed run', () => {
     it(`${layout.name} (${layout.difficulty})`, { timeout: 180_000 }, async () => {
       const result = await ride(layout.id);
       console.log(
-        `[ride] ${layout.id}: ${result.finished ? result.timeSec.toFixed(1) + ' s' : 'DNF'} · falls ${result.falls} · medals ${layout.medals.join('/')}`,
+        `[ride] ${layout.id}: ${result.finished ? result.timeSec.toFixed(1) + ' s' : 'DNF'} · ground clearance ${result.minTerrainClearance.toFixed(3)} m · board penetration ${result.maxRenderedBoardPenetration.toFixed(3)} m · falls ${result.falls} · medals ${layout.medals.join('/')}`,
       );
       expect(result.finished).toBe(true);
+      expect(result.minTerrainClearance).toBeGreaterThan(0.65);
+      expect(result.maxRenderedBoardPenetration).toBeLessThan(0.01);
       expect(result.falls).toBeLessThanOrEqual(2);
       // Bronze is within reach of a careful (braking) rider; gold is not.
       expect(result.timeSec).toBeLessThan(layout.medals[2]);

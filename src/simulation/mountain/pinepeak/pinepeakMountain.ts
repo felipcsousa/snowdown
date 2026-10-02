@@ -23,6 +23,7 @@ import {
   LIFTS,
   PISTES,
   VILLAGE,
+  SUMMIT_LAUNCH_POINTS,
   liftPriorityLane,
   liftUnloadVia,
   liftUnloadPlan,
@@ -280,10 +281,9 @@ export function buildPinePeakMountain(
   }
 
   // --- spawns ---
-  // Spawn on the plaza lip at the top of the Summit Line, facing the valley.
-  const red = profiles.get('summit-line')!;
-  const spawnAt = sampleAt(red, 6);
-  const spawnLook = sampleAt(red, 40);
+  // Spawn on the higher launch shoulder, clear of the lift unloading pad.
+  const spawnAt = SUMMIT_LAUNCH_POINTS[0]!;
+  const spawnLook = SUMMIT_LAUNCH_POINTS[1]!;
   spawnPoints.push({
     id: PINEPEAK_IDS.spawnSummit,
     position: { x: spawnAt.x, y: heightAt(spawnAt.x, spawnAt.z) + 1.2, z: spawnAt.z },

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BoardSurfaceClearance, type BoardSurfaceProbe } from './boardSurfaceClearance';
 import { PLAYER_JACKET_COLOR, installJacketRecolour } from './jacketRecolour';
 import type { Vec3 } from '../../simulation/state/Vec3';
 import { cross } from '../../simulation/physics/snowboardMath';
@@ -94,6 +95,7 @@ export class SnowboarderAvatar {
   readonly sprayAnchor: THREE.Object3D;
 
   private readonly leanGroup: THREE.Group;
+  private readonly surfaceClearance = new BoardSurfaceClearance();
   /** Board + bindings — kept regardless of which body is displayed. */
   private readonly rig: THREE.Group;
   /** Primitive body (fallback display until the GLB is attached). */
@@ -807,6 +809,11 @@ export class SnowboarderAvatar {
     // binds them — its pose comes from the clips + the body layer).
     this.morphs.update(leanRad, speed, edgePressure, grounded, controlAuthority, drive);
     this.sprayAnchor.position.x = -Math.sign(leanRad) * 0.16;
+  }
+
+  /** Clears the deck after banking/animation, without moving the physics body. */
+  clearBoardSurface(probe: BoardSurfaceProbe): number {
+    return this.surfaceClearance.apply(this.object, this.boardGroup, probe);
   }
 
   /** World position of the board-tail spray anchor (matrix updated here). */

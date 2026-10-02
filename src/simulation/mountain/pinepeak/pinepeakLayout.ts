@@ -36,6 +36,12 @@ export const VILLAGE_Y = 2;
 export const LAKE_Y = 30;
 
 export const SUMMIT_PLAZA: XZ & { radius: number } = { x: 4, z: 864, radius: 20 };
+/** Higher starting shoulder, clear of the Summit Express unloading apron. */
+export const SUMMIT_LAUNCH_POINTS: XZ[] = [
+  { x: -24, z: 870 },
+  { x: -28, z: 850 },
+  { x: -21.8, z: 822.2 },
+];
 export const VILLAGE: XZ & { radius: number } = { x: 30, z: -950, radius: 185 };
 export const LAKE: XZ & { rx: number; rz: number } = { x: -1010, z: -720, rx: 225, rz: 160 };
 
@@ -255,9 +261,14 @@ export const LIFTS: LiftLayout[] = [
       choices: {
         // West: the Pine Traverse leaves from the plaza itself, a metre
         // above the chute (below it, the Summit Line's roll-off is a trough
-        // with a bank to climb). Released on the plaza, along the piste's
-        // own first metres: over its crest and down.
-        left: { pisteId: 'pine-traverse', release: { x: -8, z: 854 }, toward: { x: -30, z: 847 } },
+        // with a bank to climb). Released past the summit launch lane's
+        // shoulder (SUMMIT_LAUNCH_POINTS), which rises across the way: from
+        // there it is the piste's own first metres, all downhill.
+        left: {
+          pisteId: 'pine-traverse',
+          release: { x: -33, z: 845 },
+          toward: { x: -55, z: 836.5 },
+        },
         // East: south of the station, then under the line to the Ridge Run.
         // Out past the chute's rail and the operator's hut first.
         right: {

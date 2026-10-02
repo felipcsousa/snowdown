@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-const TILE = 256;
+const TILE = 512;
 const KINDS: Record<string, number> = {
   V_WOOD: 1,
   V_DOOR: 1,
@@ -25,8 +25,13 @@ export function surfaceCoordinates(g: THREE.BufferGeometry, material: string): v
       ny = Math.abs(n?.getY(i) ?? 1);
     const nz = Math.abs(n?.getZ(i) ?? 0);
     const horizontal = nx > nz ? p.getZ(i) : p.getX(i);
-    uv[i * 2] = horizontal * 0.5;
-    uv[i * 2 + 1] = (ny > Math.max(nx, nz) ? p.getZ(i) : p.getY(i)) * 0.5;
+    const vertical = ny > Math.max(nx, nz) ? p.getZ(i) : p.getY(i);
+    // 38 cm wall boards; doors and shutters have vertical grain. Joinery
+    // uses a longer grain tile so thin rails do not acquire siding seams.
+    const joinery = ['V_FASCIA', 'V_TRIM'].includes(material);
+    const upright = ['V_DOOR', 'V_SHUTTER'].includes(material);
+    uv[i * 2] = (upright ? vertical : horizontal) * (joinery ? 0.14 : 0.25);
+    uv[i * 2 + 1] = (upright ? horizontal : vertical) / (joinery ? 9 : 2.28);
   }
   // Three's bump shader also needs a UV attribute, even with custom projection.
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
@@ -63,17 +68,18 @@ export function createSurfaceAtlas(): THREE.DataTexture {
           );
           const knot = Math.exp(-((shift - 0.3) ** 2 * 900 + (within - 0.55) ** 2 * 40));
           tone = seam
-            ? 0.74
-            : 0.86 + (board - 0.5) * 0.16 + streak * 0.04 + fine * 0.035 - knot * 0.14;
+            ? 0.66
+            : 0.91 + (board - 0.5) * 0.18 + streak * 0.075 + fine * 0.035 - knot * 0.2;
           height = seam ? 0.22 : 0.52 + streak * 0.06 - knot * 0.06 + (within - 0.5) * 0.08;
         } else if (kind === 1) {
           const row = Math.floor(v * 4),
             offset = (row % 2) * 0.5;
           const bx = (u * 3 + offset) % 1,
             by = (v * 4) % 1;
-          const mortar = bx < 0.025 || by < 0.04;
+          const chipped = noise(Math.floor(x / 7), Math.floor(y / 5)) * 0.012;
+          const mortar = bx < 0.024 + chipped || by < 0.032 + chipped;
           const block = noise(Math.floor(u * 3 + offset), row);
-          tone = mortar ? 0.65 : 0.83 + block * 0.14 + fine * 0.055;
+          tone = mortar ? 0.64 : 0.78 + block * 0.19 + fine * 0.07;
           height = mortar ? 0.18 : 0.58 + fine * 0.09;
         } else if (kind === 2) {
           tone = 0.94 + fine * 0.055;
@@ -91,6 +97,7 @@ export function createSurfaceAtlas(): THREE.DataTexture {
   texture.magFilter = THREE.LinearFilter;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.generateMipmaps = true;
+  texture.anisotropy = 8;
   texture.needsUpdate = true;
   return texture;
 }
@@ -99,7 +106,7 @@ export function createSurfaceAtlas(): THREE.DataTexture {
 export function applyVillageSurfaces(material: THREE.MeshStandardMaterial): THREE.DataTexture {
   const atlas = createSurfaceAtlas();
   material.bumpMap = atlas;
-  material.bumpScale = 0.035;
+  material.bumpScale = 0.075;
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -121,7 +128,9 @@ export function applyVillageSurfaces(material: THREE.MeshStandardMaterial): THRE
           // Half texel inset avoids leaking into the adjacent material tile.
           vec2 at = vec2((max(0.0, vSurfaceKind - 1.0) + mix(0.004, 0.996, tile.x)) / 4.0,
                          mix(0.004, 0.996, tile.y));
-          return texture2D(bumpMap, at);
+          // Differentiate the unwrapped projection: fract() otherwise
+          // selects blurry mip levels along every plank/tile boundary.
+          return textureGrad(bumpMap, at, dFdx(p) * vec2(0.25, 1.0), dFdy(p) * vec2(0.25, 1.0));
         }`,
       )
       .replace(
@@ -153,6 +162,6 @@ export function applyVillageSurfaces(material: THREE.MeshStandardMaterial): THRE
         }`,
       );
   };
-  material.customProgramCacheKey = () => 'village-surfaces-v3';
+  material.customProgramCacheKey = () => 'village-surfaces-v4';
   return atlas;
 }

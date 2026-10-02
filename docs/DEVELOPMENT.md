@@ -52,6 +52,51 @@ blender -b -P tools/blender/build_pinepeak_library.py
 blender -b -P tools/blender/build_park_library.py
 ```
 
+Para refinar só as casas, mantendo os demais modelos distribuídos:
+
+```bash
+blender -b -P tools/blender/refine_village_buildings.py
+```
+
+O script salva `assets/pinepeak/village_refined.blend`, atualiza a biblioteca
+GLB e gera `src/render/mountain/pinepeak/villageCollisionTemplates.ts` a
+partir dos mesmos volumes estruturais. O gerador completo também escreve
+esses colliders. Não edite os buffers gerados à mão.
+
+A colisão de cada casa é um ORÇAMENTO DE CONTATOS autorado junto com a arte
+(`CONTACT_TRIANGLE_BUDGET` em `village_buildings.py`): paredes, telhados
+inclinados (o hull da neve CRU, sem a escultura), sacadas, degraus, chaminés
+e marquises conservam sua forma física; ferragens, soleiras e toldos de
+tecido não entram — a parede atrás delas já bloqueia, e um toldo inclinado
+em altura de cabeça só desviaria o rider para baixo. O próprio build valida
+os contatos contra a arte (raios de aproximação e de pouso por BVH) e falha
+se um volume alcançável ficar sem contato;
+`tools/blender/regen_village_collisions.py` regenera só os templates, sem
+re-exportar o GLB. A casa principal procedural (lodge/capela) usa suas
+próprias primitivas de contato (`chaletContactParts`).
+
+`tests/pinepeakContacts.test.ts` confere o centro dos dois triângulos de
+cada célula do terreno, testa a saída do spawn sem remar, aproximações às
+quatro fachadas de todas as casas a 180 km/h e o orçamento de triângulos
+dos contatos da vila. `tests/pinepeakRide.test.ts` percorre as cinco pistas
+e mede a folga da cápsula e dos vértices da prancha renderizada.
+`roofSnow.test.ts` verifica a neve e a entrada da casa principal.
+A altura pública do terreno usa a triangulação do render/collider;
+a interpolação bilinear é usada apenas durante o desenho do terreno.
+
+O batching do cenário é REGIONAL (`sceneryRegions.ts`): a vila merge por
+setor ao redor da praça (o hamlet do lago é uma região própria) e as serras
+distantes ficam em tiles 4×4. Um módulo só decide o que desenha e o que
+projeta sombra — região fora do frustum (com margem) fica oculta, região
+além do volume de sombra do sol (~±340 m) sai do passe de sombras. O HUD
+técnico mostra `Village regions` e `Far range tiles`.
+
+O plano da multidão (`StaticCrowdPlan`) é produzido NO BAKE, junto do
+colisor de obstáculos e do placement de linguagem que ele contorna; a
+montagem visual só instancia `LiftTraffic`/`LiftDepartures` a partir dos
+layouts (waypoints puros, clonáveis para a main thread — nada de
+rasterização de hazards nem placement duplicado pós-bake).
+
 O rider tenta primeiro o modelo animado, depois as variantes de pose e
 rígida; se todas falharem, usa um avatar primitivo. A biblioteca de park é
 opcional e tem visual procedural como fallback. Terreno e cenário são

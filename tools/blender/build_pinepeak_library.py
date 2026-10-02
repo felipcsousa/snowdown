@@ -481,6 +481,7 @@ def build():
 
     importlib.reload(village_buildings)
     objs.extend(village_buildings.build_all())
+    village_buildings.write_collision_templates(ROOT)
 
     # snowboard rack (see board_rack.py) — a root empty with two children
     import board_rack

@@ -14,10 +14,13 @@ import {
 import { CrowdTrack, type TrackSample } from '../src/render/mountain/pinepeak/crowdTrack';
 import {
   LiftTraffic,
+  compileTrafficLayout,
   routeReach,
   routeShift,
+  type CompiledLayout,
 } from '../src/render/mountain/pinepeak/pinepeakLiftTraffic';
 import { LiftDepartures } from '../src/render/mountain/pinepeak/pinepeakLiftDepartures';
+import { mountCrowd } from '../src/render/mountain/pinepeak/pinepeakWorld';
 
 /**
  * The crowd is hand-routed set dressing that MOVES: every path a figure
@@ -124,6 +127,32 @@ function* along(track: CrowdTrack, stepM = 0.5): Generator<TrackSample & { s: nu
 }
 
 describe('PinePeak crowd', () => {
+  it('the baked crowd plan is plain data the worker can clone to the main thread', () => {
+    const plan = sceneryOf().crowd;
+    const t0 = performance.now();
+    const cloned = structuredClone(plan);
+    const cloneMs = performance.now() - t0;
+    expect(cloned.standers.length).toBe(plan.standers.length);
+    expect(cloned.strollers.length).toBe(plan.strollers.length);
+    expect(cloned.traffic.map((l) => l.liftId)).toEqual(plan.traffic.map((l) => l.liftId));
+    expect(cloned.departures.length).toBe(plan.departures.length);
+    // Layouts carry waypoints and corridor profiles — no CrowdTrack instances
+    // (their methods would not survive the clone).
+    expect(plan.traffic.every((l) => Array.isArray(l.mazePath))).toBe(true);
+    expect(plan.traffic.every((l) => l.routes.every((r) => Array.isArray(r.path)))).toBe(true);
+    expect(plan.departures.every((d) => Array.isArray(d.chutePath))).toBe(true);
+    // And the runtime mounts from them without re-running any placement.
+    const t1 = performance.now();
+    const mounted = mountCrowd(plan);
+    const mountMs = performance.now() - t1;
+    expect(mounted.traffic.length).toBe(plan.traffic.length);
+    expect(mounted.departures.length).toBe(plan.departures.length);
+    expect(mounted.traffic.every((t) => t.riders.length > 0)).toBe(true);
+    console.log(
+      `[crowd bake] clone ${cloneMs.toFixed(1)} ms · mount ${mountMs.toFixed(1)} ms · ` +
+        `${plan.traffic.length} bases, ${plan.departures.length} tops`,
+    );
+  });
   const hazards = (): ReturnType<typeof pisteHazards> => [
     ...pisteHazards({
       kickers: mountainOf().definition.kickers ?? [],
@@ -139,9 +168,13 @@ describe('PinePeak crowd', () => {
   let layouts: ReturnType<typeof nodeTraffic> | null = null;
   const traffic = (): ReturnType<typeof nodeTraffic> =>
     (layouts ??= nodeTraffic(mountainOf().definition.pistes, hazards()));
+  let compiledLayouts: CompiledLayout[] | null = null;
+  /** The same layouts with their CrowdTracks compiled (what reads tracks uses). */
+  const compiled = (): CompiledLayout[] =>
+    (compiledLayouts ??= traffic().map(compileTrafficLayout));
 
   it('every lift base has arrivals, a maze and a loading point', () => {
-    const layouts = traffic();
+    const layouts = compiled();
     expect(layouts.map((l) => l.liftId).sort()).toEqual(
       mountainOf()
         .definition.lifts.map((l) => l.id)
@@ -167,7 +200,7 @@ describe('PinePeak crowd', () => {
   it(
     'the arrivals ride and skate clear of everything solid',
     () => {
-      for (const layout of traffic()) {
+      for (const layout of compiled()) {
         for (const route of layout.routes) {
           for (const p of along(route.track)) {
             // Turns and dodges swing up to the corridor's reach either side.
@@ -192,7 +225,7 @@ describe('PinePeak crowd', () => {
     'the arrivals stay on the groomed corridor while they carve',
     () => {
       const { grid } = mountainOf().terrain;
-      for (const layout of traffic()) {
+      for (const layout of compiled()) {
         for (const route of layout.routes) {
           for (const p of along(route.track, 4)) {
             if (p.s > route.rideEnd - 30) break;
@@ -218,7 +251,7 @@ describe('PinePeak crowd', () => {
       const props = placeMountainLanguage(mountainOf());
       // Riders go THROUGH arches and gates and between the corral barriers.
       const posts = props.filter((p) => p.kind !== 'finishArch' && p.kind !== 'startGate');
-      for (const layout of traffic()) {
+      for (const layout of compiled()) {
         for (const route of layout.routes) {
           for (const p of along(route.track, 1)) {
             const reach = routeReach(route, p.s);
@@ -252,7 +285,7 @@ describe('PinePeak crowd', () => {
   it(
     'the queue maze keeps off the station columns and cabin',
     () => {
-      for (const layout of traffic()) {
+      for (const layout of compiled()) {
         for (const p of along(layout.maze, 0.25)) {
           expect(clearance(p.x, p.z), `${layout.liftId} maze s ${p.s}`).toBeGreaterThan(0.55);
         }
@@ -265,7 +298,7 @@ describe('PinePeak crowd', () => {
   it(
     'every piste keeps a rideable line past its jumps and boxes',
     () => {
-      for (const layout of traffic()) {
+      for (const layout of compiled()) {
         for (const route of layout.routes) {
           let narrowest = Infinity;
           for (let s = 0; s < route.rideEnd - 40; s += 4)
@@ -281,7 +314,11 @@ describe('PinePeak crowd', () => {
   it(
     'riders get off at the top, clear of the station, and join a piste',
     () => {
-      const tops = nodeDepartures(mountainOf().definition.pistes);
+      const tops = nodeDepartures(mountainOf().definition.pistes).map((t) => ({
+        ...t,
+        chute: new CrowdTrack(t.chutePath),
+        ways: t.ways.map((w) => ({ ...w, track: new CrowdTrack(w.path) })),
+      }));
       expect(tops.map((t) => t.liftId).sort()).toEqual(
         traffic()
           .map((l) => l.liftId)
@@ -301,7 +338,7 @@ describe('PinePeak crowd', () => {
               `${top.liftId} way at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}`,
             ).toBeGreaterThan(1.5);
           // The hand-over lands on the traffic's own route, where the way ends.
-          const lane = traffic().find((l) => l.liftId === way.join!.liftId)!;
+          const lane = compiled().find((l) => l.liftId === way.join!.liftId)!;
           const route = lane.routes.find((r) => r.pisteId === way.join!.pisteId)!;
           const on = route.track.sample(way.join!.s, { x: 0, z: 0, tx: 0, tz: 0 });
           const end = way.track.sample(way.track.length, { x: 0, z: 0, tx: 0, tz: 0 });

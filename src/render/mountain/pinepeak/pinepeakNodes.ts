@@ -658,7 +658,7 @@ export function nodeTraffic(
       };
       const runIn = smoothPath([run[run.length - 1]!, ...arrival.via, lineUp, entry]);
       const route: TrafficRoute = {
-        track: new CrowdTrack([...run, ...runIn.slice(1)]),
+        path: [...run, ...runIn.slice(1)],
         rideEnd,
         weaveM: arrival.weaveM,
         weight: arrival.weight,
@@ -673,7 +673,7 @@ export function nodeTraffic(
     layouts.push({
       liftId: base.liftId,
       routes,
-      maze: new CrowdTrack(maze),
+      mazePath: maze,
       load: stationToWorld(frame, LOAD_POINT[0], LOAD_POINT[1]),
       loadAhead: frame.ay,
       // Pen → lane: the pair's far seat is the one away from the queue.
@@ -804,13 +804,27 @@ export function nodeDepartures(pistes: readonly PisteLine[]): DepartureLayout[] 
       while (end < line.length - 1 && arcs[end]! - arcs[join]! < way.onPisteM) end++;
       const onPiste = line.slice(join, end + 1).map((p) => ({ x: p.x, z: p.z }));
       ways.push({
-        track: new CrowdTrack(smoothPath([strap, ...way.via, ...onPiste])),
+        path: smoothPath([strap, ...way.via, ...onPiste]),
         weight: way.weight,
         join: { liftId: way.toLift, pisteId: way.pisteId, s: arcs[end]! - arcs[dropIn]! },
       });
     }
     if (ways.length === 0) continue;
-    layouts.push({ liftId: top.liftId, chute: new CrowdTrack(chute), spread, ways, capacity: 8 });
+    layouts.push({ liftId: top.liftId, chutePath: chute, spread, ways, capacity: 8 });
   }
   return layouts;
+}
+
+/**
+ * The mountain's whole crowd plan as PLAIN DATA: produced once in the bake
+ * (worker) alongside the scenery it walks through, and cloned to the main
+ * thread. The runtime (planCrowd in pinepeakWorld) only instantiates the
+ * live LiftTraffic/LiftDepartures from these layouts — no placement, no
+ * hazard rasterisation after the bake.
+ */
+export interface StaticCrowdPlan {
+  standers: readonly Stander[];
+  strollers: readonly Stroller[];
+  traffic: readonly TrafficLayout[];
+  departures: readonly DepartureLayout[];
 }

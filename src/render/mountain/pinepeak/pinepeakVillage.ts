@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { roofSnow } from './roofSnow';
+import { VILLAGE_COLLISION_TEMPLATES } from './villageCollisionTemplates';
+import { SceneryRegions, type SceneryRegion } from './sceneryRegions';
 import { surfaceCoordinates, applyVillageSurfaces } from './villageSurfaces';
 import { PROP_SCALE } from './pinepeakScale';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -189,7 +192,7 @@ function gable(
   return colored(g, color);
 }
 
-/** Two snow slabs + dark fascia under them. */
+/** Timber roof planes under one settled, rounded snow cap. */
 function roof(
   w: number,
   rise: number,
@@ -200,12 +203,9 @@ function roof(
   const half = w / 2 + overhang;
   const angle = Math.atan2(rise, w / 2);
   const slabLen = half / Math.cos(angle);
-  const parts: THREE.BufferGeometry[] = [];
+  const parts: THREE.BufferGeometry[] = [colored(roofSnow(w, rise, d, y, overhang), SNOW)];
   for (const side of [-1, 1]) {
-    for (const [thick, color, lift] of [
-      [0.7, SNOW, 0.25],
-      [0.25, FASCIA, -0.2],
-    ] as const) {
+    for (const [thick, color, lift] of [[0.25, FASCIA, -0.2]] as const) {
       const slab = new THREE.BoxGeometry(slabLen, thick, d + overhang * 2);
       slab.translate((side * slabLen) / 2, 0, 0);
       slab.rotateZ(side * -angle);
@@ -298,6 +298,7 @@ function doorZ(
   y0: number,
   w = 1.3,
   h = 2.1,
+  canopy = true,
 ): void {
   const zf = zFace + 0.03;
   parts.push(box(w, h, 0.1, x, y0 + h / 2, zf, DOOR));
@@ -307,6 +308,7 @@ function doorZ(
   parts.push(box(0.09, 0.09, 0.07, x + w * 0.34, y0 + h * 0.46, zf + 0.06, TRIM));
   parts.push(box(w * 0.86, 0.09, 0.06, x, y0 + h * 0.88, zf + 0.04, TRIM));
   parts.push(box(w + 0.5, 0.16, 0.3, x, y0 + 0.08, zFace + 0.15, STONE));
+  if (!canopy) return;
   parts.push(box(w + 0.9, 0.13, 0.9, x, y0 + h + 0.2, zFace + 0.45, DOOR));
   parts.push(box(w + 0.9, 0.09, 0.9, x, y0 + h + 0.31, zFace + 0.45, SNOW));
   for (const s of [-1, 1]) {
@@ -381,10 +383,13 @@ function buildChalet(
     const wy = 1 + floorH * f + floorH * 0.55;
     for (let c = 0; c < cols; c++) {
       const wx = -w / 2 + (w / cols) * (c + 0.5);
-      const bay = lodge && f > 0 && c % 3 === 1;
+      const bay = lodge && f > 0 && c % 3 === 1 && !(f === 1 && Math.abs(wx) < 4.7);
       const skip = lodge && f > 0 && !bay && hash01(salt, f * 31 + c, 7) < 0.15;
       for (const side of [-1, 1] as const) {
         if (skip) continue;
+        // The entrance occupies these ground-floor bays. Do not leave
+        // a second set of frames/glass behind its projecting wall.
+        if (lodge && f === 0 && side === 1 && Math.abs(wx) < 4.2) continue;
         paneZ(parts, win, wx, (side * d) / 2, wy, side, lodge && f > 0);
       }
       if (bay) {
@@ -413,25 +418,35 @@ function buildChalet(
   // Gable window.
   paneZ(parts, win, 0, d / 2, 1 + wallH + rise * 0.35, 1, false);
 
-  // A projecting entrance bay on the ground floor: the base of a wide lodge
-  // is what tells you where the door is, and it breaks the wall's flat run.
   if (lodge) {
-    parts.push(box(7.2, 4.2, 1.1, 0, 1 + 2.1, d / 2 + 0.55, wood));
-    parts.push(box(7.8, 0.3, 1.5, 0, 1 + 4.3, d / 2 + 0.6, SNOW));
-    for (const s of [-1, 1]) {
-      paneZ(parts, win, s * 2.6, d / 2 + 1.1, 1 + 2.2, 1, false);
+    // One recessed doorway and one supported entrance roof. The old solid
+    // bay + leaf + small canopy + upper cap read as overlapping entrances.
+    const face = d / 2 + 1.1;
+    const opening = 1.95;
+    const pierWidth = (7.2 - opening) / 2;
+    for (const side of [-1, 1]) {
+      parts.push(
+        box(pierWidth, 4.2, 1.1, side * (opening / 2 + pierWidth / 2), 3.1, d / 2 + 0.55, wood),
+      );
+      parts.push(box(0.7, 4.2, 0.5, side * 3.75, 3.1, face - 0.15, STONE));
+      parts.push(box(0.14, 2.45, 0.18, side * (opening / 2 - 0.07), 2.225, face + 0.015, FASCIA));
+      paneZ(parts, win, side * 2.6, face, 3.2, 1, false);
     }
-    // The house sign over the door: a painted board on two brackets.
-    parts.push(box(4.6, 0.9, 0.14, 0, 1 + 5.35, d / 2 + 0.62, SIGN));
-    parts.push(box(4.9, 0.12, 0.2, 0, 1 + 5.86, d / 2 + 0.62, TRIM));
-    parts.push(box(4.9, 0.12, 0.2, 0, 1 + 4.84, d / 2 + 0.62, TRIM));
-    parts.push(box(4.7, 0.08, 0.3, 0, 1 + 5.96, d / 2 + 0.64, SNOW));
-    // Stone piers framing the entrance bay.
-    for (const s of [-1, 1]) {
-      parts.push(box(0.7, 4.2, 0.5, s * 3.75, 1 + 2.1, d / 2 + 0.95, STONE));
+    parts.push(box(7.2, 1.75, 1.1, 0, 4.325, d / 2 + 0.55, wood));
+    parts.push(box(opening, 0.16, 0.18, 0, 3.37, face + 0.015, FASCIA));
+    doorZ(parts, 0, face - 0.12, 1, 1.65, 2.25, false);
+    parts.push(box(7.8, 0.18, 1.7, 0, 5.25, face - 0.35, FASCIA));
+    const cap = roofSnow(7.8, 0, 1.7, 5.34, 0, 0.18);
+    cap.translate(0, 0, face - 0.35);
+    parts.push(colored(cap, SNOW));
+    // Sign lives on the entrance header, clear of upstairs windows.
+    parts.push(box(4.6, 0.65, 0.12, 0, 4.28, face + 0.075, SIGN));
+    for (const y of [3.92, 4.64]) {
+      parts.push(box(4.8, 0.09, 0.16, 0, y, face + 0.075, FASCIA));
     }
+  } else {
+    doorZ(parts, 0, d / 2, 1, 1.3, 2.2);
   }
-  doorZ(parts, 0, d / 2 + (lodge ? 1.1 : 0), 1, lodge ? 1.6 : 1.3, 2.2);
 
   if (spec.kind === 'chapel') {
     const towerH = wallH + rise + 11;
@@ -454,13 +469,21 @@ function buildChalet(
   for (const part of parts) {
     const color = part.getAttribute('color');
     const tint = new THREE.Color().setRGB(color.getX(0), color.getY(0), color.getZ(0));
-    const material = tint.equals(STONE)
-      ? 'V_STONE'
-      : tint.equals(SNOW)
-        ? 'V_SNOW'
-        : tint.r > 0.65 && tint.g > 0.6
-          ? 'V_PLASTER'
-          : 'V_WOOD';
+    const hex = tint.getHex();
+    const material =
+      hex === STONE.getHex()
+        ? 'V_STONE'
+        : hex === SNOW.getHex()
+          ? 'V_SNOW'
+          : hex === DOOR.getHex() || hex === DOOR_PANEL.getHex()
+            ? 'V_DOOR'
+            : hex === FASCIA.getHex() || hex === TRIM.getHex()
+              ? 'V_FASCIA'
+              : hex === SHUTTER.getHex()
+                ? 'V_SHUTTER'
+                : tint.r > 0.65 && tint.g > 0.6
+                  ? 'V_PLASTER'
+                  : 'V_WOOD';
     surfaceCoordinates(part, material);
   }
   const body = mergeGeometries(parts)!;
@@ -589,7 +612,24 @@ export interface VillageVisuals {
   group: THREE.Group;
   /** The lit-window material (pinepeakAmbience raises its glow toward dusk). */
   windowMaterial: THREE.MeshStandardMaterial;
+  /** Regional visibility + shadow eligibility (update with the camera). */
+  regions: SceneryRegions;
   dispose(): void;
+}
+
+/** Village batching regions: sectors around the plaza (the rings all face
+ *  inward, so a sector is a natural all-or-nothing strip), plus the
+ *  lakeside hamlet as its own far region. */
+const VILLAGE_SECTORS = 6;
+/** Everything past this radius from the plaza is the hamlet's region. */
+const VILLAGE_HAMLET_RADIUS_M = 170;
+
+function villageSector(b: VillageBuilding): number {
+  const dx = b.spec.x - VILLAGE.x;
+  const dz = b.spec.z - VILLAGE.z;
+  if (Math.hypot(dx, dz) > VILLAGE_HAMLET_RADIUS_M) return VILLAGE_SECTORS;
+  const a = Math.atan2(dz, dx) + Math.PI;
+  return Math.min(VILLAGE_SECTORS - 1, Math.floor((a / (Math.PI * 2)) * VILLAGE_SECTORS));
 }
 
 /** One chalet as ONE datum: geometry spec + collider box, computed together
@@ -624,6 +664,84 @@ export function villageBuildings(
       },
     };
   });
+}
+
+/** Contact solids for the procedural chalet/lodge/chapel: the same walls,
+ * roof planes, gable, decks, entrance and tower the art draws — a dozen
+ * primitives, never the full artistic body (whose sculpted snow alone is
+ * thousands of triangles). Mirrors buildChalet's numbers. */
+function chaletContactParts(spec: ChaletSpec): THREE.BufferGeometry[] {
+  const { width: w, depth: d } = spec;
+  const floorH = chaletFloorH(spec);
+  const wallH = spec.floors * floorH;
+  const rise = w * (spec.kind === 'lodge' ? 0.36 : 0.42);
+  const parts = [
+    box(w + 0.4, 1.4, d + 0.4, 0, 0.3, 0, STONE),
+    box(w, wallH, d, 0, 1 + wallH / 2, 0, STONE),
+    gable(w, rise, d - 0.1, 1 + wallH, STONE),
+    box(0.9, 2.4, 0.9, w * 0.22, 1 + wallH + rise * 0.7, -d * 0.2, STONE),
+  ];
+  // Two sloped planes seated where the settled snow cap sits (the old
+  // pre-refinement collider roof, kept because it played well).
+  const half = w / 2 + 1.3;
+  const angle = Math.atan2(rise, w / 2);
+  const slabLen = half / Math.cos(angle);
+  for (const side of [-1, 1]) {
+    const slab = new THREE.BoxGeometry(slabLen, 0.7, d + 2.6);
+    slab.translate((side * slabLen) / 2, 0, 0);
+    slab.rotateZ(side * -angle);
+    slab.translate(0, 1 + wallH + rise + 0.25, 0);
+    parts.push(colored(slab, STONE));
+  }
+  if (spec.floors >= 2 && spec.kind !== 'lodge') {
+    parts.push(box(w * 0.9, 0.25, 1.4, 0, 1 + floorH * (spec.floors - 1), d / 2 + 0.7, STONE));
+  }
+  if (spec.kind === 'lodge') {
+    // The recessed entrance: header, snow cap, the painted sign on it and
+    // the stone piers framing it.
+    const face = d / 2 + 1.1;
+    parts.push(
+      box(7.2, 1.75, 1.1, 0, 4.325, d / 2 + 0.55, STONE),
+      box(4.6, 0.65, 0.12, 0, 4.28, face + 0.075, STONE),
+      box(7.8, 0.18, 1.7, 0, 5.25, face - 0.35, STONE),
+      box(0.7, 4.2, 0.5, -3.75, 3.1, face - 0.15, STONE),
+      box(0.7, 4.2, 0.5, 3.75, 3.1, face - 0.15, STONE),
+    );
+  }
+  if (spec.kind === 'chapel') {
+    const towerH = wallH + rise + 11;
+    parts.push(box(3.6, towerH, 3.6, 0, towerH / 2, -d / 2 - 1.2, STONE));
+  }
+  return parts;
+}
+
+/** The authored contact mesh of one building: the Blender template's
+ * rider-scale solids for typed buildings, the procedural primitives for the
+ * lodge/chapel — what you can hit, not everything you can see. */
+export function villageCollisionGeometry(building: VillageBuilding): THREE.BufferGeometry {
+  const { spec, baseY } = building;
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(spec.x, baseY, spec.z),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(0, spec.yaw, 0)),
+    new THREE.Vector3(1, 1, 1),
+  );
+  if (!spec.type) {
+    const parts = chaletContactParts(spec);
+    const merged = mergeGeometries(parts)!;
+    for (const g of parts) g.dispose();
+    merged.applyMatrix4(m);
+    return merged;
+  }
+  const template = VILLAGE_COLLISION_TEMPLATES[spec.type];
+  const nominal = BUILDING_TYPES[spec.type];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(template.positions, 3));
+  g.setIndex(template.indices);
+  const sx = spec.width / nominal.width,
+    sz = spec.depth / nominal.depth;
+  g.scale(sx, (sx + sz) / 2, sz);
+  g.applyMatrix4(m);
+  return g;
 }
 
 /** Uniform-ish scale of a typed building (heights follow the footprint). */
@@ -709,6 +827,12 @@ export interface TemplatePart {
  * Builds the village. With `templates` (the Blender library), typed
  * buildings use their authored models; without it — or for the lodge and
  * the chapel — the procedural chalet stands in.
+ *
+ * The batch is REGIONAL: buildings merge per sector around the plaza (the
+ * lakeside hamlet is its own region), so a camera looking away — or the
+ * shadow pass around a rider high above — submits only the regions that
+ * matter. The spatial policy itself lives in sceneryRegions; this is the
+ * adapter that decides what a region IS.
  */
 export function buildVillage(
   village: readonly VillageBuilding[],
@@ -716,26 +840,18 @@ export function buildVillage(
 ): VillageVisuals {
   const group = new THREE.Group();
   group.name = 'pinepeak-village';
-  const bodies: THREE.BufferGeometry[] = [];
-  const windows: THREE.BufferGeometry[] = [];
+  const regions: SceneryRegion[] = [];
+  const geometries: THREE.BufferGeometry[] = [];
+  const bySector = new Map<number, VillageBuilding[]>();
   for (const b of village) {
-    const parts = b.spec.type ? templates?.get(b.spec.type) : undefined;
-    if (parts) {
-      const built = buildTyped(b.spec, b.baseY, parts);
-      bodies.push(built.body);
-      if (built.windows) windows.push(built.windows);
-      continue;
-    }
-    const built = buildChalet(b.spec, b.baseY);
-    bodies.push(built.body);
-    windows.push(built.windows);
+    const sector = villageSector(b);
+    const list = bySector.get(sector);
+    if (list) list.push(b);
+    else bySector.set(sector, [b]);
   }
-  const bodyGeo = mergeGeometries(bodies)!;
-  const windowGeo = mergeGeometries(windows)!;
-  for (const g of [...bodies, ...windows]) g.dispose();
   const bodyMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    flatShading: true,
+    flatShading: false,
     roughness: 0.85,
   });
   const surfaceAtlas = applyVillageSurfaces(bodyMat);
@@ -749,19 +865,86 @@ export function buildVillage(
     emissiveIntensity: 0,
     roughness: 0.16,
   });
-  const body = new THREE.Mesh(bodyGeo, bodyMat);
-  body.castShadow = true;
-  body.receiveShadow = true;
-  const win = new THREE.Mesh(windowGeo, windowMat);
-  group.add(body, win);
+  for (const list of bySector.values()) {
+    const bodies: THREE.BufferGeometry[] = [];
+    const windows: THREE.BufferGeometry[] = [];
+    for (const b of list) {
+      const parts = b.spec.type ? templates?.get(b.spec.type) : undefined;
+      if (parts) {
+        const built = buildTyped(b.spec, b.baseY, parts);
+        bodies.push(built.body);
+        if (built.windows) windows.push(built.windows);
+        continue;
+      }
+      const built = buildChalet(b.spec, b.baseY);
+      bodies.push(built.body);
+      windows.push(built.windows);
+    }
+    const bodyGeo = mergeGeometries(bodies)!;
+    geometries.push(bodyGeo);
+    const root = new THREE.Group();
+    const body = new THREE.Mesh(bodyGeo, bodyMat);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    root.add(body);
+    if (windows.length) {
+      const windowGeo = mergeGeometries(windows)!;
+      geometries.push(windowGeo);
+      root.add(new THREE.Mesh(windowGeo, windowMat));
+    }
+    for (const g of [...bodies, ...windows]) g.dispose();
+    bodyGeo.computeBoundingSphere();
+    regions.push({ root, bounds: bodyGeo.boundingSphere! });
+    group.add(root);
+  }
+  const signs: Array<{ dispose(): void }> = [];
+  if (typeof document !== 'undefined') {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#f3ead6';
+      ctx.font = 'bold 76px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('PINEPEAK LODGE', 512, 68);
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      const material = new THREE.MeshStandardMaterial({
+        map: texture,
+        transparent: true,
+        alphaTest: 0.1,
+        roughness: 0.8,
+      });
+      signs.push(texture, material);
+      for (const building of village) {
+        if (building.spec.kind !== 'lodge') continue;
+        const geometry = new THREE.PlaneGeometry(4.4, 0.55);
+        const sign = new THREE.Mesh(geometry, material);
+        const yaw = building.spec.yaw;
+        const z = building.spec.depth / 2 + 1.24;
+        sign.position.set(
+          building.spec.x + Math.sin(yaw) * z,
+          building.baseY + 4.28,
+          building.spec.z + Math.cos(yaw) * z,
+        );
+        sign.rotation.y = yaw;
+        group.add(sign);
+        signs.push(geometry);
+      }
+    }
+  }
+  const scenery = new SceneryRegions(regions);
   return {
     group,
     windowMaterial: windowMat,
+    regions: scenery,
     dispose() {
-      bodyGeo.dispose();
-      windowGeo.dispose();
+      for (const g of geometries) g.dispose();
       bodyMat.dispose();
       surfaceAtlas.dispose();
+      for (const sign of signs) sign.dispose();
       windowMat.dispose();
       group.removeFromParent();
     },

@@ -1,7 +1,6 @@
 import { Rng } from '../../../simulation/Rng';
 import type { XZ } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
-import type { CrowdTrack } from './crowdTrack';
-import { type TrackSample } from './crowdTrack';
+import { CrowdTrack, type TrackSample } from './crowdTrack';
 
 /**
  * The other riders of a lift base (presentation only — they never collide,
@@ -23,8 +22,10 @@ import { type TrackSample } from './crowdTrack';
  */
 
 export interface TrafficRoute {
-  /** Spawn point (up the piste) → maze entry. */
-  track: CrowdTrack;
+  /** Spawn point (up the piste) → maze entry, as plain waypoints: layouts
+   *  are static data (baked in the worker and cloned to the main thread);
+   *  the live CrowdTrack is compiled where it is used. */
+  path: readonly XZ[];
   /** Track distance where the piste ends: turns before it, a straight coast after. */
   rideEnd: number;
   /** Widest half-swing of the turns on the piste part (m). */
@@ -57,8 +58,9 @@ export type Skill = 0 | 1 | 2;
 export interface TrafficLayout {
   liftId: string;
   routes: readonly TrafficRoute[];
-  /** Maze entry → wait line; riders stand on it one behind the other. */
-  maze: CrowdTrack;
+  /** Maze entry → wait line (riders stand on it one behind the other), as
+   *  plain waypoints — see TrafficRoute.path. */
+  mazePath: readonly XZ[];
   /** Loading point of the lane; the maze ends at the wait spot beside it. */
   load: XZ;
   /** Unit direction the chairs leave in. A pair waits one behind the other
@@ -71,6 +73,23 @@ export interface TrafficLayout {
   population: number;
   /** Chance that whoever waits at the line goes for the next chair. */
   boardChance: number;
+}
+
+/** A layout with its tracks compiled for the runtime. */
+export interface CompiledRoute extends Omit<TrafficRoute, 'path'> {
+  track: CrowdTrack;
+}
+export interface CompiledLayout extends Omit<TrafficLayout, 'mazePath' | 'routes'> {
+  maze: CrowdTrack;
+  routes: readonly CompiledRoute[];
+}
+
+export function compileTrafficLayout(layout: TrafficLayout): CompiledLayout {
+  return {
+    ...layout,
+    maze: new CrowdTrack(layout.mazePath),
+    routes: layout.routes.map((r) => ({ ...r, track: new CrowdTrack(r.path) })),
+  };
 }
 
 export type RiderMode = 'ride' | 'coast' | 'skate' | 'wait' | 'fall' | 'air';
@@ -279,6 +298,16 @@ export function skateSurge(push: number): number {
   return 0.75 + 0.65 * onSnow * onSnow;
 }
 
+/** What the movement math reads from a route (the compiled view of
+ *  TrafficRoute — see compileTrafficLayout). */
+export interface RouteTrack {
+  track: CrowdTrack;
+  rideEnd: number;
+  weaveM: number;
+  reach?: ArrayLike<number>;
+  shift?: ArrayLike<number>;
+}
+
 /** A corridor profile (one value every `REACH_STEP_M`) read `s` metres down. */
 function profileAt(profile: ArrayLike<number>, s: number): number {
   const f = s / REACH_STEP_M;
@@ -288,11 +317,12 @@ function profileAt(profile: ArrayLike<number>, s: number): number {
 }
 
 /** The corridor funnels to the run-in's width over the last metres of piste. */
-const funnel = (route: TrafficRoute, s: number): number => smooth01((route.rideEnd - s) / 30);
+const funnel = (route: Pick<RouteTrack, 'rideEnd'>, s: number): number =>
+  smooth01((route.rideEnd - s) / 30);
 
 /** Sideways room `s` metres down a route (m): the piste corridor, then a
  *  narrow run-in, then nothing at all into the portal. */
-export function routeReach(route: TrafficRoute, s: number): number {
+export function routeReach(route: RouteTrack, s: number): number {
   if (s >= route.rideEnd) {
     return RUN_IN_REACH_M * smooth01((route.track.length - s - 12) / 10);
   }
@@ -301,12 +331,13 @@ export function routeReach(route: TrafficRoute, s: number): number {
 }
 
 /** Middle of the corridor off the track `s` metres down a route (m). */
-export function routeShift(route: TrafficRoute, s: number): number {
+export function routeShift(route: RouteTrack, s: number): number {
   if (!route.shift?.length || s >= route.rideEnd) return 0;
   return profileAt(route.shift, s) * funnel(route, s);
 }
 
 export class LiftTraffic {
+  readonly layout: CompiledLayout;
   private readonly crew: Rider[] = [];
   readonly riders: readonly TrafficRider[] = this.crew;
   private readonly rng: Rng;
@@ -318,14 +349,12 @@ export class LiftTraffic {
   private readonly wait: XZ;
   private readonly loadDist: number;
 
-  constructor(
-    readonly layout: TrafficLayout,
-    seed: number,
-  ) {
+  constructor(layout: TrafficLayout, seed: number) {
+    this.layout = compileTrafficLayout(layout);
     this.rng = new Rng(seed);
     this.totalWeight = layout.routes.reduce((sum, r) => sum + r.weight, 0);
-    const mazeLen = layout.maze.length;
-    const end = layout.maze.sample(mazeLen, this.sample);
+    const mazeLen = this.layout.maze.length;
+    const end = this.layout.maze.sample(mazeLen, this.sample);
     this.wait = { x: end.x, z: end.z };
     this.loadDist = Math.hypot(layout.load.x - end.x, layout.load.z - end.z);
     const queued = Math.min(
@@ -385,7 +414,7 @@ export class LiftTraffic {
         rider.toGo = id * QUEUE_GAP_M;
       } else if (id < queued + riding) {
         this.dropIn(rider, this.pickRoute());
-        const route = layout.routes[rider.route]!;
+        const route = this.layout.routes[rider.route]!;
         // The first few of every piste are just setting off from its top (the
         // player starts up there: the mountain must not look empty from it);
         // the rest are somewhere between there and the skate run.
@@ -553,7 +582,7 @@ export class LiftTraffic {
   }
 
   /** Half-swing of this rider's turns at `s` (m). */
-  private swingAt(r: Rider, route: TrafficRoute, s: number): number {
+  private swingAt(r: Rider, route: RouteTrack, s: number): number {
     return (
       Math.min(route.weaveM * r.weaveAmp, routeReach(route, Math.min(s, route.rideEnd - 0.01))) *
       smooth01((route.rideEnd - s) / WEAVE_FADE_M) *
