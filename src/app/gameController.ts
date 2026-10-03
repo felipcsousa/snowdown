@@ -115,6 +115,9 @@ export interface GameControllerDeps {
   onFeedback?: (tone: ToastTone) => void;
   /** A modal of the game layer (trail map, lodge) opened or closed. */
   onMapChange?: (open: boolean) => void;
+  /** Where the sky is (day fraction), as the app's SkyDrift sees it — the
+   *  view models' "agora" line. Absent = the clock's own hour. */
+  skyNow?: () => number;
   /** The day changed by a cut (a night's sleep): the light should follow. */
   onDayChange?: () => void;
 }
@@ -150,10 +153,12 @@ export class GameController {
   private lesson: LessonRun | null = null;
   private lastRunIndex = 0;
   private readonly onFeedback: GameControllerDeps['onFeedback'];
+  private readonly skyNow: GameControllerDeps['skyNow'];
 
   constructor(deps: GameControllerDeps) {
     const { definition, content } = deps;
     this.onFeedback = deps.onFeedback;
+    this.skyNow = deps.skyNow;
     this.definition = definition;
     this.content = content;
     this.renderer = deps.renderer;
@@ -538,10 +543,6 @@ export class GameController {
     return weatherFor(this.notebook.seed, this.clock.day);
   }
 
-  /** Where today's sky really is (the app's SkyDrift lets it run a little
-   *  ahead of the clock between chairs); null = at the clock's own hour. */
-  skyFraction: number | null = null;
-
   /** Today's weather at a point of the day (0 morning … 1 golden hour):
    *  the sky moves with the chairs, like the light. */
   weatherAt(dayFraction: number): WeatherMoment {
@@ -558,7 +559,7 @@ export class GameController {
     return buildTodayView({
       clockLabel: this.clock.label,
       weather: this.weather,
-      skyNow: momentLabel(this.weatherAt(this.skyFraction ?? this.clock.fraction)),
+      skyNow: momentLabel(this.weatherAt(this.skyNow?.() ?? this.clock.fraction)),
       event: this.day.event(this.clock.day),
       eventWon: this.notebook.eventWonOn(this.clock.day),
       powderSec: this.day.powderSec,

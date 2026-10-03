@@ -238,6 +238,12 @@ export class GameApp {
     return this.skyDrift.at(lightFraction, game.dayFraction, game.dayFractionAfterChair);
   }
 
+  /** Where the sky is right now: where the light stands (which a lift ride
+   *  carries ahead), under the drift the mountain has covered on its own. */
+  private skyNow(): number {
+    return this.skyAt(this.dayLight?.shownFraction ?? this.game?.dayFraction ?? 0);
+  }
+
   /**
    * The weather of this frame. On a lift it crosses the hour with the
    * light, the clouds streaming overhead; out on the mountain it drifts on
@@ -249,14 +255,13 @@ export class GameApp {
     if (!this.game || !this.renderer) return;
     const riding = rideProgress !== null;
     this.skyDrift.advance(frameDeltaSec, this.game.dayFraction, !riding);
-    const sky = this.skyAt(this.dayLight?.shownFraction ?? this.game.dayFraction);
+    const sky = this.skyNow();
     // The light stands still between chairs: when the sky moved under it,
     // the same hour is applied again (a couple of times a second is plenty).
     if (Math.abs(sky - this.skyApplied) > SKY_REFRESH_STEP || Number.isNaN(this.skyApplied)) {
       this.skyApplied = sky;
       if (!riding) this.dayLight?.refresh();
     }
-    this.game.skyFraction = sky;
     this.renderer.setWeather(weatherLook(this.game.weatherAt(sky)));
     this.renderer.setSkyLapse(
       riding && !this.preferences.value.reducedMotion ? rideTimeLapse(rideProgress) : 0,
@@ -473,6 +478,9 @@ export class GameApp {
       content: bundle.game,
       // The overlays report; the modal owner above decides the pause.
       onMapChange: (open) => this.onGameOverlayChange(open),
+      // The view models ask where the sky is; only the app can answer (it
+      // owns the drift between chairs and where the light stands).
+      skyNow: () => this.skyNow(),
       onFeedback: (tone) => this.audio.cue(tone === 'info' ? 'start' : tone),
       // Waking up at the lodge is a cut: the morning light is simply there.
       onDayChange: () => {
