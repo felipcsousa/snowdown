@@ -35,7 +35,7 @@ interface Arc {
   mist: Track;
 }
 
-const NONE: Track = [0, 0, 0, 0, 0, 0, 0];
+const NONE: Track = Array.from({ length: KEYS }, () => 0);
 
 /** The ways each kind of day can go. The first is the plain one. */
 const ARCS: Record<Weather, readonly Arc[]> = {
@@ -125,6 +125,21 @@ const ARCS: Record<Weather, readonly Arc[]> = {
     },
   ],
 };
+
+// The tables above carry one key per chair of the day (KEYS): a change of
+// CHAIRS_PER_DAY must fail here, loudly, rather than have sample() read
+// past a track and turn the sky to NaN.
+for (const [weather, arcs] of Object.entries(ARCS)) {
+  for (const arc of arcs) {
+    for (const track of [arc.cover, arc.snowfall, arc.wind, arc.mist]) {
+      if (track.length !== KEYS) {
+        throw new Error(
+          `WeatherDay: ${weather} arc carries ${track.length} keys, expected ${KEYS}`,
+        );
+      }
+    }
+  }
+}
 
 /** New snow on the groom per chair of full snowfall. */
 const FRESH_PER_CHAIR = 0.45;

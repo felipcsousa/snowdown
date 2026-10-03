@@ -17,12 +17,8 @@ import type {
 } from '../MountainDefinition';
 import { towerIndicesAlong } from '../LiftPath';
 import type { Vec3 } from '../../state/Vec3';
-import {
-  bakePinePeakTerrain,
-  sampleCurve,
-  type PinePeakTerrain,
-  type PisteProfile,
-} from './pinepeakTerrain';
+import { bakePinePeakTerrain, type PinePeakTerrain, type PisteProfile } from './pinepeakTerrain';
+import { sampleCurve } from './pinepeakProfiles';
 import {
   ANCHORS,
   CONNECTORS,

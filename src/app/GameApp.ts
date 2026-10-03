@@ -13,7 +13,7 @@ import { RideAudio } from '../audio/RideAudio';
 import { iceField } from '../audio/rideAudioMix';
 import { RideDirector } from '../audio/rideDirector';
 import { nextTimeOfDay, timeOfDayPinned } from '../render/timeOfDay';
-import { DayLight } from '../render/DayLight';
+import { DayLight, type SkyCover } from '../render/DayLight';
 import { weatherLook } from '../render/weatherLook';
 import { rideTimeLapse, SkyDrift } from '../render/skyDrift';
 import { loadStance } from '../render/stance';
@@ -217,13 +217,18 @@ export class GameApp {
     this.audio.cue('back');
   }
 
+  /** The day's sky as the light sees it: the cover where the sky stands at
+   *  `lightFraction` (the day's own cover, drifting between chairs). */
+  private daySkyCover(): (lightFraction: number) => SkyCover {
+    const game = this.game;
+    if (!game) return () => ({ overcast: 0, haze: 0 });
+    return (lightFraction) => weatherLook(game.weatherAt(this.skyAt(lightFraction)));
+  }
+
   /** A new day's sky: its cover over the hours goes into the light. */
   private applyWeather(): void {
-    const game = this.game;
-    if (!game) return;
-    this.dayLight?.setOvercast((lightFraction) =>
-      weatherLook(game.weatherAt(this.skyAt(lightFraction))),
-    );
+    if (!this.game) return;
+    this.dayLight?.setOvercast(this.daySkyCover());
   }
 
   /** Where the sky is while the light shows `lightFraction` (see SkyDrift). */
@@ -505,10 +510,11 @@ export class GameApp {
     bundle.attach(this.renderer, (liftId) => liftSystem.chairCount(liftId));
 
     // The day's light follows the vacation clock — unless the URL pins one.
+    // The day's cover travels with the constructor's first bake: building
+    // the light clear and re-baking it a line later would spend a render.
     this.dayLight = timeOfDayPinned(window.location.hash)
       ? null
-      : new DayLight(this.renderer, this.game.dayFraction);
-    this.applyWeather();
+      : new DayLight(this.renderer, this.game.dayFraction, this.daySkyCover());
     this.game.announceDay();
 
     this.renderer.setCollisionProbe((origin, dir, maxDist) => {

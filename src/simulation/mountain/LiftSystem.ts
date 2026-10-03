@@ -348,17 +348,14 @@ export class LiftSystem {
         const lift = this.activeLift();
         if (!lift) break;
         if (input.liftSkipToTop) this.skipToTop(lift);
-        this.transport.rideProgress = Math.min(1, this.playerPathS(lift) / lift.loop.lineLength);
+        const pathS = this.playerPathS(lift);
+        this.transport.rideProgress = Math.min(1, pathS / lift.loop.lineLength);
         this.seatPlayer(lift, player);
         this.transport.arrival = Math.max(
           0,
-          Math.min(
-            1,
-            (this.playerPathS(lift) - (lift.loop.lineLength - TOP_TRIGGER_M - ARRIVAL_M)) /
-              ARRIVAL_M,
-          ),
+          Math.min(1, (pathS - (lift.loop.lineLength - TOP_TRIGGER_M - ARRIVAL_M)) / ARRIVAL_M),
         );
-        if (this.playerPathS(lift) >= lift.loop.lineLength - TOP_TRIGGER_M) {
+        if (pathS >= lift.loop.lineLength - TOP_TRIGGER_M) {
           this.disembark(lift, player, tick, input.steer ?? 0);
         }
         break;
