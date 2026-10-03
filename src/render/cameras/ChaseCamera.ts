@@ -31,6 +31,8 @@ export interface CameraFrameInput {
   onFoot?: boolean;
   /** Queueing / boarding / disembarking a lift (social framing). */
   boarding?: boolean;
+  /** Sitting down on the chair or standing up off it (side framing). */
+  chair?: boolean;
 }
 
 /**
@@ -62,6 +64,10 @@ function smoothstep(x: number, a: number, b: number): number {
  *  stays in frame at walking pace and on flats; aimed at the head the lens
  *  sat level and cropped the rider at the knees. */
 const LOOK_HEIGHT_M = 0.7;
+
+/** How far round to the rider's side the lens sits on the chair (rad). */
+const CHAIR_SIDE_RAD = 0.5;
+const LIFT_SIDE_RAD = 0.16;
 
 export class ChaseCamera {
   readonly camera: THREE.PerspectiveCamera;
@@ -96,6 +102,8 @@ export class ChaseCamera {
   private dipVel = 0;
   /** Eased 0..1 blend into the chairlift framing. */
   private liftBlend = 0;
+  /** Eased swing of the lens to the rider's side on the chair (rad). */
+  private chairSide = 0;
   private snapped = false;
   /** Smoothed free distance along rider→lens (m); NaN until first probed. */
   private clearDist = Number.NaN;
@@ -218,8 +226,17 @@ export class ChaseCamera {
     const sc = socialScales(this.social);
     const followDist = this.behindDistM * sc.dist + this.liftBlend * 3.2;
     const lagSec = (2 / Math.sqrt(t.stiffnessH)) * t.speedFollowCompensation;
-    const behindX = -Math.sin(heading) * followDist;
-    const behindZ = Math.cos(heading) * followDist;
+    // On the chair (and getting on or off it) the lens swings out to the
+    // rider's side: dead astern, the chair's hanger stands between the lens
+    // and everything — the rider sitting down, the line ahead, the top.
+    // (Wide while they sit down or stand up, close by; just clear of the
+    // hanger on the long ride up, where the lens trails far behind and a
+    // wider swing would carry it into the towers and the station walls.)
+    const side = input.chair === true && !onLift ? CHAIR_SIDE_RAD : onLift ? LIFT_SIDE_RAD : 0;
+    this.chairSide += (side - this.chairSide) * Math.min(1, dt * 2.2);
+    const astern = heading - this.chairSide;
+    const behindX = -Math.sin(astern) * followDist;
+    const behindZ = Math.cos(astern) * followDist;
 
     const desired = this.tmpA.set(
       input.position.x + behindX,

@@ -39,6 +39,9 @@ export interface TransportState {
   phaseKind: TransportPhaseKind;
   /** Progress 0..1 WITHIN the current `phaseKind`'s window; 0 when riding. */
   phaseT: number;
+  /** 0..1 over the last metres of the line while ON_LIFT (the top station is
+   *  coming: the rider gets ready to stand); 0 otherwise. */
+  arrival: number;
   /** Chair the rider sits on (index into the lift's chair poses); −1 if none. */
   chair: number;
   /** Current cable speed multiplier — ramps toward speedScaleTarget. */
@@ -56,6 +59,7 @@ export function createTransportState(): TransportState {
     phase: 0,
     phaseKind: 'riding',
     phaseT: 0,
+    arrival: 0,
     chair: -1,
     speedScale: 1,
     speedScaleTarget: 1,

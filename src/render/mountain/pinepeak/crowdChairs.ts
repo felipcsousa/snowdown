@@ -42,6 +42,8 @@ export interface ChairAtLoad {
 export interface Arrival {
   seat: Seat;
   yaw: number;
+  /** Where they sat when it did (world, the seated figure's origin). */
+  at: THREE.Vector3;
 }
 
 /** Seat of a chair passenger, chair frame (origin on the seat, faces −Z). */
@@ -69,7 +71,7 @@ const CROSS_TO_SHARE = 0.25;
 const STALE_SEC = 1;
 /** Seated riders are drawn on the chairs within this radius (m). */
 const PASSENGER_RADIUS_M = isMobileTier() ? 180 : 650;
-/** Most seated riders drawn at once, per jacket colour. */
+/** Most seated riders drawn at once, per person of the crowd (jacket). */
 const PASSENGERS_PER_JACKET = 14;
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -78,6 +80,7 @@ const ONE = new THREE.Vector3(1, 1, 1);
 const HALF_TURN = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI);
 const _seat = new THREE.Matrix4();
 const _at = new THREE.Vector3();
+const _arrived = new THREE.Matrix4();
 
 /** World matrix of a rider seated at `side` of chair `chair` (faces the way it travels). */
 export function seatMatrix(
@@ -189,7 +192,14 @@ export class ChairLine {
     for (const [chair, seats] of this.seats) {
       if (poses[chair]!.arc <= feed.lineLength - UNLOAD_MARGIN_M) continue;
       this.seats.delete(chair);
-      for (const seat of seats) this.arrivals.push({ seat, yaw: poses[chair]!.yaw });
+      for (const seat of seats)
+        this.arrivals.push({
+          seat,
+          yaw: poses[chair]!.yaw,
+          at: new THREE.Vector3().setFromMatrixPosition(
+            seatMatrix(feed, chair, seat.side, _arrived),
+          ),
+        });
     }
     if (crossed < 0) return null;
     this.seen.chair = crossed;
@@ -212,7 +222,7 @@ export class ChairLine {
 /** Seated riders, with independently phased skeletal poses on instanced meshes. */
 export class Passengers {
   private readonly meshes: THREE.InstancedMesh[] = [];
-  private readonly geometry: THREE.BufferGeometry | null;
+  private readonly geometries: THREE.BufferGeometry[] = [];
   /** Board hanging off the front boot of a seated rider, in the seat frame. */
   private readonly dangle = new THREE.Matrix4();
   private readonly seat = new THREE.Matrix4();
@@ -234,25 +244,34 @@ export class Passengers {
     private readonly slot0: number,
     group: THREE.Group,
   ) {
-    const seated = rig.bake('seated');
-    this.geometry = seated?.geometry ?? null;
-    if (!seated) return;
-    this.feet.push(seated.frontFoot.clone().applyMatrix4(rig.bodyLocal));
-    // Sample the authored seated skeleton, then interpolate per instance on
-    // the GPU: hips stay on the seat while neck, spine and knees move.
-    seated.geometry.morphAttributes.position = [];
-    seated.geometry.morphAttributes.normal = [];
-    for (const phase of [0.25, 0.5, 0.75]) {
-      const pose = rig.bake('seated', phase);
-      if (!pose) continue;
-      this.feet.push(pose.frontFoot.clone().applyMatrix4(rig.bodyLocal));
-      seated.geometry.morphAttributes.position.push(pose.geometry.getAttribute('position').clone());
-      seated.geometry.morphAttributes.normal.push(pose.geometry.getAttribute('normal').clone());
-      pose.geometry.dispose();
-    }
-    this.morph = new THREE.Mesh(seated.geometry, rig.materials[0]);
-    for (const material of rig.materials) {
-      const mesh = new THREE.InstancedMesh(seated.geometry, material, PASSENGERS_PER_JACKET);
+    // One instanced mesh per person the crowd can be (their own model, or
+    // the rider in their jacket): whoever sits down stays who they were.
+    let first: THREE.Vector3 | null = null;
+    for (let kind = 0; kind < rig.kinds; kind++) {
+      const seated = rig.bake('seated', 0, kind);
+      if (!seated) return;
+      if (!first) {
+        first = seated.frontFoot.clone().applyMatrix4(rig.bodyLocal);
+        this.feet.push(first);
+      }
+      // Sample the authored seated skeleton, then interpolate per instance on
+      // the GPU: hips stay on the seat while neck, spine and knees move.
+      seated.geometry.morphAttributes.position = [];
+      seated.geometry.morphAttributes.normal = [];
+      for (const phase of [0.25, 0.5, 0.75]) {
+        const pose = rig.bake('seated', phase, kind);
+        if (!pose) continue;
+        // (Everyone shares the skeleton: the first person's boots are everyone's.)
+        if (kind === 0) this.feet.push(pose.frontFoot.clone().applyMatrix4(rig.bodyLocal));
+        seated.geometry.morphAttributes.position.push(
+          pose.geometry.getAttribute('position').clone(),
+        );
+        seated.geometry.morphAttributes.normal.push(pose.geometry.getAttribute('normal').clone());
+        pose.geometry.dispose();
+      }
+      this.geometries.push(seated.geometry);
+      this.morph ??= new THREE.Mesh(seated.geometry, seated.material);
+      const mesh = new THREE.InstancedMesh(seated.geometry, seated.material, PASSENGERS_PER_JACKET);
       // Allocate morph rows at capacity before visibility changes count.
       mesh.setMorphAt(0, this.morph);
       mesh.count = 0;
@@ -262,7 +281,8 @@ export class Passengers {
       this.meshes.push(mesh);
       group.add(mesh);
     }
-    const foot = seated.frontFoot.clone().applyMatrix4(rig.bodyLocal);
+    if (!first) return;
+    const foot = first;
     // Deck pointing forward (+Z of the seat frame), nose dipping, the front
     // binding under the boot.
     this.dangle.compose(
@@ -325,7 +345,7 @@ export class Passengers {
   }
 
   dispose(): void {
-    this.geometry?.dispose();
+    for (const geometry of this.geometries) geometry.dispose();
     for (const mesh of this.meshes) mesh.dispose();
   }
 }

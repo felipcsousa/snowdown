@@ -24,12 +24,15 @@ import { PINEPEAK_PRESENTATION, type PresentationProfile } from './presentation'
 import { FogRestore } from './fogRestore';
 import { addCumulusField, type CumulusField } from './mountain/CloudSea';
 import { addDriftClouds, type DriftClouds } from './DriftClouds';
-import { addSnowfall, type Snowfall } from './Snowfall';
+import { addSnowfall, SNOWFALL_COUNT, SNOWFALL_COUNT_LOW, type Snowfall } from './Snowfall';
+import { hazedFogRange, type WeatherLook } from './weatherLook';
+import { advanceSnowDrift, setSnowSurface, WIND_HEADING } from './snowSurface';
 import { addBirds, type Birds } from './Birds';
 import { SnowSpray } from './objects/SnowSpray';
 import { SnowTrail } from './objects/SnowTrail';
 import { ContactShadow } from './objects/ContactShadow';
 import { RiderPresentation } from './objects/riderPresentation';
+import { LiftAnimClock } from './objects/liftAnim';
 import {
   boardingSkatePulse,
   riderFrame,
@@ -48,6 +51,8 @@ export type DebugFrameData = Omit<DebugGizmoData, 'position'>;
 
 export interface FrameVisuals {
   debug?: DebugFrameData;
+  /** Off the groomed pistes (the board rides the loose snow there). */
+  offPiste?: boolean;
 }
 
 /** Chair sink of one lift (procedural worlds own their lift visuals).
@@ -96,8 +101,10 @@ export interface WorldVisuals {
   /** Hides collected pickups (game layer owns the collected set). */
   setCollectedTokens?(ids: ReadonlySet<number>): void;
   /** The skinned rider is ready (its GLB scene, clips on `.animations`):
-   *  worlds may populate crowds from it. Called once, whichever lands first. */
-  setCharacter?(template: THREE.Object3D): void;
+   *  worlds may populate crowds from it. Called once, whichever lands first.
+   *  `looks`: more characters on the same skeleton, for a crowd that is not
+   *  one rider in many jackets (null when their GLB did not load). */
+  setCharacter?(template: THREE.Object3D, looks?: THREE.Object3D | null): void;
   /** The staff's models are ready (one skinned mesh per person, on the
    *  rider's skeleton): the instructors and the guide may wear them. */
   setStaff?(template: THREE.Object3D): void;
@@ -109,6 +116,9 @@ export interface WorldVisuals {
   setPisteRecords?(best: (pisteId: string) => number | null): void;
   dispose(): void;
 }
+
+/** How many times faster the clouds drift at the height of a lift ride. */
+const SKY_LAPSE_RATE = 24;
 
 /** Adaptive resolution floor (fraction of the native pixel ratio). */
 const MIN_RES_SCALE = 0.55;
@@ -163,8 +173,15 @@ export class Renderer {
   private cloudSea: CumulusField | null = null;
   private driftClouds: DriftClouds | null = null;
   private birds: Birds | null = null;
-  /** Light snowfall around the camera (off in `#low`). */
+  /** Snowfall around the camera (fewer flakes in `#low`). */
   private snowfall: Snowfall | null = null;
+  /** The weather on screen (setWeather), and the clear-day fog range it
+   *  closes in from (setFogRange). */
+  private weather: WeatherLook | null = null;
+  private clearFog = { near: 0, far: 0 };
+  /** The clouds' own clock (s): it runs ahead on a lift ride (setSkyLapse). */
+  private skyTimeSec = 0;
+  private skyLapse = 0;
   private world: WorldVisuals | null = null;
   private readonly spray = new SnowSpray();
   private readonly sprayOrigin = new THREE.Vector3();
@@ -178,10 +195,13 @@ export class Renderer {
   /** Stateful rider presentation (switch/slide blends, fall/landing pulses,
    *  animation input) — see riderPresentation.ts. */
   private readonly riderPres = new RiderPresentation();
+  private readonly liftAnim = new LiftAnimClock();
   private readonly sprayOutward = new THREE.Vector3();
   private readonly trail = new SnowTrail();
   /** Skinned rider scene, kept for world crowds (setCharacter). */
   private characterTemplate: THREE.Object3D | null = null;
+  /** The crowd's own looks, handed over with the rider (setCharacter). */
+  private crowdLooks: THREE.Object3D | null = null;
   private helicopterTemplate: THREE.Object3D | null = null;
   /** Staff characters, kept for world crowds (setStaff). */
   private staffTemplate: THREE.Object3D | null = null;
@@ -195,6 +215,7 @@ export class Renderer {
     speedMs: 0,
     skid: 0,
     brake: 0,
+    soft: 0,
   };
   private readonly sprayVelocity = new THREE.Vector3();
   private readonly contactShadow = new ContactShadow();
@@ -236,6 +257,7 @@ export class Renderer {
     this.rig = setupLighting(this.scene, this.gl, PINEPEAK_PRESENTATION.lighting);
     this.sun = this.rig.sun;
     this.fogRestore = new FogRestore(this.rig.fog);
+    this.clearFog = { near: this.rig.fog.near, far: this.rig.fog.far };
 
     // Sol no céu NORTE (hemisfério sul — El Colorado/Chile): sombras caem
     // para o sul, legíveis na descida da câmera chase.
@@ -245,7 +267,10 @@ export class Renderer {
     this.scene.add(this.spray.points);
     this.scene.add(this.trail.mesh);
     this.scene.add(this.contactShadow.mesh);
-    if (renderQuality() !== 'low') this.snowfall = addSnowfall(this.scene);
+    this.snowfall = addSnowfall(
+      this.scene,
+      renderQuality() === 'low' ? SNOWFALL_COUNT_LOW : SNOWFALL_COUNT,
+    );
 
     this.avatar = new SnowboarderAvatar();
     this.scene.add(this.avatar.object);
@@ -303,6 +328,7 @@ export class Renderer {
     // Rider presentation over the interpolated state: trick rotations,
     // switch/boardslide blends, animation input and the feedback scalars
     // (the state machine lives in riderPresentation.ts).
+    const lift = this.liftAnim.update(transport, frameDeltaSec);
     const pres = this.riderPres.frame(
       previous.player,
       player,
@@ -313,6 +339,7 @@ export class Renderer {
         skatePulse: Math.max(input?.skate ?? 0, boardingSkate),
         steer: input?.steer ?? 0,
         fore: input?.fore ?? 0,
+        lift,
       },
       frameDeltaSec,
     );
@@ -368,6 +395,7 @@ export class Renderer {
         boarding:
           current.transport.status === 'LIFT_BOARDING' ||
           current.transport.status === 'DISEMBARKING',
+        chair: seated || lift !== null,
       },
       this.collisionProbe ?? undefined,
       this.groundClearanceProbe ?? undefined,
@@ -381,6 +409,9 @@ export class Renderer {
     // while shaking the snow off, small puffs thrown from the body instead.
     const fb = plan.feedback;
     const speed = Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z);
+    // How loose the snow under the board is: powder off the piste, whatever
+    // has fallen since the cats passed on it.
+    const soft = this.weather ? (visuals?.offPiste ? this.weather.powder : this.weather.fresh) : 0;
     if (fb.sprayStrength > 0.02) {
       this.avatar.getSprayOrigin(this.sprayOrigin);
       this.sprayVelocity.set(player.velocity.x, player.velocity.y, player.velocity.z);
@@ -395,6 +426,7 @@ export class Renderer {
         strength: Math.min(1, fb.sprayStrength),
         curtain: fb.sprayCurtain,
         outward: this.sprayOutward,
+        soft,
       });
     } else if (fb.tumblePuffStrength > 0) {
       // A body sliding on the snow throws it up from where it lies.
@@ -404,6 +436,7 @@ export class Renderer {
         origin: this.sprayOrigin,
         velocity: this.sprayVelocity,
         strength: fb.tumblePuffStrength,
+        soft,
       });
     } else {
       this.spray.update(frameDeltaSec, null);
@@ -423,6 +456,7 @@ export class Renderer {
     ts.speedMs = speed;
     ts.skid = player.board.skidRatio;
     ts.brake = fb.trailBrake;
+    ts.soft = soft;
     this.trail.update(frameDeltaSec, ts);
     this.updateContactShadow(player, ts.point, ts.normal, seated);
 
@@ -448,10 +482,13 @@ export class Renderer {
       this.worldFocus.lift = focusLift;
     } else this.worldFocus.lift = null;
     this.world?.update?.(camera, this.worldFocus);
-    this.driftClouds?.update(elapsed);
+    this.skyTimeSec += frameDeltaSec * (1 + this.skyLapse * SKY_LAPSE_RATE);
+    this.driftClouds?.update(this.skyTimeSec);
     this.birds?.update(elapsed);
+    this.updateWeather(elapsed, frameDeltaSec);
     this.snowfall?.update(
       elapsed,
+      frameDeltaSec,
       this.gl.getDrawingBufferSize(this.drawingSize).y,
       camera as THREE.PerspectiveCamera,
     );
@@ -501,14 +538,14 @@ export class Renderer {
    * blend. Recolouring alone goes through `applyTimeOfDay` (private).
    */
   bakeEnvironment(tod: TimeOfDay): void {
-    this.sky?.bakeColors(tod.zenith, tod.mid, tod.horizon, tod.sunDir);
+    this.sky?.bakeColors(tod.zenith, tod.mid, tod.horizon, tod.sunDir, tod.sunGlow);
   }
 
   /** Recolours the world for `tod`, leaving the environment map as it is. */
   private applyTimeOfDay(tod: TimeOfDay): void {
     this.tod = tod;
     const profile = this.lightingProfile;
-    this.sky?.setColors(tod.zenith, tod.mid, tod.horizon, tod.sunDir, false);
+    this.sky?.setColors(tod.zenith, tod.mid, tod.horizon, tod.sunDir, false, tod.sunGlow);
     SUN_UNIFORM.value.copy(tod.sunDir);
     applySunTint(tod);
     this.sunOffset.copy(tod.sunDir).multiplyScalar(profile.sunDistanceM);
@@ -552,13 +589,17 @@ export class Renderer {
     /** A denser mesh on the same skeleton, for the player alone: `model`
      *  stays the crowd's template and lends it the clips. */
     hero?: THREE.Object3D | null,
+    /** More characters on the same skeleton, for the crowd (see
+     *  WorldVisuals.setCharacter). */
+    crowdLooks?: THREE.Object3D | null,
   ): void {
     if (opts?.skinned) {
       // The avatar borrows the clips for the hero and knows which jacket red
       // each GLB's texture carries (see SnowboarderAvatar.attachSkinnedModel).
       this.avatar.attachSkinnedModel(model, hero);
       this.characterTemplate = model;
-      this.world?.setCharacter?.(model);
+      this.crowdLooks = crowdLooks ?? null;
+      this.world?.setCharacter?.(model, this.crowdLooks);
     } else {
       this.avatar.attachModel(model, opts);
     }
@@ -588,9 +629,50 @@ export class Renderer {
     return this.camera.headingYaw;
   }
 
-  /** The day's weather in the air (the light is DayLight's part). */
-  setSnowfall(density: number, fallMs: number): void {
-    this.snowfall?.setWeather(density, fallMs);
+  /**
+   * The weather of this moment in the air and on the ground (the light is
+   * DayLight's part). Cheap enough to call every frame: it moves with the
+   * day, and the gusts on top of it are the renderer's own (updateWeather).
+   */
+  setWeather(look: WeatherLook): void {
+    this.weather = look;
+  }
+
+  /**
+   * A lift ride is where the day moves, and it should look like it: `lapse`
+   * 0..1 fast-forwards the sky (the clouds stream overhead while the sun
+   * and the weather cross the hour the ride costs).
+   */
+  setSkyLapse(lapse: number): void {
+    this.skyLapse = Math.max(0, Math.min(1, lapse));
+  }
+
+  /** Per frame: the wind gusts, the air closes in and the ground follows. */
+  private updateWeather(elapsedSec: number, dtSec: number): void {
+    const look = this.weather;
+    if (!look) return;
+    // Snow comes in waves: over a minute or two the fall thickens and thins
+    // (two periods that never line up), and the air closes and opens with
+    // it. A dry sky has nothing to pulse.
+    const squall =
+      1 + 0.22 * Math.sin(elapsedSec * 0.071) + 0.14 * Math.sin(elapsedSec * 0.029 + 2.1);
+    const falling = Math.max(0, (look.snow - 0.2) / 0.8);
+    const snow = Math.min(1, look.snow * (1 + (squall - 1) * falling));
+    const haze = Math.min(1, look.haze * (1 + (squall - 1) * falling));
+    // Two slow waves that never line up: the wind breathes without a beat.
+    const gust =
+      0.8 + 0.22 * Math.sin(elapsedSec * 0.23) + 0.16 * Math.sin(elapsedSec * 0.61 + 1.3);
+    const windMs = look.windMs * gust;
+    const windX = WIND_HEADING.x * windMs;
+    const windZ = WIND_HEADING.y * windMs;
+    this.snowfall?.setWeather(snow, look.fallMs, look.flakeScale, windX, windZ, look.overcast);
+    this.spray.setWind(windX * 0.6, windZ * 0.6);
+    this.trail.setSnowfall(snow);
+    setSnowSurface(look.fresh, look.powder, this.tod.sunGlow, look.drift * Math.min(1, gust));
+    // Blown snow creeps: a fraction of the wind's own speed.
+    advanceSnowDrift(2 + windMs * 0.55, dtSec);
+    const fog = hazedFogRange(this.clearFog.near, this.clearFog.far, haze);
+    this.fogRestore.setNormalRange(fog.near, fog.far);
   }
 
   /** Jacket earned in the notebook (sRGB; null = the rider's own). */
@@ -614,7 +696,7 @@ export class Renderer {
   ): void {
     this.world = world;
     this.scene.add(world.root);
-    if (this.characterTemplate) world.setCharacter?.(this.characterTemplate);
+    if (this.characterTemplate) world.setCharacter?.(this.characterTemplate, this.crowdLooks);
     if (this.staffTemplate) world.setStaff?.(this.staffTemplate);
     if (this.helicopterTemplate) world.setHelicopter?.(this.helicopterTemplate);
     if (this.boardTemplate) world.setBoardModel?.(this.boardTemplate);
@@ -671,6 +753,7 @@ export class Renderer {
    *  target and applied live while the normal camera is active (P12.1 C). */
   setFogRange(near: number, far: number): void {
     if (!(this.scene.fog instanceof THREE.Fog)) return;
+    this.clearFog = { near, far };
     this.fogRestore.setNormalRange(near, far);
   }
 

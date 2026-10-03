@@ -201,3 +201,149 @@ it('preserves summit face dimensions and limits the authored furniture triangle 
     disposeSource(root);
   }
 });
+
+it('the race furniture is the generated set: gate and arch keep a banner to write on', async () => {
+  const root = await load('park-library');
+  const generated = await load('park-props');
+  const { extractParkLibrary } = await import('../src/render/mountain/pinepeak/parkLibrary');
+  const { addLanguageColliders } =
+    await import('../src/render/mountain/pinepeak/pinepeakLanguageColliders');
+  const { ObstacleColliderBuilder } =
+    await import('../src/render/mountain/pinepeak/pinepeakColliders');
+  const { CABIN_SIZE } = await import('../src/render/mountain/pinepeak/pinepeakCabins');
+  const park = extractParkLibrary(root, generated);
+  try {
+    const tris = (g: THREE.BufferGeometry): number => g.getAttribute('position').count / 3;
+    for (const [kind, template, budget] of [
+      ['startGate', park.startGate, 4600],
+      ['finishArch', park.finishArch, 3300],
+    ] as const) {
+      const frame = template.frame.geometry;
+      // One vertex-coloured material draws the whole frame.
+      expect(template.frame.materials, kind).toHaveLength(1);
+      expect(frame.getAttribute('color').itemSize, kind).toBe(3);
+      expect(tris(frame), kind).toBeLessThanOrEqual(budget);
+      frame.computeBoundingBox();
+      const box = frame.boundingBox!;
+      expect(box.min.y, kind).toBeCloseTo(0, 1);
+      // The banner the game writes on: in front of the frame's own banner,
+      // inside the frame, high enough to ride under.
+      expect(template.face, kind).not.toBeNull();
+      expect(template.face!.getAttribute('uv'), kind).toBeDefined();
+      const face = template.face!.boundingBox!;
+      expect(face.min.y, kind).toBeGreaterThan(4.5);
+      expect(face.min.x, kind).toBeGreaterThan(box.min.x);
+      expect(face.max.x, kind).toBeLessThan(box.max.x);
+      expect(template.faceSize!.w / template.faceSize!.h, kind).toBeGreaterThan(3.5);
+      // What is solid is what shows: the colliders stay inside the frame's
+      // footprint (a little slack for a box round a leaning tower) and leave
+      // the passage under the banner open.
+      const builder = new ObstacleColliderBuilder();
+      addLanguageColliders(builder, [{ kind, x: 0, z: 0, yaw: 0 }], () => 0);
+      const { positions } = builder.build();
+      for (let i = 0; i < positions.length; i += 3) {
+        const [x, y, z] = [positions[i]!, positions[i + 1]!, positions[i + 2]!];
+        expect(Math.abs(x), kind).toBeLessThan(box.max.x + 0.3);
+        expect(Math.abs(z), kind).toBeLessThan(box.max.z + 0.3);
+        expect(y, kind).toBeLessThan(box.max.y + 0.3);
+        if (y < 4.5) expect(Math.abs(x), kind).toBeGreaterThan(5);
+      }
+    }
+    // The timing cabin: its walls are the collider's box, its eaves hang over.
+    const cabin = park.timingCabin!;
+    expect(cabin).not.toBeNull();
+    expect(tris(cabin)).toBeLessThanOrEqual(2700);
+    cabin.computeBoundingBox();
+    const size = cabin.boundingBox!.getSize(new THREE.Vector3());
+    expect(size.x).toBeGreaterThan(CABIN_SIZE.width);
+    expect(size.x).toBeLessThan(CABIN_SIZE.width + 1);
+    expect(size.z).toBeGreaterThan(CABIN_SIZE.depth);
+    expect(size.z).toBeLessThan(CABIN_SIZE.depth + 0.6);
+    expect(size.y).toBeGreaterThan(CABIN_SIZE.height);
+    expect(cabin.boundingBox!.min.y).toBeCloseTo(0, 1);
+  } finally {
+    park.dispose();
+    disposeSource(root);
+    disposeSource(generated);
+  }
+});
+
+it("the crowd's looks ride the rider's skeleton, one mesh per look", async () => {
+  const read = async (name: string) => {
+    const data = await readFile(
+      new URL(`../public/assets/characters/${name}.glb`, import.meta.url),
+    );
+    const loader = new GLTFLoader();
+    loader.register(() => ({
+      name: 'test-textures',
+      loadTexture: async () => new THREE.Texture(),
+    }));
+    return new Promise<THREE.Group>((resolve, reject) =>
+      loader.parse(
+        data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+        '',
+        (g) => resolve(g.scene),
+        reject,
+      ),
+    );
+  };
+  const { LOOK_BY_JACKET, JACKETS } = await import('../src/render/mountain/pinepeak/crowdFigure');
+  const rider = await read('explorer-rigged');
+  const crowd = await read('crowd');
+  const skinned = (root: THREE.Object3D): THREE.SkinnedMesh[] => {
+    const out: THREE.SkinnedMesh[] = [];
+    root.traverse((o) => {
+      if (o instanceof THREE.SkinnedMesh) out.push(o);
+    });
+    return out;
+  };
+  const riderBones = skinned(rider)[0]!
+    .skeleton.bones.map((b) => b.name)
+    .sort();
+  const looks = skinned(crowd);
+  // Every look the crowd casts is in the GLB, for a jacket that exists…
+  for (const [jacket, name] of Object.entries(LOOK_BY_JACKET)) {
+    expect(Number(jacket)).toBeLessThan(JACKETS.length);
+    expect(looks.map((m) => m.name)).toContain(name);
+  }
+  for (const look of looks) {
+    // …bound to the rider's own bones (it plays the rider's clips), at about
+    // the rider's triangle count: dozens of them are on screen at once.
+    expect(look.skeleton.bones.map((b) => b.name).sort(), look.name).toEqual(riderBones);
+    expect(look.geometry.index!.count / 3, look.name).toBeLessThanOrEqual(12500);
+  }
+  disposeSource(rider);
+  disposeSource(crowd);
+});
+
+it('the lift chair is the split one: front open, the restraint bar a mesh of its own', async () => {
+  const root = await load('pinepeak-library');
+  const chair = await load('lift-chair');
+  const library = extractPinePeakLibrary(root, null, null, null, null, chair);
+  const old = extractPinePeakLibrary(await load('pinepeak-library'));
+  expect(old.chairBar).toBeNull();
+  expect(library.chairBar).not.toBeNull();
+  const box = (g: THREE.BufferGeometry) => {
+    g.computeBoundingBox();
+    return g.boundingBox!;
+  };
+  // Nothing of the fixed chair stands in front of the riders' knees any more
+  // (the chair faces −Z; the old loop's front tube ran at z ≈ −0.58)…
+  expect(box(library.chair.geometry).min.z).toBeGreaterThan(-0.48);
+  expect(box(old.chair.geometry).min.z).toBeLessThan(-0.55);
+  // …the bar carries the lap bar and the foot plates, and reaches back up to
+  // its hinge above the backrest (CHAIR_BAR_PIVOT in pinepeakLifts.ts).
+  const bar = box(library.chairBar!.geometry);
+  expect(bar.min.y).toBeLessThan(-0.38);
+  expect(bar.max.y).toBeCloseTo(1.3, 1);
+  expect(bar.max.z).toBeCloseTo(0.42, 1);
+  // A whole lift of them is drawn: the pair stays near the old chair's cost.
+  const tris = (g: THREE.BufferGeometry) => g.getAttribute('position').count / 3;
+  expect(tris(library.chair.geometry) + tris(library.chairBar!.geometry)).toBeLessThan(
+    tris(old.chair.geometry) * 1.25,
+  );
+  library.dispose();
+  old.dispose();
+  disposeSource(root);
+  disposeSource(chair);
+});

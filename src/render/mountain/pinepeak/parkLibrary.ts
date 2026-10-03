@@ -39,6 +39,10 @@ export interface ParkLibrary {
   marker: LodPair;
   /** Vertex-coloured snow mounds (LOD0 / LOD1 geometry each). */
   snowbanks: Array<{ near: THREE.BufferGeometry; far: THREE.BufferGeometry }>;
+  /** The generated timing cabin (position / normal / colour, front on +Z,
+   *  origin on the ground), worn with `generatedMaterial`; null without
+   *  park-props.glb — the box-built cabins stay. */
+  timingCabin: THREE.BufferGeometry | null;
   dispose(): void;
 }
 
@@ -111,7 +115,75 @@ function snowGeometry(root: THREE.Object3D, name: string): THREE.BufferGeometry 
   return merged;
 }
 
-export function extractParkLibrary(root: THREE.Object3D): ParkLibrary {
+/**
+ * A generated prop of park-props.glb (tools/blender/build_park_props.py):
+ * one flat-coloured mesh, its colour in the vertices. Non-indexed, with
+ * float RGB, so it bakes and merges like every other template.
+ */
+function generatedGeometry(root: THREE.Object3D, name: string): THREE.BufferGeometry | null {
+  const parts = collectTemplateParts(root, name);
+  if (parts.length === 0) return null;
+  const geometries = parts.map(({ geometry }) => {
+    const flat = strip(geometry, ['position', 'color']);
+    const color = flat.getAttribute('color');
+    if (color && color.itemSize !== 3) {
+      const rgb = new Float32Array(color.count * 3);
+      for (let i = 0; i < color.count; i++) {
+        rgb[i * 3] = color.getX(i);
+        rgb[i * 3 + 1] = color.getY(i);
+        rgb[i * 3 + 2] = color.getZ(i);
+      }
+      flat.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+    }
+    return flat;
+  });
+  const merged = geometries.length === 1 ? geometries[0]! : mergeGeometries(geometries)!;
+  if (merged !== geometries[0]) for (const g of geometries) g.dispose();
+  merged.computeVertexNormals();
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/** What every generated prop wears: its vertex colours, faceted. */
+export function generatedMaterial(): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.86 });
+}
+
+/** A generated frame with the banner the game writes on (`<name>_FACE`). */
+function generatedTemplate(root: THREE.Object3D, name: string): PropTemplate | null {
+  const geometry = generatedGeometry(root, name);
+  const faces = collectTemplateParts(root, `${name}_FACE`);
+  if (!geometry || faces.length === 0) {
+    geometry?.dispose();
+    return null;
+  }
+  const face = strip(faces[0]!.geometry, ['position', 'normal', 'uv']);
+  face.computeVertexNormals();
+  face.computeBoundingBox();
+  const size = new THREE.Vector3();
+  face.boundingBox!.getSize(size);
+  return {
+    frame: { geometry, materials: [generatedMaterial()] },
+    face,
+    faceSize: { w: size.x, h: size.y },
+  };
+}
+
+function disposeTemplate(t: PropTemplate): void {
+  t.frame.geometry.dispose();
+  for (const m of t.frame.materials) m.dispose();
+  t.face?.dispose();
+}
+
+/**
+ * `generated`: park-props.glb, when it loaded. Its start gate and finish
+ * arch replace the library's (same placements, same canvas faces) and its
+ * timing cabin is handed on for the cabins.
+ */
+export function extractParkLibrary(
+  root: THREE.Object3D,
+  generated: THREE.Object3D | null = null,
+): ParkLibrary {
   const lod = (name: string): LodPair => ({
     near: propTemplate(root, name),
     far: propTemplate(root, `${name}_LOD1`),
@@ -130,7 +202,20 @@ export function extractParkLibrary(root: THREE.Object3D): ParkLibrary {
       near: snowGeometry(root, `SNOWBANK_${v}`),
       far: snowGeometry(root, `SNOWBANK_${v}_LOD1`),
     })),
+    timingCabin: generated ? generatedGeometry(generated, 'PARKX_HUT') : null,
   };
+  if (generated) {
+    const gate = generatedTemplate(generated, 'PARKX_GATE');
+    if (gate) {
+      disposeTemplate(lib.startGate);
+      lib.startGate = gate;
+    }
+    const arch = generatedTemplate(generated, 'PARKX_ARCH');
+    if (arch) {
+      disposeTemplate(lib.finishArch);
+      lib.finishArch = arch;
+    }
+  }
   const templates = [
     lib.sign,
     lib.startBoard,
@@ -148,11 +233,8 @@ export function extractParkLibrary(root: THREE.Object3D): ParkLibrary {
   return {
     ...lib,
     dispose() {
-      for (const t of templates) {
-        t.frame.geometry.dispose();
-        for (const m of t.frame.materials) m.dispose();
-        t.face?.dispose();
-      }
+      for (const t of templates) disposeTemplate(t);
+      lib.timingCabin?.dispose();
       for (const s of lib.snowbanks) {
         s.near.dispose();
         s.far.dispose();

@@ -41,6 +41,33 @@ interface PisteSegments {
 
 const EXIT_MARGIN_M = 4;
 
+function segmentsOf(
+  id: string,
+  centerline: ReadonlyArray<{ x: number; z: number }>,
+  width: number,
+): PisteSegments | null {
+  const n = centerline.length - 1;
+  if (n < 1) return null;
+  const segments: PisteSegments = {
+    id,
+    halfWidth: width / 2,
+    exitWidth: width / 2 + EXIT_MARGIN_M,
+    ax: new Float32Array(n),
+    az: new Float32Array(n),
+    bx: new Float32Array(n),
+    bz: new Float32Array(n),
+  };
+  for (let i = 0; i < n; i++) {
+    const a = centerline[i]!;
+    const b = centerline[i + 1]!;
+    segments.ax[i] = a.x;
+    segments.az[i] = a.z;
+    segments.bx[i] = b.x;
+    segments.bz[i] = b.z;
+  }
+  return segments;
+}
+
 /**
  * Point→segment distance over the centerlines. Per piste we first probe a
  * window around the last matched segment (riders move continuously, so the
@@ -50,6 +77,9 @@ const EXIT_MARGIN_M = 4;
  */
 export class PisteTrackingSystem {
   private readonly pistes: PisteSegments[] = [];
+  private readonly catTracks: PisteSegments[] = [];
+  /** Hysteresis on a cat-track's edge, as for the pistes. */
+  private wasOnCatTrack = false;
   private readonly lastSegment = new Map<string, number>();
   private readonly lastDistance = new Map<string, number>();
   private currentId: string | null = null;
@@ -57,27 +87,13 @@ export class PisteTrackingSystem {
 
   constructor(definition: MountainDefinition) {
     for (const piste of definition.pistes) {
-      const n = piste.centerline.length - 1;
-      if (n < 1) continue;
-      const segments: PisteSegments = {
-        id: piste.id,
-        halfWidth: piste.width / 2,
-        exitWidth: piste.width / 2 + EXIT_MARGIN_M,
-        ax: new Float32Array(n),
-        az: new Float32Array(n),
-        bx: new Float32Array(n),
-        bz: new Float32Array(n),
-      };
-      for (let i = 0; i < n; i++) {
-        const a = piste.centerline[i]!;
-        const b = piste.centerline[i + 1]!;
-        segments.ax[i] = a.x;
-        segments.az[i] = a.z;
-        segments.bx[i] = b.x;
-        segments.bz[i] = b.z;
-      }
-      this.pistes.push(segments);
+      const segments = segmentsOf(piste.id, piste.centerline, piste.width);
+      if (segments) this.pistes.push(segments);
     }
+    (definition.catTracks ?? []).forEach((track, i) => {
+      const segments = segmentsOf(`cat-track-${i}`, track.centerline, track.width);
+      if (segments) this.catTracks.push(segments);
+    });
   }
 
   update(x: number, z: number, out: PisteTracking = this.output): Readonly<PisteTracking> {
@@ -115,8 +131,18 @@ export class PisteTrackingSystem {
     out.nearestPisteId = nearestId;
     out.distanceFromCenterline = nearestDist;
     out.insideKnownPiste = this.currentId !== null;
-    out.offPiste = this.currentId === null;
+    // Off every piste, a groomed cat-track is still not off-piste: it is
+    // the way from a lift onto one (no piste is credited for it).
+    out.offPiste = this.currentId === null && !this.onCatTrack(x, z);
     return out;
+  }
+
+  private onCatTrack(x: number, z: number): boolean {
+    for (const track of this.catTracks) {
+      const limit = this.wasOnCatTrack ? track.exitWidth : track.halfWidth;
+      if (this.distanceToPiste(track, x, z) <= limit) return (this.wasOnCatTrack = true);
+    }
+    return (this.wasOnCatTrack = false);
   }
 
   private distanceToPiste(piste: PisteSegments, x: number, z: number): number {

@@ -64,6 +64,9 @@ export interface SprayEmit {
   curtain?: number;
   /** Outside of the turn (world, unit): where the curtain is thrown. */
   outward?: THREE.Vector3;
+  /** 0..1: how loose the snow under the board is. Powder is thrown in
+   *  bigger clouds that hang in the air. */
+  soft?: number;
 }
 
 export class SnowSpray {
@@ -78,6 +81,9 @@ export class SnowSpray {
   private readonly rng = Math.random;
   /** Live particles — drives the idle early-out (no loop, no GPU upload). */
   private alive = 0;
+  /** Wind on the thrown snow (m/s, world xz). */
+  private windX = 0;
+  private windZ = 0;
 
   constructor() {
     this.positions = new Float32Array(MAX_PARTICLES * 3);
@@ -108,6 +114,12 @@ export class SnowSpray {
     this.points.renderOrder = 4;
   }
 
+  /** Weather: the wind carries the plume off (m/s, world xz). */
+  setWind(x: number, z: number): void {
+    this.windX = x;
+    this.windZ = z;
+  }
+
   /**
    * Advances particle life; emits a burst when emit is provided (the Renderer
    * already gates on strength and passes null for the idle case). When the
@@ -116,7 +128,11 @@ export class SnowSpray {
    */
   update(dt: number, emit: SprayEmit | null): void {
     if (emit) {
-      const count = Math.min(11, Math.ceil(emit.strength * 6 + (emit.curtain ?? 0) * 5));
+      const soft = emit.soft ?? 0;
+      const count = Math.min(
+        11 + Math.round(5 * soft),
+        Math.ceil((emit.strength * 6 + (emit.curtain ?? 0) * 5) * (1 + 0.6 * soft)),
+      );
       for (let n = 0; n < count; n++) this.spawn(emit);
     }
     if (this.alive === 0 && !emit) return;
@@ -132,9 +148,11 @@ export class SnowSpray {
       }
       // gravity + drag
       p.vy -= 6.5 * dt;
-      const drag = 1 - Math.min(0.9, 2.6 * dt);
-      p.vx *= drag;
-      p.vz *= drag;
+      // Drag pulls the snow toward the air's own speed: in a wind the plume
+      // is carried off instead of hanging where it was thrown.
+      const drag = Math.min(0.9, 2.6 * dt);
+      p.vx += (this.windX - p.vx) * drag;
+      p.vz += (this.windZ - p.vz) * drag;
       this.positions[i * 3] = this.positions[i * 3]! + p.vx * dt;
       this.positions[i * 3 + 1] = this.positions[i * 3 + 1]! + p.vy * dt;
       this.positions[i * 3 + 2] = this.positions[i * 3 + 2]! + p.vz * dt;
@@ -154,7 +172,8 @@ export class SnowSpray {
       if (p.life > 0) continue;
       const r = this.rng;
       const curtain = emit.curtain ?? 0;
-      p.maxLife = 0.3 + r() * 0.26 + curtain * 0.4;
+      const soft = emit.soft ?? 0;
+      p.maxLife = 0.3 + r() * 0.26 + curtain * 0.4 + soft * (0.15 + r() * 0.3);
       p.life = p.maxLife;
       const spread = 0.3;
       this.positions[i * 3] = emit.origin.x + (r() - 0.5) * spread;
@@ -170,14 +189,20 @@ export class SnowSpray {
       // plume — otherwise the puffs rise between the lens and the rider and
       // read as the rider flickering.
       const effort = Math.min(1, Math.max(0, (emit.strength - 0.15) / 0.45) + curtain);
-      p.vy = 0.25 + r() * 0.5 + effort * (0.5 + r() * 1.0) + curtain * (0.8 + r() * 1.6);
+      p.vy =
+        0.25 +
+        r() * 0.5 +
+        effort * (0.5 + r() * 1.0) * (1 + 0.5 * soft) +
+        curtain * (0.8 + r() * 1.6);
       p.vz = emit.velocity.z * inherit + (r() - 0.5) * 2.2;
       if (emit.outward && curtain > 0) {
         const throwMs = curtain * (2.5 + r() * 3.5);
         p.vx += emit.outward.x * throwMs;
         p.vz += emit.outward.z * throwMs;
       }
-      p.size = (0.26 + r() * 0.34) * (0.6 + 0.4 * effort) + emit.strength * 0.16 + curtain * 0.3;
+      p.size =
+        ((0.26 + r() * 0.34) * (0.6 + 0.4 * effort) + emit.strength * 0.16 + curtain * 0.3) *
+        (1 + 0.45 * soft);
       this.sizes[i] = p.size;
       p.alpha = 0.16 + 0.46 * effort;
       this.alphas[i] = p.alpha;

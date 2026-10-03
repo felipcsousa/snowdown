@@ -1,6 +1,7 @@
 import type { RiderCondition } from '../../simulation/state/RiderCondition';
 import type { LandingGrade, TrickGrab } from '../../simulation/state/PlayerState';
 import { clamp01, smoothstep01 } from '../../simulation/math';
+import type { LiftAnim } from './liftAnim';
 
 /**
  * Rider animation state machine (presentation only). Maps the interpolated
@@ -32,6 +33,8 @@ export const RIDER_CLIPS = [
   'fall_sit',
   'recover_sit',
   'seated',
+  'chair_sit',
+  'chair_stand',
   'walk_carry',
   'stand_carry',
 ] as const;
@@ -52,6 +55,8 @@ export function fallClips(
 
 export interface RiderAnimInput {
   seated: boolean;
+  /** Getting on or off the chair (liftAnim.ts); wins over `seated`. */
+  lift?: LiftAnim | null;
   condition: RiderCondition;
   conditionSec: number;
   grounded: boolean;
@@ -175,6 +180,8 @@ export function clipPlaybackRate(clip: RiderClip, loopRate: number, variation: n
     case 'fall_sit':
     case 'recover_sit':
     case 'skate':
+    case 'chair_sit':
+    case 'chair_stand':
       return 0;
     case 'walk_carry':
       return loopRate;
@@ -185,12 +192,35 @@ export function clipPlaybackRate(clip: RiderClip, loopRate: number, variation: n
   }
 }
 
+/** Share of `chair_sit` spent waiting for the chair, and of `chair_stand`
+ *  spent getting ready on the seat (the keys of tools/blender/animate_rider.py). */
+export const CHAIR_WAIT_SHARE = 0.3;
+export const CHAIR_READY_SHARE = 0.25;
+
+function lerpShare(from: number, t: number): number {
+  return from + (1 - from) * clamp01(t);
+}
+
 export function riderAnimTargets(s: Readonly<RiderAnimInput>): RiderAnimTargets {
   const weights = zeroWeights();
   const progress: Partial<Record<RiderClip, number>> = {};
   const speedK = clamp01(s.speedMs / 20);
   const loopRate = 0.8 + 0.5 * speedK;
 
+  if (s.lift) {
+    // The chair's one-shots, scrubbed: the first part of each is the waiting
+    // (for the chair at the bottom, for the ramp at the top).
+    const { kind, t } = s.lift;
+    if (kind === 'wait' || kind === 'sit') {
+      weights.chair_sit = 1;
+      progress.chair_sit = kind === 'wait' ? CHAIR_WAIT_SHARE * t : lerpShare(CHAIR_WAIT_SHARE, t);
+    } else {
+      weights.chair_stand = 1;
+      progress.chair_stand =
+        kind === 'ready' ? CHAIR_READY_SHARE * t : lerpShare(CHAIR_READY_SHARE, t);
+    }
+    return { weights, progress, loopRate: 1 };
+  }
   if (s.seated) {
     weights.seated = 1;
     return { weights, progress, loopRate: 1 };
@@ -311,6 +341,10 @@ export function clipBlendRate(
     case 'recover_toe':
     case 'recover_sit':
       return 6;
+    case 'chair_sit':
+    case 'chair_stand':
+      // Scrubbed one-shots: in at once, out as the next pose takes over.
+      return rising ? 14 : 7;
     case 'seated':
     case 'walk_carry':
     case 'stand_carry':

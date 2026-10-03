@@ -48,7 +48,7 @@ describe('VacationClock', () => {
     clock.sleep();
     expect(state).toEqual({ day: 2, chairs: 0, runs: 0, stamps: 0, lessons: 0 });
     expect(saves).toBe(4);
-    expect(clock.label).toBe(`Dia 2 · manhã · cadeira 0/${CHAIRS_PER_DAY}`);
+    expect(clock.label).toBe('Dia 2 · manhã');
   });
 
   it('normalizes a damaged state field by field', () => {

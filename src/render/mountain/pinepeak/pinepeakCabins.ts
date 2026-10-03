@@ -4,14 +4,56 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { PropPlacement } from './mountainLanguage';
 
-/** Authored alpine timing cabin, dimensions shared with the obstacle bake. */
-export const CABIN_SIZE = { width: 2.2, depth: 1.8, height: 2.3 };
+/** The timing cabin's walls (the generated model's, without its eaves and
+ *  counter), shared with the obstacle bake. */
+export const CABIN_SIZE = { width: 2.3, depth: 2.1, height: 2.5 };
+
+/**
+ * The timing cabins. With `model` (the generated cabin of park-props.glb and
+ * the material it wears) every placement is that model, baked into one mesh;
+ * without it, the box-built cabin below stands in.
+ */
 export function buildTimingCabins(
   plan: readonly PropPlacement[],
   heightAt: (x: number, z: number) => number,
+  model?: { geometry: THREE.BufferGeometry; material: THREE.Material },
 ) {
   const group = new THREE.Group();
   group.name = 'pinepeak-timber-cabins';
+  if (model) {
+    const quat = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    const pieces = plan
+      .filter((p) => p.kind === 'timingHut')
+      .map((p) => {
+        const scale = p.scale ?? 1;
+        return model.geometry
+          .clone()
+          .applyMatrix4(
+            new THREE.Matrix4().compose(
+              new THREE.Vector3(p.x, heightAt(p.x, p.z) + (p.lift ?? 0), p.z),
+              quat.setFromAxisAngle(up, p.yaw),
+              new THREE.Vector3(scale, scale, scale),
+            ),
+          );
+      });
+    const merged = pieces.length > 0 ? mergeGeometries(pieces) : null;
+    for (const piece of pieces) piece.dispose();
+    if (merged) {
+      const mesh = new THREE.Mesh(merged, model.material);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+    return {
+      group,
+      dispose() {
+        merged?.dispose();
+        model.material.dispose();
+        group.removeFromParent();
+      },
+    };
+  }
   const wood = new THREE.MeshStandardMaterial({ color: 0x77513c, roughness: 0.87 });
   const trim = new THREE.MeshStandardMaterial({ color: 0x343e44, roughness: 0.65 });
   const snow = new THREE.MeshStandardMaterial({ color: 0xeaf2f6, roughness: 0.95 });

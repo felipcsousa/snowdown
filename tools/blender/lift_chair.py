@@ -34,6 +34,11 @@ Envelope: 2.30 m wide (the rear beam), 1.33 m deep, 0.43 m below the seat
 origin to the foot plates and 2.52 m up to the top of the grip sheaves.
 Four seats on a 0.53 m pitch (0.48 m pans, 0.05 m gaps).
 
+A second build, `build_split()` (`-- split`), ships as
+public/assets/pinepeak/lift-chair.glb: the same chair with its front open and
+the restraint bar as an object of its own, LIFT_CHAIR_BAR, which the runtime
+lifts through the stations (see the section above build_split).
+
 Run:  exec(open("tools/blender/lift_chair.py").read()) from the MCP bridge,
       then lift_chair.build_all(). Running the file directly (blender -b -P)
       builds it into the default scene and prints the envelope as a smoke test.
@@ -252,6 +257,102 @@ def snow(b):
     b.lump(snow_, (0, GRIP_Y - 0.18, CABLE_Z - 0.10), (0.30, 0.16, 0.08))
 
 
+# ---------------------------------------------------------------------------
+# the chair with a restraint bar that lifts (lift-chair.glb)
+# ---------------------------------------------------------------------------
+# The sheet's chair is one closed loop with the foot rig hung inside it: fine
+# to look at, impossible to get out of — a rider leaving it walks through the
+# front tube. This variant opens the front (the loop becomes a U: back and two
+# armrests) and hangs the lap bar, foot rail, posts and plates off two arms
+# that pivot above the backrest. The runtime turns LIFT_CHAIR_BAR about the X
+# axis through BAR_PIVOT (pinepeakLifts.ts): down on the line, up through the
+# stations.
+
+BAR_PIVOT_Y = -0.42
+BAR_PIVOT_Z = 1.30
+BAR_ARM_X = 1.06  # outside the outer riders' shoulders
+ARMREST_END_Y = 0.36
+
+
+def open_frame(b):
+    """The loop without its front: back, both corners, two armrests that stop
+    short of the knees, and a post at each back corner up to the bar's pivot."""
+    dark, steel = "LIFT_DARK", "LIFT_STEEL"
+    plan = fillet(
+        [(-BACK_HW, BACK_Y), (BACK_HW, BACK_Y), (FRONT_HW, FRONT_Y), (-FRONT_HW, FRONT_Y)],
+        CORNER_R, segs=3,
+    )
+    # the closed plan runs back-left → back-right → front-right → front-left:
+    # keep what lies behind ARMREST_END_Y, starting from the left armrest's tip
+    hw = lambda y: BACK_HW + (FRONT_HW - BACK_HW) * (y - BACK_Y) / (FRONT_Y - BACK_Y)
+    kept = [(x, y) for x, y in plan if y <= ARMREST_END_Y - 0.02]
+    left = [p for p in kept if p[0] < 0]
+    right = [p for p in kept if p[0] >= 0]
+    left.sort(key=lambda p: -p[1])  # tip → back
+    right.sort(key=lambda p: p[1])  # back → tip
+    path = [(-hw(ARMREST_END_Y), ARMREST_END_Y), *left, *right, (hw(ARMREST_END_Y), ARMREST_END_Y)]
+    b.tube(dark, [(x, y, rail_z(y)) for x, y in path], LOOP_R, segs=LOOP_SEGS, closed=False)
+    for sx in (-1, 1):
+        # rounded tip on each armrest
+        tip = (sx * hw(ARMREST_END_Y), ARMREST_END_Y, rail_z(ARMREST_END_Y))
+        cbox(b, dark, tip, (0.12, 0.10, 0.12), bevel=0.03)
+        # pivot post and its pin
+        foot = (sx * BAR_ARM_X, BAR_PIVOT_Y - 0.04, RAIL_Z_BACK - 0.02)
+        b.tube(dark, [foot, (sx * BAR_ARM_X, BAR_PIVOT_Y, BAR_PIVOT_Z)], [0.05, 0.04], segs=6)
+        b.cyl(steel, (sx * (BAR_ARM_X - 0.07), BAR_PIVOT_Y, BAR_PIVOT_Z),
+              (sx * (BAR_ARM_X + 0.07), BAR_PIVOT_Y, BAR_PIVOT_Z), 0.05, 6)
+
+
+def restraint_bar(b):
+    """The part that lifts, modelled DOWN: two arms from the pivot round the
+    riders' shoulders to the lap bar, and the foot rig hanging from it."""
+    dark, galv = "LIFT_DARK", "LIFT_HOUSING"
+    lap_y = 0.50
+    for sx in (-1, 1):
+        x = sx * BAR_ARM_X
+        b.tube(
+            galv,
+            [
+                (x, BAR_PIVOT_Y, BAR_PIVOT_Z),
+                (x, 0.10, 1.16),
+                (x * 0.97, 0.46, 0.80),
+                (sx * 0.98, lap_y, BAR_Z),
+            ],
+            0.032, segs=ROD_SEGS,
+        )
+    b.cyl(galv, (-0.98, lap_y, BAR_Z), (0.98, lap_y, BAR_Z), 0.036, ROD_SEGS)
+    # the foot rail hangs from the lap bar on a stay at each end
+    rail_y = 0.34
+    b.cyl(galv, (-0.94, rail_y, FOOT_RAIL_Z), (0.94, rail_y, FOOT_RAIL_Z), 0.028, ROD_SEGS)
+    for sx in (-1, 1):
+        b.cyl(galv, (sx * 0.94, rail_y, FOOT_RAIL_Z), (sx * 0.96, lap_y, BAR_Z), 0.026, 5)
+    # between each pair of seats a centre stay, so the rig reads as one frame
+    b.cyl(galv, (0, rail_y, FOOT_RAIL_Z), (0, lap_y, BAR_Z), 0.026, 5)
+    for i in range(SEAT_COUNT):
+        x = seat_x(i)
+        b.cyl(galv, (x, rail_y, FOOT_RAIL_Z + 0.02), (x, rail_y - 0.03, -0.34), 0.030, 5)
+        cbox(b, dark, (x, 0.32, PLATE_Z), (0.30, 0.21, 0.05),
+             Matrix.Rotation(math.radians(-14.0), 4, "X"), bevel=0.02)
+    for sx in (-1, 1):
+        b.lump("LIFT_SNOW", (sx * 0.80, lap_y, BAR_Z + 0.05), (0.22, 0.12, 0.08))
+
+
+def build_split(mats=None):
+    """Returns (LIFT_CHAIR, LIFT_CHAIR_BAR): the fixed chair with its front
+    open, and the restraint bar in the down position (same frame)."""
+    mats = mats or materials()
+    b = Builder(mats)
+    open_frame(b)
+    back_and_hanger(b)
+    grip(b)
+    seats(b)
+    snow(b)
+    chair = b.build("LIFT_CHAIR")
+    bar = Builder(mats)
+    restraint_bar(bar)
+    return chair, bar.build("LIFT_CHAIR_BAR")
+
+
 def build_all(mats=None, location=(0.0, 0.0, 0.0)):
     """Returns the LIFT_CHAIR object."""
     b = Builder(mats or materials())
@@ -267,7 +368,20 @@ def build_all(mats=None, location=(0.0, 0.0, 0.0)):
 
 
 if __name__ == "__main__":
-    chair = build_all()
-    w, d, h = (round(v, 3) for v in chair.dimensions)
-    print(f"LIFT_CHAIR: {w} x {d} x {h} m, {len(chair.data.polygons)} polys, "
-          f"{len(chair.data.materials)} slots, grip at (0, {GRIP_Y}, {GRIP_Z})")
+    from prop_build import export_glb
+
+    if "--" in sys.argv and "split" in sys.argv[sys.argv.index("--") + 1 :]:
+        # blender -b -P tools/blender/lift_chair.py -- split
+        chair, bar = build_split()
+        root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+        out = os.path.join(root, "public", "assets", "pinepeak", "lift-chair.glb")
+        export_glb([chair, bar], out)
+        for ob in (chair, bar):
+            tris = sum(len(p.vertices) - 2 for p in ob.data.polygons)
+            print(f"{ob.name}: {tris} tris, {len(ob.data.materials)} slots")
+        print(f"pivot (0, {BAR_PIVOT_Y}, {BAR_PIVOT_Z}) -> {out}")
+    else:
+        chair = build_all()
+        w, d, h = (round(v, 3) for v in chair.dimensions)
+        print(f"LIFT_CHAIR: {w} x {d} x {h} m, {len(chair.data.polygons)} polys, "
+              f"{len(chair.data.materials)} slots, grip at (0, {GRIP_Y}, {GRIP_Z})")

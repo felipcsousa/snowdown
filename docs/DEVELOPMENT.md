@@ -27,17 +27,19 @@ GLBs distribuídos estão em `public/assets/characters/` e
 e `assets/pinepeak/`. O checkout já traz os GLBs, então Blender não é
 necessário para rodar o jogo.
 
-| Asset                                 | Fonte e gerador                                                                                                                                          |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rider animado                         | `assets/characters/explorer_rigged.blend` → `tools/blender/animate_rider.py`                                                                             |
-| Instrutores e guia (equipe)           | `assets/characters/staff/*.glb` (malhas geradas por IA) → `tools/blender/build_staff.py` → `public/assets/characters/staff.glb`                          |
-| Rider do jogador                      | `assets/characters/rider_hero.glb` (malha gerada por IA, 4 vistas) → `tools/blender/build_staff.py` → `public/assets/characters/rider-hero.glb`          |
-| Helicóptero do heliski                | `assets/pinepeak/helicopter/helicopter_source.glb` (malha gerada por IA) → `tools/blender/build_helicopter.py` → `public/assets/pinepeak/helicopter.glb` |
-| Pinheiros da floresta                 | `assets/pinepeak/pines/*.glb` (malhas geradas por IA) → `tools/blender/build_pines.py` → `public/assets/pinepeak/pines.glb`                              |
-| Rider de fallback (poses e rígido)    | `public/assets/characters/snowboarder-poses.glb` e `snowboarder.glb`; `assets/characters/snowboarder_poses.blend`; sem script                            |
-| Prancha e bindings                    | `tools/blender/build_snowboard.py` → `assets/characters/snowboard.blend` e `public/assets/characters/snowboard.glb`                                      |
-| Pinheiros, lifts e racks              | `tools/blender/build_pinepeak_library.py` → `assets/pinepeak/pinepeak_library.blend` e `public/assets/pinepeak/pinepeak-library.glb`                     |
-| Placas, pórticos e mobiliário do park | `tools/blender/build_park_library.py` → `assets/pinepeak/park_library.blend` e `public/assets/pinepeak/park-library.glb`                                 |
+| Asset                                 | Fonte e gerador                                                                                                                                                                   |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rider animado                         | `assets/characters/explorer_rigged.blend` → `tools/blender/animate_rider.py`                                                                                                      |
+| Instrutores e guia (equipe)           | `assets/characters/staff/*.glb` (malhas geradas por IA) → `tools/blender/build_staff.py` → `public/assets/characters/staff.glb`                                                   |
+| Visuais da multidão                   | `assets/characters/crowd/*.glb` (malhas geradas por IA, arte em `crowd/concept/`) → `tools/blender/build_staff.py -- crowd` → `public/assets/characters/crowd.glb`                |
+| Portal de largada, arco e cabine      | arte em `assets/pinepeak/park/concept/`; malhas geradas por IA (fora do repositório, ~40 MB cada) → `tools/blender/build_park_props.py` → `public/assets/pinepeak/park-props.glb` |
+| Rider do jogador                      | `assets/characters/rider_hero.glb` (malha gerada por IA, 4 vistas) → `tools/blender/build_staff.py` → `public/assets/characters/rider-hero.glb`                                   |
+| Helicóptero do heliski                | `assets/pinepeak/helicopter/helicopter_source.glb` (malha gerada por IA) → `tools/blender/build_helicopter.py` → `public/assets/pinepeak/helicopter.glb`                          |
+| Pinheiros da floresta                 | `assets/pinepeak/pines/*.glb` (malhas geradas por IA) → `tools/blender/build_pines.py` → `public/assets/pinepeak/pines.glb`                                                       |
+| Rider de fallback (poses e rígido)    | `public/assets/characters/snowboarder-poses.glb` e `snowboarder.glb`; `assets/characters/snowboarder_poses.blend`; sem script                                                     |
+| Prancha e bindings                    | `tools/blender/build_snowboard.py` → `assets/characters/snowboard.blend` e `public/assets/characters/snowboard.glb`                                                               |
+| Pinheiros, lifts e racks              | `tools/blender/build_pinepeak_library.py` → `assets/pinepeak/pinepeak_library.blend` e `public/assets/pinepeak/pinepeak-library.glb`                                              |
+| Placas, pórticos e mobiliário do park | `tools/blender/build_park_library.py` → `assets/pinepeak/park_library.blend` e `public/assets/pinepeak/park-library.glb`                                                          |
 
 Para reconstruir os GLBs, execute na raiz do repositório com Blender
 disponível no `PATH`:
@@ -45,6 +47,8 @@ disponível no `PATH`:
 ```bash
 blender -b assets/characters/explorer_rigged.blend -P tools/blender/animate_rider.py
 blender -b assets/characters/explorer_rigged.blend -P tools/blender/build_staff.py
+blender -b assets/characters/explorer_rigged.blend -P tools/blender/build_staff.py -- crowd
+blender -b --factory-startup -P tools/blender/build_park_props.py -- --src <pasta com gate.glb, arch.glb, hut.glb>
 blender -b --factory-startup -P tools/blender/build_helicopter.py
 blender -b --factory-startup -P tools/blender/build_pines.py
 blender -b --factory-startup -P tools/blender/build_buildings.py
@@ -168,6 +172,58 @@ de todos os clipes; se o `rider-hero.glb` não carregar, o jogador volta a ele.
 A troca de jaqueta reconhece o vermelho da textura: o nível de vermelho de
 cada uma (`RIDER_JACKET_RED`, `HERO_JACKET_RED`) é impresso pelo
 `build_staff.py`.
+
+## Multidão
+
+Toda a multidão veste um de oito visuais próprios (puffer, gorro, parka,
+macacão retrô, gorro de orelhas, moletom, tranças, corta-vento): malhas
+geradas do mesmo jeito que a equipe, com ~12 mil triângulos (o custo do rider)
+e textura de 1024 px, no esqueleto do rider (`build_staff.py -- crowd`;
+`crowd.glb` não tem animação). Cada índice de jaqueta é um visual
+(`LOOK_BY_JACKET` em `crowdFigure.ts`): a pessoa é a mesma na pista, na fila e
+sentada na cadeira, onde os passageiros são instâncias da pose sentada do
+próprio visual. Um NPC que assume o lugar de outro (ao descer da cadeira, ao
+entrar na pista) troca de malha no mesmo esqueleto (`Figure.wear`).
+`crowd.glb` (9 MB) baixa junto com o rider; se falhar, a multidão inteira
+volta a ser o rider em oito jaquetas.
+Para rever um visual num clipe: `clips.html?clip=tuck&who=crowd_hoodie`.
+
+## Entrar e sair da cadeira
+
+Dois clipes de uma passada só no GLB do rider (`animate_rider.py`):
+`chair_sit` (espera na linha olhando para trás, é pego pelo assento, assenta)
+e `chair_stand` (chega à frente no assento, empurra, levanta e desliza). Não
+tocam sozinhos: `liftAnim.ts` lê a fase do transporte e diz em que ponto cada
+um está; o sentar continua por meio segundo depois que a cadeira parte. A
+simulação publica `transport.arrival` (os últimos metros da linha) para o
+rider se preparar antes do topo. A prancha balança do pé até pendurar na bota
+conforme ele assenta (`dangleBoard`). Os NPCs usam os mesmos clipes
+(`crowdRiders.ts`). A câmera gira para o lado do rider enquanto ele senta,
+sobe e levanta: reta atrás, o mastro da cadeira fica no meio da tela.
+Para rever: `clips.html?clip=chair_sit`.
+
+A cadeira é a de `public/assets/pinepeak/lift-chair.glb`
+(`blender -b -P tools/blender/lift_chair.py -- split`): a mesma da biblioteca,
+com a frente aberta (o aro vira dois braços laterais) e a barra de segurança
+com os apoios de pé como malha própria, `LIFT_CHAIR_BAR`, modelada abaixada.
+`pinepeakLifts.ts` gira a barra em torno do eixo dela (`CHAIR_BAR_PIVOT`,
+igual a `BAR_PIVOT_*` no script) conforme a posição da cadeira no cabo
+(`chairBarOpen`): levantada nas duas estações, abaixada na linha. Sem esse
+GLB vale a cadeira da biblioteca, com a barra fixa.
+
+## Portal, arco e cabine
+
+O portal de largada, o arco de chegada e a cabine de cronometragem são
+malhas geradas, levadas ao estilo da biblioteca pelos passos dos props de
+ambiente (cor por face, sem textura; 200 KB os três). `build_park_props.py`
+solda os vértices antes de reduzir (as malhas geradas vêm cortadas em cada
+costura de UV e a redução as estilhaça), afasta as torres do portal esticando
+só a faixa do banner, e acha o banner pela cor para deitar sobre ele o painel
+(`*_FACE`) em que o jogo escreve. Eles entram no lugar do START_GATE e do
+FINISH_ARCH da biblioteca do park e das cabines feitas de caixas; os
+colisores (`pinepeakLanguageColliders.ts`) são os dos modelos novos mesmo que
+`park-props.glb` não carregue. As medidas dos colisores saem do relatório do
+build e precisam ser revistas se uma malha for gerada de novo.
 
 ## Helicóptero
 

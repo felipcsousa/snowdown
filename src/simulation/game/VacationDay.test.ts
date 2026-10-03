@@ -205,7 +205,7 @@ describe('VacationDay — the morning news', () => {
     expect(day.morningNews(1, 0)).toEqual([
       {
         title: 'Evento do dia',
-        body: 'Dia de recorde · Lake Route · abre na cadeira 2',
+        body: 'Dia de recorde · Lake Route · abre no fim da manhã',
         tone: 'info',
       },
       { title: 'Dia 1 · céu limpo', body: 'dia de recorde', tone: 'info' },
@@ -216,26 +216,17 @@ describe('VacationDay — the morning news', () => {
 describe('VacationDay — chair announcements', () => {
   const day = makeDay();
 
-  it('a counted chair says which one, of how many, and when', () => {
-    expect(day.chairNews('counted', 'Subida', 2, 3, 'dia')).toEqual([
-      { title: 'Cadeira 3 de 7', body: 'Subida · dia 2, dia', tone: 'info' },
-    ]);
+  it('an ordinary chair says nothing: the light already did', () => {
+    expect(day.chairNews('counted')).toEqual([]);
+    expect(day.chairNews('overtime')).toEqual([]);
   });
 
-  it('the last chair and the end of the day get their own words', () => {
-    expect(day.chairNews('last-call', 'Volta à largada', 2, 6, 'fim de tarde')).toEqual([
-      {
-        title: 'Última cadeira à vista',
-        body: 'Falta uma subida para o fim do dia',
-        tone: 'info',
-      },
+  it('the last light and the end of the day get their own words', () => {
+    expect(day.chairNews('last-call')).toEqual([
+      { title: 'O sol está baixando', body: 'Mais uma subida e o dia fecha', tone: 'info' },
     ]);
-    expect(day.chairNews('day-over', 'Subida', 2, 7, 'fim de tarde')).toEqual([
+    expect(day.chairNews('day-over')).toEqual([
       { title: 'Fim do dia', body: 'Desça até a vila e durma no alojamento', tone: 'info' },
     ]);
-  });
-
-  it('overtime says nothing', () => {
-    expect(day.chairNews('overtime', 'Subida', 2, 7, 'fim de tarde')).toEqual([]);
   });
 });

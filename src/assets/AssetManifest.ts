@@ -27,6 +27,12 @@ export const helicopterManifest: readonly AssetEntry[] = [
   { id: 'helicopter', type: 'glb', url: 'assets/pinepeak/helicopter.glb' },
 ];
 
+/** The crowd's own looks (tools/blender/build_staff.py): generated
+ *  characters on the rider's skeleton, cast for some of the crowd's jackets. */
+export const crowdLooksManifest: readonly AssetEntry[] = [
+  { id: 'character-crowd', type: 'glb', url: 'assets/characters/crowd.glb' },
+];
+
 /** The instructors and the heliski guide (tools/blender/build_staff.py):
  *  skinned to the rider's skeleton, animated by the rider's clips. */
 export const staffManifest: readonly AssetEntry[] = [
@@ -54,6 +60,18 @@ export const buildingsManifest: readonly AssetEntry[] = [
 
 export const parkLibraryManifest: readonly AssetEntry[] = [
   { id: 'park-library', type: 'glb', url: 'assets/pinepeak/park-library.glb' },
+];
+
+/** Generated race furniture (tools/blender/build_park_props.py): the start
+ *  gate, the finish arch and the timing cabin. */
+export const parkPropsManifest: readonly AssetEntry[] = [
+  { id: 'park-props', type: 'glb', url: 'assets/pinepeak/park-props.glb' },
+];
+
+/** The chairlift chair with a restraint bar that lifts
+ *  (tools/blender/lift_chair.py -- split). */
+export const liftChairManifest: readonly AssetEntry[] = [
+  { id: 'lift-chair', type: 'glb', url: 'assets/pinepeak/lift-chair.glb' },
 ];
 
 /** AI-generated ambient props (café sets, snowmen, wildlife…), flat-coloured. */

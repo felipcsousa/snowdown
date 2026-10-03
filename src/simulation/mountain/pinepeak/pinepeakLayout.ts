@@ -305,7 +305,7 @@ export const LIFTS: LiftLayout[] = [
     topStation: { x: PINE_TOP.x, z: PINE_TOP.z },
     returnSide: 1,
     // Down the unload ramp onto the cat-track: gravity takes the rider.
-    exit: { toward: px(556, 222) },
+    exit: { toward: px(524, 214) },
     speedMs: 5,
   },
   {
@@ -626,6 +626,17 @@ export interface ConnectorLayout {
 }
 
 export const CONNECTORS: ConnectorLayout[] = [
-  { from: 'pine-top', width: 26, points: [px(512, 190), px(536, 205), px(560, 225)] },
+  // The Pine Traverse passes ABOVE this station (the pad sits some 20 m
+  // under the piste beside it), so the track cannot cut straight across: it
+  // runs down the valley west of the piste, clear of its shoulder, and
+  // merges where the piste has come down to meet it. It ends ON THE EDGE of
+  // the piste, not on its centre line: a track that crosses the corridor
+  // diagonally enters it well uphill of its last point, below the piste's
+  // own surface there.
+  {
+    from: 'pine-top',
+    width: 26,
+    points: [px(512, 190), px(524, 214), px(526, 240), px(530, 262), px(538, 280), px(548, 294)],
+  },
   { from: 'ridge-top', width: 26, points: [px(900, 178), px(880, 198), px(862, 222)] },
 ];

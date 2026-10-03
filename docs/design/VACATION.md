@@ -36,7 +36,8 @@ da montanha) e liberam jaquetas; cada jaqueta nomeia o feito que a liberou.
 
 Repetição: "Voltar à largada" recoloca o rider logo acima do portal da pista
 em curso (ou da última terminada). A descida em curso é descartada. Quando o
-relógio existir, voltar à largada de uma prova custará uma cadeira do dia;
+relógio existir, voltar à largada de uma prova custaria uma cadeira do dia
+(abandonado na etapa 3: só a subida de lift move o dia);
 repetir desafio ou lição não custa nada.
 
 ## Relógio por atividade
@@ -95,15 +96,21 @@ heliski, sempre com prancha padrão nas provas.
    Village Descent) com passos medidos pela simulação e uma frase por erro
    observado. Falta a demonstração "siga-me": hoje o instrutor fica parado e
    a instrução é texto.
-3. **Feito em parte.** Relógio de 7 cadeiras por dia, luz contínua da manhã
-   ao fim de tarde (acompanha a subida no lift), alojamento na vila com
-   resumo do dia, sugestões e "dormir até amanhã". Os lifts não fecham
-   depois da última cadeira: o dia fica em fim de tarde até o jogador dormir.
+3. **Feito em parte.** O dia avança por subidas de lift (sete da primeira
+   luz ao pôr do sol), sem contador na tela: a subida é um time-lapse (luz,
+   clima e nuvens atravessam a hora) e o caderno diz só "Dia 3 · fim de
+   tarde". Voltar à largada não custa nada. Alojamento na vila com resumo do
+   dia, sugestões e "dormir até amanhã". Os lifts não fecham depois da
+   última subida: o dia fica em fim de tarde até o jogador dormir.
 4. **Feito em parte.** Clima por dia (céu limpo, nublado, nevando, neve
-   fresca) definido pela seed do perfil; muda a luz em todas as qualidades e
-   a neve no ar na qualidade Alta. Previsão no alojamento. Um evento por dia
+   fresca) definido pela seed do perfil, com um arco próprio dentro do dia
+   (`WeatherDay.ts`: nuvens, nevasca, vento, neblina, neve acumulada) que
+   avança nas subidas e, entre elas, sozinho (`skyDrift.ts`: o céu anda até
+   85% do caminho para a próxima subida em 4 min de montanha). Muda a luz, a névoa e a neve no chão em todas as
+   qualidades; a neve no ar existe nas duas, com menos flocos em Desempenho.
+   Previsão no alojamento, com a evolução do dia. Um evento por dia
    ligado ao clima (recorde, manobras, linha limpa, fora de pista), com
-   janela em cadeiras. Faltam: seguir um rider, trilha de flocos temporária
+   janela em horas do dia. Faltam: seguir um rider, trilha de flocos temporária
    e marcação do evento no mapa.
 5. **Feito em parte.** Aula avançada com Bento na Ridge Run, guia na vila com
    a lista de requisitos e liberação salva no perfil (vale uma jaqueta).

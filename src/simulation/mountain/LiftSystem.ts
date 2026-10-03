@@ -60,6 +60,8 @@ const BOARDING_TICKS = 72; // ~1.2 s parando na estação
 const BOARDING_MIN_RATE = 0.5;
 const BOARD_MAX_SPEED_MS = 4;
 const TOP_TRIGGER_M = 2;
+/** The rider gets ready to stand over this much of the line before it (m). */
+const ARRIVAL_M = 9;
 const EXIT_SPEED_MS = 2;
 /** Steering that counts as picking a side exit, and how long after standing
  *  up the pick may still change (ticks). */
@@ -89,6 +91,9 @@ const BOARD_PACE_MS = 3.2;
 const BOARDING_MAX_TICKS = 420;
 const BOARD_STEP_TICKS = 29;
 const BOARD_STEP_PHASE = 0.4;
+/** Pace the slide starts and ends at, as shares of its mean pace. */
+const UNLOAD_PUSH = 0.75;
+const UNLOAD_GLIDE = 0.5;
 /** Share of the slide spent dropping from the seat onto the snow. */
 const UNLOAD_DROP_SHARE = 0.4;
 /** Exits flatter than this don't push the rider (slope = acos of ground normal.y). */
@@ -193,6 +198,18 @@ function slideYaw(fromYaw: number, pathYaw: number, toYaw: number, share: number
     return a + d * c * c * (3 - 2 * c);
   };
   return turn(turn(fromYaw, pathYaw, share / 0.2), toYaw, (share - 0.7) / 0.3);
+}
+
+/**
+ * Share of the way out covered at time share `t`: the rider pushes off the
+ * seat (it leaves at UNLOAD_PUSH of the slide's mean pace, ahead of the chair
+ * crawling through the terminal — never standing up inside it) and is still
+ * gliding at the end, where the exit speed takes over.
+ */
+function unloadEase(t: number): number {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (t3 - 2 * t2 + t) * UNLOAD_PUSH + (3 * t2 - 2 * t3) + (t3 - t2) * UNLOAD_GLIDE;
 }
 
 /** Phase 0..1 of `ticks` whose LAST `tailTicks` take `tailPhase` of it. */
@@ -333,6 +350,14 @@ export class LiftSystem {
         if (input.liftSkipToTop) this.skipToTop(lift);
         this.transport.rideProgress = Math.min(1, this.playerPathS(lift) / lift.loop.lineLength);
         this.seatPlayer(lift, player);
+        this.transport.arrival = Math.max(
+          0,
+          Math.min(
+            1,
+            (this.playerPathS(lift) - (lift.loop.lineLength - TOP_TRIGGER_M - ARRIVAL_M)) /
+              ARRIVAL_M,
+          ),
+        );
         if (this.playerPathS(lift) >= lift.loop.lineLength - TOP_TRIGGER_M) {
           this.disembark(lift, player, tick, input.steer ?? 0);
         }
@@ -581,6 +606,7 @@ export class LiftSystem {
     lift.playerChair = -1;
     this.transport.chair = -1;
     this.transport.status = 'DISEMBARKING';
+    this.transport.arrival = 0;
     this.setPhase(0); // seated: the stand-up window opens the slide
     this.completedRides.push({
       liftId: lift.spec.id,
@@ -657,7 +683,7 @@ export class LiftSystem {
     lift.unloadChoice = side;
     // What is left of the way out (the chute), then this side's own way.
     const t = 1 - Math.max(0, lift.unloadTicksLeft) / lift.unloadTicks;
-    const ahead = remainingSlidePoints(lift.unloadPath, t * t * (3 - 2 * t));
+    const ahead = remainingSlidePoints(lift.unloadPath, unloadEase(t));
     ahead.pop(); // the exit it is no longer heading for
     this.planUnload(lift, player, choice, [...ahead, ...(choice.via ?? [])]);
   }
@@ -671,7 +697,7 @@ export class LiftSystem {
     lift.unloadTicksLeft -= 1;
     const t = 1 - Math.max(0, lift.unloadTicksLeft) / lift.unloadTicks;
     const done = lift.unloadTicksLeft <= 0;
-    const e = t * t * (3 - 2 * t);
+    const e = unloadEase(t);
     const d = Math.min(1, t / UNLOAD_DROP_SHARE);
     const drop = d * d * (3 - 2 * d);
     const from = lift.unloadFrom;

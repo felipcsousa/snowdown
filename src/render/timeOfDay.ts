@@ -28,6 +28,8 @@ export interface TimeOfDay {
   hemiScale: number;
   /** × the profile's exposure. */
   exposureScale: number;
+  /** 0..1: how much of the sun's disc and glow shows through the sky. */
+  sunGlow: number;
   /** Split toning of the graded image (PostFX): shade and light multipliers. */
   grade: GradeTone;
 }
@@ -46,6 +48,7 @@ export const TIMES_OF_DAY: readonly TimeOfDay[] = [
     hemiGround: 0xa9c6ea,
     hemiScale: 1,
     exposureScale: 1,
+    sunGlow: 1,
     // Clean alpine noon: a breath of blue in the shade, barely warm light.
     grade: { shadow: [0.95, 0.99, 1.06], highlight: [1.03, 1.01, 0.97] },
   },
@@ -66,6 +69,7 @@ export const TIMES_OF_DAY: readonly TimeOfDay[] = [
     hemiGround: 0xa3a6c6,
     hemiScale: 0.8,
     exposureScale: 1.05,
+    sunGlow: 1,
     // The poster: deep blue shade against amber light.
     grade: { shadow: [0.88, 0.95, 1.14], highlight: [1.1, 1.0, 0.86] },
   },
@@ -83,6 +87,7 @@ export const TIMES_OF_DAY: readonly TimeOfDay[] = [
     hemiGround: 0xa6bfe0,
     hemiScale: 0.95,
     exposureScale: 1.02,
+    sunGlow: 1,
     // Cold and crisp, a lemon edge on the light.
     grade: { shadow: [0.93, 0.99, 1.08], highlight: [1.03, 1.03, 0.95] },
   },
@@ -160,6 +165,7 @@ export function blendTimeOfDay(a: TimeOfDay, b: TimeOfDay, t: number): TimeOfDay
     hemiGround: mixHex(a.hemiGround, b.hemiGround, t),
     hemiScale: mixNumber(a.hemiScale, b.hemiScale, t),
     exposureScale: mixNumber(a.exposureScale, b.exposureScale, t),
+    sunGlow: mixNumber(a.sunGlow, b.sunGlow, t),
     grade: {
       shadow: mixTriple(a.grade.shadow, b.grade.shadow, t),
       highlight: mixTriple(a.grade.highlight, b.grade.highlight, t),
@@ -215,9 +221,28 @@ export function overcastTimeOfDay(tod: TimeOfDay, amount: number): TimeOfDay {
     hemiSky: mixHex(tod.hemiSky, 0xd5dde4, a * 0.7),
     hemiScale: tod.hemiScale * (1 + 0.3 * a),
     exposureScale: tod.exposureScale * (1 - 0.06 * a),
+    // The disc goes first: a thin veil already hides it, long before the
+    // light itself is gone.
+    sunGlow: tod.sunGlow * (1 - a) * (1 - a),
     grade: {
       shadow: mixTriple(tod.grade.shadow, NEUTRAL_GRADE, a * 0.7),
       highlight: mixTriple(tod.grade.highlight, NEUTRAL_GRADE, a * 0.7),
     },
+  };
+}
+
+/**
+ * The same light through thick air (falling snow, mist): the sky above sinks
+ * into the colour of the fog, so the dome, the clouds and the far slopes all
+ * end in one white. `amount` 0 returns the light untouched.
+ */
+export function hazedTimeOfDay(tod: TimeOfDay, amount: number): TimeOfDay {
+  if (amount <= 0) return tod;
+  const a = Math.min(1, amount);
+  return {
+    ...tod,
+    zenith: mixHex(tod.zenith, tod.horizon, a * 0.8),
+    mid: mixHex(tod.mid, tod.horizon, a * 0.9),
+    sunGlow: tod.sunGlow * (1 - a),
   };
 }

@@ -106,6 +106,9 @@ export interface PinePeakLibrary {
    *  them (empty with an older library GLB). */
   pineMid: THREE.BufferGeometry[];
   chair: MeshTemplate;
+  /** The chair's restraint bar, modelled down (null: it is part of `chair`
+   *  and does not move). The lifts turn it about CHAIR_BAR_PIVOT. */
+  chairBar: MeshTemplate | null;
   towerHead: MeshTemplate;
   terminal: MeshTemplate;
   bullwheel: MeshTemplate;
@@ -212,6 +215,10 @@ export function extractPinePeakLibrary(
   pinesRoot: THREE.Object3D | null = null,
   /** buildings.glb (tools/blender/build_buildings.py). */
   buildingsRoot: THREE.Object3D | null = null,
+  /** lift-chair.glb (tools/blender/lift_chair.py -- split): the chair with
+   *  its front open and a restraint bar that lifts. Without it the library's
+   *  chair stands in, bar fixed in the mesh. */
+  chairRoot: THREE.Object3D | null = null,
 ): PinePeakLibrary {
   const fresh = pinesRoot && PINE_NAMES.every((name) => pinesRoot.getObjectByName(name));
   const pines = fresh
@@ -233,7 +240,12 @@ export function extractPinePeakLibrary(
   const pineMid =
     versions('_MID') ??
     (root.getObjectByName('PINE_MID') ? [vertexColorGeometry(root, 'PINE_MID')] : []);
-  const chair = meshTemplate(root, 'LIFT_CHAIR');
+  const split =
+    chairRoot?.getObjectByName('LIFT_CHAIR') && chairRoot.getObjectByName('LIFT_CHAIR_BAR')
+      ? chairRoot
+      : null;
+  const chair = meshTemplate(split ?? root, 'LIFT_CHAIR');
+  const chairBar = split ? meshTemplate(split, 'LIFT_CHAIR_BAR') : null;
   const towerHead = meshTemplate(root, 'LIFT_TOWER_HEAD');
   const terminal = meshTemplate(root, 'LIFT_TERMINAL');
   const bullwheel = meshTemplate(root, 'LIFT_BULLWHEEL');
@@ -359,6 +371,7 @@ export function extractPinePeakLibrary(
     pineFar,
     pineMid,
     chair,
+    chairBar,
     towerHead,
     terminal,
     bullwheel,
@@ -376,6 +389,7 @@ export function extractPinePeakLibrary(
       for (const g of [...pines, ...(pineLite ?? []), ...pineMid, pineFar]) g.dispose();
       pineSapling?.dispose();
       const templates = [chair, towerHead, terminal, bullwheel];
+      if (chairBar) templates.push(chairBar);
       if (station) {
         // base/top may be the same shared template: dispose each once.
         for (const st of new Set([station.base, station.top])) {
@@ -453,8 +467,11 @@ export function bakeTemplate(
   for (const group of groups) {
     const pieces: THREE.BufferGeometry[] = [];
     const slice = new THREE.BufferGeometry();
-    for (const key of ['position', 'normal'] as const) {
-      const attr = geometry.attributes[key] as THREE.BufferAttribute;
+    // Colour rides along where a template carries it (the generated props
+    // are vertex-coloured; the Blender library's are coloured by material).
+    for (const key of ['position', 'normal', 'color'] as const) {
+      const attr = geometry.attributes[key] as THREE.BufferAttribute | undefined;
+      if (!attr) continue;
       const arr = attr.array.slice(group.start * 3, (group.start + group.count) * 3);
       slice.setAttribute(key, new THREE.BufferAttribute(arr, 3));
     }

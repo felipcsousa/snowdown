@@ -17,9 +17,15 @@ import type {
 } from '../MountainDefinition';
 import { towerIndicesAlong } from '../LiftPath';
 import type { Vec3 } from '../../state/Vec3';
-import { bakePinePeakTerrain, type PinePeakTerrain, type PisteProfile } from './pinepeakTerrain';
+import {
+  bakePinePeakTerrain,
+  sampleCurve,
+  type PinePeakTerrain,
+  type PisteProfile,
+} from './pinepeakTerrain';
 import {
   ANCHORS,
+  CONNECTORS,
   LIFTS,
   VILLAGE,
   SUMMIT_LAUNCH_POINTS,
@@ -361,6 +367,10 @@ export function buildPinePeakMountain(
       name: 'PinePeak Mountain Resort',
       spawnPoints,
       pistes,
+      catTracks: CONNECTORS.map((track) => ({
+        centerline: sampleCurve(track.points, 12),
+        width: track.width,
+      })),
       lifts,
       regions,
       signs,

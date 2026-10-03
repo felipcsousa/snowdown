@@ -24,6 +24,12 @@ and exported alone as public/assets/characters/rider-hero.glb: the player
 wears it, while explorer-rigged.glb stays the crowd's body and the source of
 every clip.
 
+The crowd's own looks are made the same way (assets/characters/crowd/*.glb,
+generated at the rider's triangle count, since dozens of them are on screen)
+and exported together as public/assets/characters/crowd.glb, one skinned mesh
+per look (`crowd_<look>`): the mountain is not peopled by one rider in eight
+jackets.
+
     blender -b assets/characters/explorer_rigged.blend -P tools/blender/build_staff.py
 """
 
@@ -52,6 +58,22 @@ SRC = os.path.join(ROOT, "assets", "characters", "staff")
 GLB_OUT = os.path.join(ROOT, "public", "assets", "characters", "staff.glb")
 HERO_SRC = os.path.join(ROOT, "assets", "characters", "rider_hero.glb")
 HERO_OUT = os.path.join(ROOT, "public", "assets", "characters", "rider-hero.glb")
+CROWD_SRC = os.path.join(ROOT, "assets", "characters", "crowd")
+CROWD_OUT = os.path.join(ROOT, "public", "assets", "characters", "crowd.glb")
+# look -> does a jacket hem hang over the thighs? (A one-piece suit has none:
+# its legs must keep their leg weights.)
+CROWD_LOOKS = {
+    "beanie": True,
+    "parka": True,
+    "retro": False,
+    "hoodie": True,
+    "puffer": True,
+    "trapper": False,
+    "braids": True,
+    "windbreaker": True,
+}
+# Dozens on screen, never close for long: half the staff's texture.
+CROWD_TEX = 1024
 MESH_PREFIX = "tripo_node_"
 ARM_NAME = "Armature"
 LOOKS = ("lia", "teo", "bento", "guide")
@@ -158,12 +180,52 @@ def jacket_vertices(ob):
     return found, (sum(reds) / len(reds) if reds else 0.0)
 
 
-def keep_hem_off_the_legs(ob):
+# Where a garment's own colour is read (rest pose, armature space: the
+# rider stands 1.0 tall): the belly, clear of chest stripes and pockets'
+# shadows; and the band below the hips its hem can reach down into.
+BELLY_Z = (0.57, 0.66)
+BELLY_X = 0.12
+HEM_Z = (0.36, 0.60)
+GARMENT_TOLERANCE = 0.14
+
+
+def garment_vertices(ob):
+    """Vertices of the hem of whatever the look wears on its body: painted
+    the colour of its belly, in the band a jacket hangs down into. The staff
+    are told apart by their red; the crowd wears every colour."""
+    me = ob.data
+    px = texture_pixels(ob)
+    uv = me.uv_layers.active.data
+    texel = {}
+    belly = []
+    for loop in me.loops:
+        co = me.vertices[loop.vertex_index].co
+        if not (HEM_Z[0] < co.z < BELLY_Z[1]):
+            continue
+        u, v = uv[loop.index].uv
+        rgb = sample_texel(px, u, v)[:3]
+        texel[loop.vertex_index] = rgb
+        if BELLY_Z[0] < co.z and abs(co.x) < BELLY_X:
+            belly.append(rgb)
+    if not belly:
+        return set()
+    belly.sort(key=sum)
+    ref = belly[len(belly) // 2]
+    return {
+        i
+        for i, rgb in texel.items()
+        if me.vertices[i].co.z < HEM_Z[1]
+        and sum((a - b) ** 2 for a, b in zip(rgb, ref)) ** 0.5 < GARMENT_TOLERANCE
+    }
+
+
+def keep_hem_off_the_legs(ob, jacket=None):
     """A jacket hangs from the hips. Its hem reaches down over the thighs,
     where the surface-to-surface transfer hands it leg weights — and a deep
     crouch then pulls it out into spikes. Jacket vertices give their leg
     weights to the pelvis instead."""
-    jacket, _ = jacket_vertices(ob)
+    if jacket is None:
+        jacket, _ = jacket_vertices(ob)
     legs = {
         g.index
         for g in ob.vertex_groups
@@ -183,7 +245,10 @@ def keep_hem_off_the_legs(ob):
         pelvis.add([v.index], own + moved, "REPLACE")
 
 
-def take_weights(ob, ref, arm):
+def take_weights(ob, ref, arm, hem="red"):
+    """`hem`: how the jacket is told from the legs — "red" (the staff's
+    uniform), "garment" (by the colour of the look's own belly) or None (no
+    hem: a one-piece suit)."""
     for o in bpy.context.view_layer.objects:
         o.select_set(False)
     ob.select_set(True)
@@ -199,7 +264,10 @@ def take_weights(ob, ref, arm):
     mod.layers_vgroup_select_dst = "NAME"
     bpy.ops.object.modifier_apply(modifier=mod.name)
 
-    keep_hem_off_the_legs(ob)
+    if hem == "red":
+        keep_hem_off_the_legs(ob)
+    elif hem == "garment":
+        keep_hem_off_the_legs(ob, garment_vertices(ob))
 
     # The head is one rigid piece.
     head = ob.vertex_groups["Head"]
@@ -222,8 +290,8 @@ def take_weights(ob, ref, arm):
         poly.use_smooth = True
 
 
-def shrink_texture(ob):
-    mat = shrink_texture_jpeg(ob, TEX, JPEG_QUALITY, ob.name)
+def shrink_texture(ob, size=TEX):
+    mat = shrink_texture_jpeg(ob, size, JPEG_QUALITY, ob.name)
     bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
     bsdf.inputs["Roughness"].default_value = 0.85
     bsdf.inputs["Metallic"].default_value = 0.0
@@ -243,16 +311,18 @@ def rest_armature():
     return arm
 
 
-def rig(look, path=None):
+def rig(look, path=None, name=None, hem="red", tex=TEX):
     """One generated character, on the rider's skeleton."""
     arm = rest_armature()
     ref = rider()
     ob = import_look(look, path)
+    if name:
+        ob.name = ob.data.name = name
     face_like_the_rider(ob)
     s, stretch = fit_to_rider(ob, ref)
-    take_weights(ob, ref, arm)
+    take_weights(ob, ref, arm, hem)
     _, red = jacket_vertices(ob)
-    shrink_texture(ob)
+    shrink_texture(ob, tex)
     tris = sum(len(p.vertices) - 2 for p in ob.data.polygons)
     print(f"build_staff: {ob.name} scale {s:.3f} stretch {stretch:.3f} tris {tris} jacket red {red:.3f}")
     return ob
@@ -272,6 +342,21 @@ def build(export=True, looks=LOOKS):
     return made
 
 
+def build_crowd(export=True, looks=CROWD_LOOKS):
+    arm = rest_armature()
+    made = []
+    for look, hem in looks.items():
+        path = os.path.join(CROWD_SRC, f"{look}.glb")
+        if not os.path.exists(path):
+            print(f"build_staff: no source for crowd look {look}, skipped")
+            continue
+        made.append(rig(look, path, f"crowd_{look}", "garment" if hem else None, CROWD_TEX))
+    if export and made:
+        bpy.context.view_layer.objects.active = arm
+        export_glb([arm, *made], CROWD_OUT, **STAFF_EXPORT)
+    return made
+
+
 def build_hero(export=True):
     if not os.path.exists(HERO_SRC):
         print("build_staff: no hero rider source, skipped")
@@ -285,5 +370,11 @@ def build_hero(export=True):
 
 
 if __name__ == "__main__":
-    build()
-    build_hero()
+    # `-- crowd` (or staff / hero) builds that one alone; nothing = all three.
+    only = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
+    if not only or "staff" in only:
+        build()
+    if not only or "hero" in only:
+        build_hero()
+    if not only or "crowd" in only:
+        build_crowd()

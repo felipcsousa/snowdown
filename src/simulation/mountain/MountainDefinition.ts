@@ -10,6 +10,9 @@ export interface MountainDefinition {
   name: string;
   spawnPoints: SpawnPointDefinition[];
   pistes: PisteDefinition[];
+  /** Groomed cat-tracks that lead onto the pistes (a lift's way out). They
+   *  belong to no piste, but riding one is not riding off-piste. */
+  catTracks?: CatTrackDefinition[];
   lifts: LiftDefinition[];
   regions: RegionDefinition[];
   /** Navigation signs (placeholder geometry) — presentation data with world placement. */
@@ -100,6 +103,13 @@ export interface PisteDefinition {
   width: number;
   /** Region that starts a run when crossed (usually near this piste's top). */
   startRegionId: string;
+}
+
+/** A groomed track between a lift's top and a piste (world XZ polyline). */
+export interface CatTrackDefinition {
+  centerline: Array<{ x: number; z: number }>;
+  /** Groomed full width, in meters. */
+  width: number;
 }
 
 export type LiftType = 'chairlift';

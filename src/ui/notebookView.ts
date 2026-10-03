@@ -14,9 +14,10 @@ import { escapeHtml } from './escapeHtml';
 
 /** Today: the clock, the weather and the event of the day (plain data). */
 export interface TodayView {
-  /** "Dia 3 · fim de tarde · cadeira 6/7". */
+  /** "Dia 3 · fim de tarde". */
   clock: string;
-  /** "nevando · dia de linhas limpas". */
+  /** "nevando · dia de linhas limpas", plus the sky right now when it is
+   *  not the day's own ("· agora: sol entre nuvens"). */
   weather: string;
   event: { title: string; goal: string; status: string; progress: string } | null;
   eventsWon: number;
@@ -132,9 +133,11 @@ export function bindNotebook(root: HTMLElement, equip: (id: string) => void): vo
 
 /** What buildTodayView reads off the live day. */
 export interface TodayViewInput {
-  /** The VacationClock's label ("Dia 3 · fim de tarde · cadeira 6/7"). */
+  /** The VacationClock's label ("Dia 3 · fim de tarde"). */
   clockLabel: string;
   weather: Weather;
+  /** The sky at this point of the day (WeatherDay's momentLabel). */
+  skyNow?: string;
   event: DayEvent | null;
   eventWon: boolean;
   /** Seconds really ridden off-piste today (the powder event's progress). */
@@ -150,7 +153,10 @@ export function buildTodayView(input: TodayViewInput): TodayView {
   const info = WEATHER_INFO[input.weather];
   return {
     clock: input.clockLabel,
-    weather: `${info.label} · ${info.headline}`,
+    weather:
+      input.skyNow && input.skyNow !== info.label
+        ? `${info.label} · ${info.headline} · agora: ${input.skyNow}`
+        : `${info.label} · ${info.headline}`,
     event: event
       ? {
           title: event.title,
@@ -219,6 +225,8 @@ export interface LodgeViewInput {
   today: TodayView;
   /** Tomorrow's weather (the VacationClock day + 1). */
   forecastWeather: Weather;
+  /** How tomorrow changes through the day (WeatherDay's dayArcLabel). */
+  forecastArc?: string | null;
   dayOver: boolean;
   /** Today in numbers (the clock's summary). */
   runs: number;
@@ -236,7 +244,9 @@ export function buildLodgeView(input: LodgeViewInput): LodgeView {
   const tomorrow = WEATHER_INFO[input.forecastWeather];
   return {
     today: input.today,
-    forecast: `${tomorrow.label} · ${tomorrow.headline}`,
+    forecast: input.forecastArc
+      ? `${tomorrow.label} · ${tomorrow.headline} (${input.forecastArc})`
+      : `${tomorrow.label} · ${tomorrow.headline}`,
     dayOver: input.dayOver,
     runs: input.runs,
     stamps: input.stamps,

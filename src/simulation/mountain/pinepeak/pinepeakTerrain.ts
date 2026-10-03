@@ -278,6 +278,9 @@ function smoothArray(values: Float64Array, radius: number, passes: number): void
 
 const SAMPLE_STEP_M = 4;
 const SHOULDER_M = 46;
+/** Piste weight above which a cat-track starts giving way to the piste (1 =
+ *  the piste's own surface; lower = further out on its shoulder). */
+const TRACK_YIELDS_FROM = 0.7;
 
 interface Corridor {
   pisteIndex: number; // −1 = connector
@@ -439,7 +442,20 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
         }
       });
     }
-    const profile = groomedProfile(samples, sample, anchorY[connector.from], endY, Math.tan(0.35));
+    // A track must keep the rider moving all the way: the valley it follows
+    // may drop at once and then run flat, so its floor is a share of its own
+    // mean grade (as the pistes' is).
+    let length = 0;
+    for (let i = 1; i < samples.length; i++) {
+      length += Math.hypot(samples[i]!.x - samples[i - 1]!.x, samples[i]!.z - samples[i - 1]!.z);
+    }
+    const startY = anchorY[connector.from];
+    const maxGrade = Math.tan(0.35);
+    const minGrade = Math.min(
+      maxGrade,
+      Math.max(MIN_GRADE, ((startY - endY) / length) * FLOW_FLOOR_OF_MEAN),
+    );
+    const profile = groomedProfile(samples, sample, startY, endY, maxGrade, 0, minGrade);
     corridors.push({ pisteIndex: -1, samples, profile, halfWidth: connector.width / 2 });
   }
 
@@ -483,8 +499,12 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
       const d = bestD[k]!;
       if (d > reach) continue;
       const i = bestIdx[k]!;
-      // Pistes stamp first; a cat-track yields wherever a piste already rules.
-      const yieldTo = corridor.pisteIndex < 0 ? 1 - maxW[k]! : 1;
+      // Pistes stamp first. A cat-track yields to a piste's own surface, but
+      // not to its shoulder: beside a piste the track keeps its own level
+      // (a shoulder that outweighed it pulled the track up to the piste,
+      // and whatever neither owned showed through as a trench across it).
+      const isTrack = corridor.pisteIndex < 0;
+      const yieldTo = isTrack ? 1 - smoothstep(TRACK_YIELDS_FROM, 1, maxW[k]!) : 1;
       const w = (1 - smoothstep(corridor.halfWidth, reach, d)) * yieldTo;
       if (w <= 0) continue;
       const cx = grid.originX + (k % cols) * cellSize;
@@ -503,9 +523,19 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
         const inside = 1 - smoothstep(corridor.halfWidth * 0.8, corridor.halfWidth + 8, d);
         target += corridor.bank[i]! * lateral * inside;
       }
-      sumWT[k] = sumWT[k]! + w * target;
-      sumW[k] = sumW[k]! + w;
-      if (w > maxW[k]!) maxW[k] = w;
+      if (isTrack) {
+        // The track takes its share of the cell from the shoulder under it,
+        // and the two together own what either did (maxW: the rest stays
+        // natural terrain).
+        const keep = 1 - w;
+        sumWT[k] = sumWT[k]! * keep + w * target;
+        sumW[k] = sumW[k]! * keep + w;
+        maxW[k] = Math.min(1, maxW[k]! * keep + w);
+      } else {
+        sumWT[k] = sumWT[k]! + w * target;
+        sumW[k] = sumW[k]! + w;
+        if (w > maxW[k]!) maxW[k] = w;
+      }
       const g = 1 - smoothstep(corridor.halfWidth - 1, corridor.halfWidth + 5, d);
       if (g > groom[k]!) {
         groom[k] = g;

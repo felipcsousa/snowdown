@@ -1,3 +1,4 @@
+import type { LiftAnim } from './liftAnim';
 import type { PlayerState } from '../../simulation/state/PlayerState';
 import { travelAlong } from '../../simulation/physics/snowboardMath';
 import { popCharge01 } from '../../simulation/systems/popPolicy';
@@ -22,6 +23,8 @@ export interface RiderFrameInput {
   steer: number;
   /** Nose/tail weight along travel (−1 back … +1 forward). */
   fore?: number;
+  /** Getting on or off the chair (liftAnim.ts). */
+  lift?: LiftAnim | null;
 }
 
 /** Local avatar rotations for the frame, applied in this order. */
@@ -129,6 +132,7 @@ export class RiderPresentation {
     const speedMs = Math.hypot(curr.velocity.x, curr.velocity.y, curr.velocity.z);
     const anim: RiderAnimInput = {
       seated,
+      lift: input.lift ?? null,
       condition: curr.condition,
       conditionSec: curr.conditionSec,
       grounded: curr.grounded,

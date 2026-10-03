@@ -10,7 +10,7 @@ import {
 import type { Jacket } from './Wardrobe';
 import type { PisteInfo, RunFacts } from './runFacts';
 import type { RecordRunContext } from './DayEvent';
-import { CHAIRS_PER_DAY, type ChairUse, type DayPhase } from './VacationClock';
+import type { ChairUse } from './VacationClock';
 import { WEATHER_INFO, weatherFor } from './Weather';
 
 /**
@@ -129,22 +129,17 @@ export class VacationDay {
     return news;
   }
 
-  /** The announcements a spent chair makes, by what it meant for the day. */
-  chairNews(use: ChairUse, what: string, day: number, chairs: number, phase: DayPhase): DayNews[] {
-    if (use === 'counted') {
-      return [
-        {
-          title: `Cadeira ${chairs} de ${CHAIRS_PER_DAY}`,
-          body: `${what} · dia ${day}, ${phase}`,
-          tone: 'info',
-        },
-      ];
-    }
+  /**
+   * What a chair ride tells the player about the day. An ordinary ride says
+   * nothing — the light and the sky already did; only the end of the day is
+   * worth words.
+   */
+  chairNews(use: ChairUse): DayNews[] {
     if (use === 'last-call') {
       return [
         {
-          title: 'Última cadeira à vista',
-          body: 'Falta uma subida para o fim do dia',
+          title: 'O sol está baixando',
+          body: 'Mais uma subida e o dia fecha',
           tone: 'info',
         },
       ];
@@ -154,7 +149,7 @@ export class VacationDay {
         { title: 'Fim do dia', body: 'Desça até a vila e durma no alojamento', tone: 'info' },
       ];
     }
-    return []; // overtime: the day already ended, nothing new to say
+    return [];
   }
 
   /** The event is won: the announcement plus a line per jacket it unlocked. */

@@ -34,12 +34,13 @@ export class Rng {
  * the vacation's seed with the day number so a given day always draws the
  * same rolls (reloading never rerolls the weather or the event of the day).
  */
-export type DayRngStream = 'weather' | 'events';
+export type DayRngStream = 'weather' | 'events' | 'sky';
 
 /** Per-stream mix constants: each stream reproduces its original recipe. */
 const DAY_STREAM: Record<DayRngStream, { mul: number; xor: number }> = {
   weather: { mul: 0x9e3779b1, xor: 0 },
   events: { mul: 0x85ebca6b, xor: 0x51ed27 },
+  sky: { mul: 0xc2b2ae35, xor: 0x27d4eb },
 };
 
 /** The draw of `stream` for `day` of a vacation (same inputs, same rolls). */

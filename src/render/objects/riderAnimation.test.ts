@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CHAIR_READY_SHARE,
+  CHAIR_WAIT_SHARE,
   FALL_ANIM_SEC,
   RECOVER_ANIM_SEC,
   RIDER_CLIPS,
@@ -263,6 +265,22 @@ describe('riderAnimTargets', () => {
     const near = riderAnimTargets({ ...air, heightAboveGround: 0.5 }).weights;
     expect(near.ride).toBeGreaterThan(0.8);
     expect(near.air + near.ride).toBeCloseTo(1, 6);
+  });
+
+  it('the chair one-shots win over the seat and are scrubbed, not played', () => {
+    const wait = riderAnimTargets({ ...base, lift: { kind: 'wait', t: 1 } });
+    expect(wait.weights.chair_sit).toBe(1);
+    expect(wait.progress.chair_sit).toBeCloseTo(CHAIR_WAIT_SHARE, 6);
+    const sat = riderAnimTargets({ ...base, seated: true, lift: { kind: 'sit', t: 1 } });
+    expect(sat.weights.seated).toBe(0);
+    expect(sat.progress.chair_sit).toBe(1);
+    const ready = riderAnimTargets({ ...base, seated: true, lift: { kind: 'ready', t: 0.5 } });
+    expect(ready.progress.chair_stand).toBeCloseTo(CHAIR_READY_SHARE / 2, 6);
+    const stand = riderAnimTargets({ ...base, lift: { kind: 'stand', t: 0 } });
+    expect(stand.weights.chair_stand).toBe(1);
+    expect(stand.progress.chair_stand).toBeCloseTo(CHAIR_READY_SHARE, 6);
+    expect(clipPlaybackRate('chair_sit', 1, 1)).toBe(0);
+    expect(clipPlaybackRate('chair_stand', 1, 1)).toBe(0);
   });
 
   it('seated overrides everything', () => {

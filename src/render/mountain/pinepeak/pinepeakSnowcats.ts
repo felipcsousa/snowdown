@@ -32,9 +32,10 @@ export const SNOWCATS: readonly SnowcatSpot[] = [
   { x: 106, z: -778, yaw: Math.PI - 0.25 },
   // Ridge Lift base: beyond the queue pad, clear of the Village Descent.
   { x: 973, z: -214, yaw: Math.PI + 0.35 },
-  // Pine Lift top (mid-mountain): well clear of the unload ramp and the
-  // cat-track it feeds, on the flat above them, angled at it.
-  { x: -463, z: 636, yaw: Math.PI - 0.5 },
+  // Pine Lift top (mid-mountain): on the flat behind the station, the side
+  // the return rope runs — the unload ramp and the cat-track it feeds leave
+  // from the other one.
+  { x: -555, z: 614, yaw: Math.PI + 0.52 },
 ];
 
 /** Ground height the collider box stands on: the lowest under the footprint. */
