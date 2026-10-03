@@ -30,6 +30,12 @@ import { SnowSpray } from './objects/SnowSpray';
 import { SnowTrail } from './objects/SnowTrail';
 import { ContactShadow } from './objects/ContactShadow';
 import { RiderPresentation } from './objects/riderPresentation';
+import {
+  boardingSkatePulse,
+  riderFrame,
+  riderSeated,
+  type RiderDriveInput,
+} from './objects/riderFrame';
 import { PostFX, supportsPostFX } from './PostFX';
 import { installValleyMist } from './valleyMist';
 import type { Stance } from './stance';
@@ -62,9 +68,6 @@ export interface WorldFocus extends FoliageRider {
   lift: { id: string; status: 'boarding' | 'riding'; chair: number; progress: number } | null;
 }
 
-/** The rider's own place on a chair: one end of it (m off its middle, toward
- *  the chair's right), so whoever boards with them takes the other end. */
-export const PLAYER_SEAT_SIDE_M = 0.52;
 /** Contact-shadow ground probe: straight down, this far (m). */
 const GROUND_PROBE_DOWN: Vec3 = { x: 0, y: -1, z: 0 };
 const GROUND_PROBE_MAX_M = 40;
@@ -107,19 +110,8 @@ export interface WorldVisuals {
   dispose(): void;
 }
 
-/** Presentation-only bank; board frame itself follows the ground normal. */
-// r39: 0.62 -> 0.72 rad and full bank at 50° (was 60°) — the reference rider
-// carves with ~30° of body lean at mid edge angles; the sim's carve pulses
-// peak ~35°, which must read aggressive, not upright.
-const MAX_BANK_RAD = 0.72;
-
 /** Adaptive resolution floor (fraction of the native pixel ratio). */
 const MIN_RES_SCALE = 0.55;
-
-/** Positive edge loads the +X rail: local Z rotation must be negative. */
-function bankingFromEdge(edgeAngleDeg: number, grounded: boolean): number {
-  return -THREE.MathUtils.clamp(edgeAngleDeg / 50, -1, 1) * MAX_BANK_RAD * (grounded ? 1 : 0.4);
-}
 
 /**
  * Render adapter — the only module of the render layer. Owns the THREE.Scene
@@ -147,10 +139,10 @@ export class Renderer {
     chair: -1,
     progress: 0,
   };
-  private readonly seatForward: Vec3 = { x: 0, y: 0, z: -1 };
+  /** Seat-right scratch: refreshed from the player's yaw every seated frame
+   *  and kept otherwise — the frame plan's seat offset builds from it,
+   *  deliberately stale through the stand-up decay (see riderFrame.ts). */
   private readonly seatRight: Vec3 = { x: 1, y: 0, z: 0 };
-  private readonly seatUp: Vec3 = { x: 0, y: 1, z: 0 };
-  private readonly seatAt: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly resizeObserver: ResizeObserver;
   private containerSize = { width: 1, height: 1 };
   private readonly drawingSize = new THREE.Vector2();
@@ -289,7 +281,7 @@ export class Renderer {
     alpha: number,
     frameDeltaSec: number,
     visuals?: FrameVisuals,
-    input?: { brake: number; skate: number; tuck?: number; steer?: number; fore?: number },
+    input?: RiderDriveInput,
   ): void {
     lerpVec3(previous.player.position, current.player.position, alpha, this.interpolated);
     this.adaptResolution(frameDeltaSec);
@@ -300,35 +292,14 @@ export class Renderer {
     // the transport phase means (phaseKind) — seated on the chair, skating in,
     // standing off it — so no rendering-side thresholds to keep in step.
     const transport = current.transport;
-    const seated = transport.status === 'ON_LIFT' || transport.phaseKind === 'seated';
+    const seated = riderSeated(transport);
     if (seated) {
-      const yaw = player.yaw;
-      this.seatForward.x = Math.sin(yaw);
-      this.seatForward.z = -Math.cos(yaw);
-      this.seatRight.x = Math.cos(yaw);
-      this.seatRight.z = Math.sin(yaw);
+      this.seatRight.x = Math.cos(player.yaw);
+      this.seatRight.z = Math.sin(player.yaw);
     }
     this.avatar.setSeated(seated);
-    const side = PLAYER_SEAT_SIDE_M * this.avatar.seatBlend;
-    this.seatAt.x = this.interpolated.x + this.seatRight.x * side;
-    this.seatAt.y = this.interpolated.y;
-    this.seatAt.z = this.interpolated.z + this.seatRight.z * side;
     // Two pushes with the back foot on the way to the loading line.
-    const boardingSkate = transport.phaseKind === 'skate-in' ? 1 - ((transport.phaseT * 2) % 1) : 0;
-    this.avatar.setPose(
-      side > 0 ? this.seatAt : this.interpolated,
-      seated ? this.seatRight : player.boardLateral,
-      seated ? this.seatUp : player.boardUp,
-      seated ? this.seatForward : player.boardForward,
-      // P8: a fallen rider loses banking — the board flattens onto the snow
-      // (controlAuthority is 0 while FALLEN, ramps back in RECOVERING).
-      bankingFromEdge(player.board.edgeAngleDeg * player.controlAuthority, player.grounded),
-      player.board.edgePressure,
-      Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z),
-      player.grounded,
-      player.controlAuthority,
-      input,
-    );
+    const boardingSkate = boardingSkatePulse(transport);
     // Rider presentation over the interpolated state: trick rotations,
     // switch/boardslide blends, animation input and the feedback scalars
     // (the state machine lives in riderPresentation.ts).
@@ -345,15 +316,40 @@ export class Renderer {
       },
       frameDeltaSec,
     );
-    if (pres.rot.yawRad !== 0) this.avatar.object.rotateY(pres.rot.yawRad);
-    if (pres.rot.pitchRad !== 0) this.avatar.object.rotateX(pres.rot.pitchRad);
-    if (pres.rot.slideYawRad > 0) this.avatar.object.rotateY(pres.rot.slideYawRad);
-    if (pres.rot.fallSpinRad !== 0) this.avatar.object.rotateY(pres.rot.fallSpinRad);
-    if (pres.rot.fallRollRad !== 0) this.avatar.applyTumbleRoll(pres.rot.fallRollRad);
-    this.avatar.setAnimState(pres.anim);
-    this.avatar.setOnFoot(player.onFoot);
+    // The whole rider block as a value (riderFrame.ts — pure): applied
+    // verbatim below, in the plan's documented order.
+    const plan = riderFrame({
+      previous: previous.player,
+      current: player,
+      transport,
+      alpha,
+      input,
+      pres,
+      seatBlend: this.avatar.seatBlend,
+      seatRight: this.seatRight,
+    });
+    this.avatar.setPose(
+      plan.pose.position,
+      plan.pose.lateral,
+      plan.pose.up,
+      plan.pose.forward,
+      plan.pose.leanRad,
+      plan.pose.edgePressure,
+      plan.pose.speed,
+      plan.pose.grounded,
+      plan.pose.controlAuthority,
+      plan.pose.drive,
+    );
+    const rot = plan.rot;
+    if (rot.yawRad !== 0) this.avatar.object.rotateY(rot.yawRad);
+    if (rot.pitchRad !== 0) this.avatar.object.rotateX(rot.pitchRad);
+    if (rot.slideYawRad > 0) this.avatar.object.rotateY(rot.slideYawRad);
+    if (rot.fallSpinRad !== 0) this.avatar.object.rotateY(rot.fallSpinRad);
+    if (rot.fallRollRad !== 0) this.avatar.applyTumbleRoll(rot.fallRollRad);
+    this.avatar.setAnimState(plan.anim);
+    this.avatar.setOnFoot(plan.onFoot);
     this.avatar.updateSkinned(frameDeltaSec);
-    if (player.grounded && !player.onFoot && !seated && this.groundClearanceProbe) {
+    if (plan.clearBoard && this.groundClearanceProbe) {
       this.avatar.clearBoardSurface(this.groundClearanceProbe);
     }
     this.updateSun(this.interpolated);
@@ -383,7 +379,7 @@ export class Renderer {
 
     // Carve spray: powder kicked from the board tail while edging at speed;
     // while shaking the snow off, small puffs thrown from the body instead.
-    const fb = pres.feedback;
+    const fb = plan.feedback;
     const speed = Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z);
     if (fb.sprayStrength > 0.02) {
       this.avatar.getSprayOrigin(this.sprayOrigin);
