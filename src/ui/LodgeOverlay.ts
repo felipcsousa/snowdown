@@ -1,6 +1,6 @@
 import { escapeHtml } from './escapeHtml';
 import { icon } from './icons';
-import { MenuNavigation } from './MenuNavigation';
+import { ModalOverlay } from './ModalOverlay';
 import { stampMark, todayMarkup, type TodayView } from './notebookView';
 import type { StampStatus } from '../simulation/game/Notebook';
 
@@ -23,13 +23,10 @@ export interface LodgeView {
 /**
  * The lodge (interact at its door): what today amounted to, what to chase
  * tomorrow, and the night's sleep that starts the next day. Modal — the app
- * pauses the mountain while it is open.
+ * pauses the mountain while it is open. Visibility, focus capture/restore
+ * and the changed() report live in ModalOverlay.
  */
-export class LodgeOverlay {
-  private readonly root = document.createElement('div');
-  private navigation: MenuNavigation | null = null;
-  private returnFocus: HTMLElement | null = null;
-
+export class LodgeOverlay extends ModalOverlay {
   constructor(
     parent: HTMLElement,
     private readonly actions: {
@@ -39,39 +36,21 @@ export class LodgeOverlay {
       changed: (open: boolean) => void;
     },
   ) {
-    this.root.className = 'presentation-overlay lodge-overlay';
-    this.root.hidden = true;
-    this.root.setAttribute('role', 'dialog');
-    this.root.setAttribute('aria-modal', 'true');
-    this.root.setAttribute('aria-label', 'Alojamento');
-    parent.append(this.root);
+    super(parent, {
+      className: 'presentation-overlay lodge-overlay',
+      ariaLabel: 'Alojamento',
+      onChange: actions.changed,
+    });
   }
 
-  get visible(): boolean {
-    return !this.root.hidden;
-  }
-
-  open(): void {
+  override open(): void {
     if (this.visible) return;
-    this.returnFocus = document.activeElement as HTMLElement;
-    this.root.hidden = false;
     this.render();
-    this.navigation = new MenuNavigation(this.root, () => this.close());
-    this.actions.changed(true);
+    super.open();
   }
 
-  close(): void {
-    if (!this.visible) return;
-    this.root.hidden = true;
-    this.navigation?.dispose();
-    this.navigation = null;
-    this.returnFocus?.focus();
-    this.actions.changed(false);
-  }
-
-  dispose(): void {
-    this.navigation?.dispose();
-    this.root.remove();
+  override close(): void {
+    super.close();
   }
 
   private render(): void {

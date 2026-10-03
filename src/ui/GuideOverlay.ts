@@ -1,6 +1,6 @@
 import { escapeHtml } from './escapeHtml';
 import { icon } from './icons';
-import { MenuNavigation } from './MenuNavigation';
+import { ModalOverlay } from './ModalOverlay';
 
 /** What the heliski guide has to say (plain data). */
 export interface GuideView {
@@ -11,13 +11,10 @@ export interface GuideView {
 /**
  * The heliski guide (interact beside them on the plaza): the list of what
  * the expedition asks for, ticked as the rider proves it. Modal — the app
- * pauses the mountain while it is open.
+ * pauses the mountain while it is open. Visibility, focus capture/restore
+ * and the changed() report live in ModalOverlay.
  */
-export class GuideOverlay {
-  private readonly root = document.createElement('div');
-  private navigation: MenuNavigation | null = null;
-  private returnFocus: HTMLElement | null = null;
-
+export class GuideOverlay extends ModalOverlay {
   constructor(
     parent: HTMLElement,
     private readonly actions: {
@@ -26,22 +23,15 @@ export class GuideOverlay {
       changed: (open: boolean) => void;
     },
   ) {
-    this.root.className = 'presentation-overlay guide-overlay';
-    this.root.hidden = true;
-    this.root.setAttribute('role', 'dialog');
-    this.root.setAttribute('aria-modal', 'true');
-    this.root.setAttribute('aria-label', 'Guia de heliski');
-    parent.append(this.root);
+    super(parent, {
+      className: 'presentation-overlay guide-overlay',
+      ariaLabel: 'Guia de heliski',
+      onChange: actions.changed,
+    });
   }
 
-  get visible(): boolean {
-    return !this.root.hidden;
-  }
-
-  open(): void {
+  override open(): void {
     if (this.visible) return;
-    this.returnFocus = document.activeElement as HTMLElement;
-    this.root.hidden = false;
     const view = this.actions.view();
     const done = view.requirements.filter((r) => r.done).length;
     const list = view.requirements
@@ -62,21 +52,10 @@ export class GuideOverlay {
       </div>
       <nav class="pause-actions"><button data-action="close" class="primary-action">Voltar à montanha ${icon('arrow')}</button></nav></section>`;
     this.root.querySelector('[data-action="close"]')?.addEventListener('click', () => this.close());
-    this.navigation = new MenuNavigation(this.root, () => this.close());
-    this.actions.changed(true);
+    super.open();
   }
 
-  close(): void {
-    if (!this.visible) return;
-    this.root.hidden = true;
-    this.navigation?.dispose();
-    this.navigation = null;
-    this.returnFocus?.focus();
-    this.actions.changed(false);
-  }
-
-  dispose(): void {
-    this.navigation?.dispose();
-    this.root.remove();
+  override close(): void {
+    super.close();
   }
 }

@@ -278,6 +278,27 @@ function sampleAtFraction(profile: PisteProfile, at: number): { i: number; s: nu
 }
 
 /**
+ * The ramp's exit slope factor: the rise per metre of run at the lip is
+ * LIP_SLOPE_FACTOR × height / length. Named apart from rampProfile's 1.8
+ * exponent above — the two constants are independent tuning values.
+ */
+const LIP_SLOPE_FACTOR = 1.8;
+
+/**
+ * Takeoff angle (rad) off a kicker's lip: the ground slope under the lip
+ * plus the ramp's exit slope. ONE formula on purpose — `flight` and the
+ * design trajectory (trajectoryAbove) must launch at the same angle, or the
+ * landings get shaped to a stale sweet spot.
+ */
+function lipExitAngle(
+  k: Pick<Kicker, 'lip' | 'dirX' | 'dirZ' | 'length' | 'height'>,
+  heightAt: (x: number, z: number) => number,
+): number {
+  const ground = (d: number): number => heightAt(k.lip.x + k.dirX * d, k.lip.z + k.dirZ * d);
+  return Math.atan(ground(1) - ground(0) + (LIP_SLOPE_FACTOR * k.height) / k.length);
+}
+
+/**
  * Ballistic touchdown past the lip for a rider leaving it at `speedMs` with
  * `popMs` of pop, over the jump's landing surface: the distance (m) and the
  * impact speed along the surface normal (m/s) — what the rider-condition
@@ -294,9 +315,8 @@ export function flight(
 ): { distanceM: number; impactMs: number } {
   const ground = (d: number): number => heightAt(k.lip.x + k.dirX * d, k.lip.z + k.dirZ * d);
   const surface = (d: number): number => ground(d) + jumpProfile(k, d);
-  const groundSlope = ground(1) - ground(0);
   // Lip exit direction: ramp slope at the lip on top of the ground slope.
-  const angle = Math.atan(groundSlope + (1.8 * k.height) / k.length);
+  const angle = lipExitAngle(k, heightAt);
   const vd = speedMs * Math.cos(angle);
   let vy = speedMs * Math.sin(angle) + popMs * Math.cos(angle);
   let d = 0;
@@ -336,7 +356,7 @@ function trajectoryAbove(
   steps: number,
 ): number[] {
   const ground = (d: number): number => heightAt(k.lip.x + k.dirX * d, k.lip.z + k.dirZ * d);
-  const angle = Math.atan(ground(1) - ground(0) + (1.8 * k.height) / k.length);
+  const angle = lipExitAngle(k, heightAt);
   const vd = speedMs * Math.cos(angle);
   const vy0 = speedMs * Math.sin(angle) + popMs * Math.cos(angle);
   const out: number[] = [];

@@ -54,6 +54,7 @@ import {
   type BuildingFootprint,
   type VillageBuilding,
 } from './pinepeakVillage';
+import { liftEndpoints } from './pinepeakNodes';
 import {
   CORE_BOUNDS,
   LIFTS,
@@ -206,8 +207,7 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
   const enclosure = placeEnclosure(mountain.terrain, mountain.definition.lifts, keepOut, buildings);
   trees.core.push(...enclosure.trees);
   const liftSegments = mountain.definition.lifts.map((l) => {
-    const a = l.path[0]!;
-    const b = l.path[l.path.length - 1]!;
+    const { a, b } = liftEndpoints(l);
     return [a.x, a.z, b.x, b.z] as const;
   });
   const rocks = placeRocks(mountain.terrain, liftSegments).filter(

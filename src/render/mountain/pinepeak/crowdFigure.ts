@@ -39,15 +39,23 @@ const LOD_NEAR_M = 21;
 const FULL_RATE_RADIUS_M = 70;
 const UP = new THREE.Vector3(0, 1, 0);
 
+/**
+ * Cache-key stem of the recolour program: the target colour is a uniform, so
+ * every jacket of a base material can share one compiled program. What does
+ * change the shader text is the texture's own jacket red, which
+ * `installJacketRecolour` appends to the key — one program per base red, not
+ * one per palette index.
+ */
+const JACKET_PROGRAM = 'crowd-jacket';
+
 /** A clone of the rider's material wearing one of the crowd's jackets. */
 function jacketMaterial(
   base: THREE.MeshStandardMaterial,
   jacket: number,
-  key: number,
 ): THREE.MeshStandardMaterial {
   const m = base.clone();
   m.flatShading = true;
-  installJacketRecolour(m, new THREE.Color(jacket), `crowd-jacket-${key}`);
+  installJacketRecolour(m, new THREE.Color(jacket), JACKET_PROGRAM);
   return m;
 }
 
@@ -499,7 +507,7 @@ export class CrowdRig {
       if (!base && o instanceof THREE.SkinnedMesh) base = o.material as THREE.MeshStandardMaterial;
     });
     if (!base) throw new Error('pinepeakCrowd: template sem SkinnedMesh');
-    this.materials = [...JACKETS, INSTRUCTOR_COLOR].map((c, i) => jacketMaterial(base!, c, i));
+    this.materials = [...JACKETS, INSTRUCTOR_COLOR].map((c) => jacketMaterial(base!, c));
     this.library = new Map((template.animations ?? []).map((c) => [c.name, c] as const));
     this.gestures = this.clips(gestures).map(gestureLayer);
     // Culling envelopes before anyone is cloned: the probe still stands in

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { PisteInfo, TokenInfo } from './GameSession';
-import { howToUnlock, JACKETS, Notebook, stampId, type RunFacts } from './Notebook';
+import { Notebook } from './Notebook';
+import { howToUnlock, JACKETS } from './Wardrobe';
+import { stampId, type RunFacts } from './runFacts';
 import { createProfile, memoryProfileStore } from './Profile';
 
 const PISTES: PisteInfo[] = [
@@ -211,5 +213,18 @@ describe('Notebook heliski', () => {
     expect(book.heliskiCleared).toBe(true);
     expect(book.checkHeliski()).toEqual([]);
     expect(new Notebook(RIDGE, [], store).heliskiCleared).toBe(true);
+  });
+});
+
+describe('Notebook powder', () => {
+  it("keeps the day's powder seconds and hands them back only for that day", () => {
+    const store = memoryProfileStore();
+    const book = notebook(store);
+    expect(book.powderProgress(5)).toBe(0);
+    book.savePowder(5, 30.5);
+    expect(book.powderProgress(5)).toBe(30.5);
+    expect(book.powderProgress(6)).toBe(0);
+    // A reload (a new notebook on the same store) resumes them.
+    expect(notebook(store).powderProgress(5)).toBe(30.5);
   });
 });

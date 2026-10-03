@@ -1,5 +1,6 @@
 import type { RiderCondition } from '../../simulation/state/RiderCondition';
 import type { LandingGrade, TrickGrab } from '../../simulation/state/PlayerState';
+import { clamp01, smoothstep01 } from '../../simulation/math';
 
 /**
  * Rider animation state machine (presentation only). Maps the interpolated
@@ -115,7 +116,10 @@ export interface RiderAnimTargets {
 
 /** Must match GameApp's skate pulse decay (units/s). */
 export const SKATE_PULSE_DECAY = 1.8;
-/** Fall clip plays over this many seconds of FALLEN (down by fallDownSec). */
+/** Fall clip plays over this many seconds of FALLEN (down by fallDownSec).
+ *  Invariant: FALL_ANIM_SEC ≤ the sim's tuning.fallDownSec (0.9) — the clip
+ *  completes before the sim's fall settles, so the pose reads settled while
+ *  the tumble finishes. (Pinned in riderAnimation.test.ts.) */
 export const FALL_ANIM_SEC = 0.7;
 /** Getting up takes the whole of RECOVERING (tuning.fallRecoverSec). */
 export const RECOVER_ANIM_SEC = 1.2;
@@ -135,12 +139,6 @@ const SPEED_CROUCH_MS = 22;
 const SPEED_CROUCH = 0.3;
 /** Skid share that turns into the skid pose (brake clip / deep toe carve). */
 const SKID_POSE = 0.65;
-
-const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
-const smooth01 = (v: number): number => {
-  const t = clamp01(v);
-  return t * t * (3 - 2 * t);
-};
 
 /** Only riding poses permit additive offsets; other clips own their contacts. */
 export function bodyPoseWeight(weights: ReadonlyMap<RiderClip, number>): number {
@@ -210,7 +208,7 @@ export function riderAnimTargets(s: Readonly<RiderAnimInput>): RiderAnimTargets 
     return { weights, progress, loopRate };
   }
   if (s.onFoot) {
-    const walking = smooth01((s.speedMs - 0.05) / 0.5);
+    const walking = smoothstep01((s.speedMs - 0.05) / 0.5, 0, 1);
     weights.walk_carry = walking;
     weights.stand_carry = 1 - walking;
     return { weights, progress, loopRate: Math.max(0, s.speedMs) / WALK_CLIP_SPEED_MS };
@@ -219,7 +217,7 @@ export function riderAnimTargets(s: Readonly<RiderAnimInput>): RiderAnimTargets 
   if (!s.grounded && (s.airtimeSec > AIR_DELAY_SEC || popped)) {
     const vy = s.verticalSpeedMs ?? 0;
     const h = s.heightAboveGround ?? 99;
-    const spot = vy < -1 ? smooth01((1.6 - h) / 1.2) : 0;
+    const spot = vy < -1 ? smoothstep01((1.6 - h) / 1.2, 0, 1) : 0;
     if (s.grabbing) {
       const kind = s.grab === 'nose' || s.grab === 'tail' || s.grab === 'method' ? s.grab : null;
       weights[kind ? (`grab_${kind}` as RiderClip) : 'grab'] = 1 - spot;

@@ -1,5 +1,6 @@
 import type { Vec3 } from '../simulation/state/Vec3';
 import type { PlayerState } from '../simulation/state/PlayerState';
+import { clamp, clamp01, smoothstep01 } from '../simulation/math';
 
 /**
  * Ride audio mix — the pure half of the procedural soundscape (RideAudio.ts
@@ -92,13 +93,6 @@ export interface RideAudioMix {
   stepRate: number;
 }
 
-const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
-const clamp01 = (v: number): number => clamp(v, 0, 1);
-const ramp = (v: number, a: number, b: number): number => {
-  const t = clamp01((v - a) / (b - a));
-  return t * t * (3 - 2 * t);
-};
-
 /**
  * Surface under the board. Off-piste is powder; groomed piste is packed,
  * turning to ice on steep pitches where the icy patches (`iceField`) are —
@@ -106,7 +100,7 @@ const ramp = (v: number, a: number, b: number): number => {
  */
 export function surfaceMix(offPiste: boolean, slopeDeg: number, ice01: number): SurfaceMix {
   if (offPiste) return { powder: 1, packed: 0, ice: 0 };
-  const ice = clamp01(ice01) * (0.35 + 0.65 * ramp(slopeDeg, 14, 30));
+  const ice = clamp01(ice01) * (0.35 + 0.65 * smoothstep01(slopeDeg, 14, 30));
   return { powder: 0, packed: 1 - ice, ice };
 }
 
@@ -134,7 +128,7 @@ export function iceField(x: number, z: number): number {
   const c = hash2(ix, iz + 1);
   const d = hash2(ix + 1, iz + 1);
   const n = a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
-  return ramp(n, 0.55, 0.8);
+  return smoothstep01(n, 0.55, 0.8);
 }
 
 /** A crowded spot (base area, lift boarding): centre + radius (m). */
@@ -154,7 +148,7 @@ export function crowdProximity(
   let best = 0;
   for (const s of spots) {
     const d = Math.hypot(x - s.x, z - s.z);
-    best = Math.max(best, 1 - ramp(d, s.radius, s.radius + falloffM));
+    best = Math.max(best, 1 - smoothstep01(d, s.radius, s.radius + falloffM));
   }
   return best;
 }
@@ -177,8 +171,8 @@ export function rideAudioMix(s: Readonly<RideAudioInput>): RideAudioMix {
   const edge = clamp01(Math.abs(s.edgeAngleDeg) / 45);
   const slide = clamp01(Math.max(s.skidRatio, s.brake * 0.9));
   const load = 0.6 + 0.4 * clamp01(s.edgePressure);
-  const move = ramp(v, 1.5, 14);
-  const speedK = ramp(v, 3, 26);
+  const move = smoothstep01(v, 1.5, 14);
+  const speedK = smoothstep01(v, 3, 26);
   // Toe edge (the rider's chest side) bites a little brighter; heel darker.
   // In board terms that's the + rail for regular riding nose-first — the ear
   // only needs the two edges to be distinct, so the geometric side decides.
@@ -201,7 +195,8 @@ export function rideAudioMix(s: Readonly<RideAudioInput>): RideAudioMix {
   const iceRingHz = 2400 + 1600 * edge + 30 * Math.min(v, 30);
 
   // --- skid / brake: rasp chopped by chatter ------------------------------
-  const scrapeGain = board * ramp(v, 0.8, 9) * slide * 0.42 * (packed + 0.55 * powder + 1.1 * ice);
+  const scrapeGain =
+    board * smoothstep01(v, 0.8, 9) * slide * 0.42 * (packed + 0.55 * powder + 1.1 * ice);
   const scrapeHz = (380 + 22 * Math.min(v, 25)) * (1 - 0.35 * powder + 1.3 * ice);
   const scrapeQ = 0.7 + 0.9 * ice - 0.2 * powder;
   const chatterHz = (12 + 1.1 * Math.min(v, 25)) * (1 + 0.6 * ice);
@@ -219,14 +214,15 @@ export function rideAudioMix(s: Readonly<RideAudioInput>): RideAudioMix {
   const airborne = s.riding && !s.grounded ? 1 : 0;
   const lift = s.onLift ? 1 : 0;
   const windV = lift ? Math.min(v, 6) : v;
-  const windK = ramp(windV, 2, 30);
+  const windK = smoothstep01(windV, 2, 30);
   const windLowGain = windK * windK * 0.42 * (1 - 0.55 * tuck) * (1 + 0.3 * airborne);
   const windLowHz = 160 + 11 * Math.min(windV, 35);
-  const windHighGain = ramp(windV, 7, 32) * 0.1 * (0.55 + 0.7 * tuck) * (1 + 0.2 * airborne);
+  const windHighGain =
+    smoothstep01(windV, 7, 32) * 0.1 * (0.55 + 0.7 * tuck) * (1 + 0.2 * airborne);
   const windHighHz = (650 + 40 * Math.min(windV, 35)) * (1 + 0.35 * tuck);
   const windHighQ = 1.6 + 4.5 * tuck;
   const gustDepth = clamp01(0.4 - 0.3 * tuck + 0.2 * airborne);
-  const clothGain = ramp(windV, 7, 26) * 0.09 * (1 - 0.65 * tuck) * (s.riding ? 1 : 0.3);
+  const clothGain = smoothstep01(windV, 7, 26) * 0.09 * (1 - 0.65 * tuck) * (s.riding ? 1 : 0.3);
   const clothFlutterHz = 5 + 0.85 * Math.min(windV, 35);
 
   // --- world --------------------------------------------------------------
@@ -237,7 +233,7 @@ export function rideAudioMix(s: Readonly<RideAudioInput>): RideAudioMix {
   const stepRate = s.onFoot && v > 0.3 ? clamp(v / 0.72, 0.8, 4) : 0;
   const grinding = s.onJib && s.riding ? 1 : 0;
   const wobble = clamp01(s.jibWobble ?? 0);
-  const grindGain = grinding * ramp(v, 1, 10) * (0.16 + 0.12 * wobble);
+  const grindGain = grinding * smoothstep01(v, 1, 10) * (0.16 + 0.12 * wobble);
   const grindHz = 1300 + 55 * Math.min(v, 20) + 500 * wobble;
 
   return {

@@ -40,7 +40,6 @@ MESH_PREFIX = "tripo_node_"
 # across the board. Front (left) foot toward +X / nose.
 FOOT_L = Vector((0.150, -0.010, 0.034))
 FOOT_R = Vector((-0.138, -0.010, 0.040))
-HIP_REST = None  # filled from the rig
 # Knee poles pulled toward the board centre: knees track over the toes and
 # slightly inward (snowboard stance), never bow-legged.
 KNEE_IN = 0.2
@@ -1236,10 +1235,6 @@ CLIPS = {
 # --------------------------------------------------------------------------
 
 
-def deform_bones():
-    return [b.name for b in arm().data.bones]
-
-
 def ordered_bones():
     """Parents before children."""
     out = []
@@ -1334,10 +1329,8 @@ def clear_animation():
 
 
 def build_all(export=True, only=None):
-    global HIP_REST
     a = arm()
     bpy.context.scene.render.fps = FPS
-    HIP_REST = a.data.bones["Hip"].head_local.copy()
     clear_animation()
     build_control_rig()
     baked = {}

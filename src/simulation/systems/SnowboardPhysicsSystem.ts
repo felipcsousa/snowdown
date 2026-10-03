@@ -12,18 +12,25 @@ import {
   scaleVec,
   vecLength,
 } from '../physics/snowboardMath';
+import { smoothstep01 } from '../math';
 import {
   availableLateralGrip,
   edgeGripFactor,
   normalLoad,
-  smoothstep01,
   yawSpeedFactor,
   DEFAULT_TUNING,
   type SnowboardTuning,
 } from '../tuning/SnowboardTuning';
 import type { ResolvedControls } from '../controls/ControlTypes';
-import { canPop } from './popPolicy';
+import { popCanFire } from './popPolicy';
 
+/**
+ * Degree-space companion of wrapPi. NOT derived from it (`wrapPi(deg·π/180)
+ * ·180/π` is only mathematically equal): the round-trip through radians
+ * differs from this expression by whole ulps (wrapDeg(359) is exactly −1,
+ * the derived form is not), and slipAngleDeg drives grip, scrub and the fall
+ * FSM — a refactor must not move the physics by a float hair.
+ */
 function wrapDeg(deg: number): number {
   return ((deg + 540) % 360) - 180;
 }
@@ -260,7 +267,7 @@ export class SnowboardPhysicsSystem {
     next = scaleVec(next, Math.max(0, 1 - dragK * vecLength(next) * dtSec));
     // Pop (P20): the impulse scales with the load and the lip timing; a
     // release just after the board left the snow still pops (coyote time).
-    if (controls.pop && canPop(player, grounded) && control > 0.99) {
+    if (controls.pop && popCanFire(player, grounded, control)) {
       // You can't pop while still sinking into the snow: the into-surface
       // velocity (a landing, a ramp curving up under the board) is spent
       // first, then the legs extend. Otherwise the pop nets a small rise

@@ -3,7 +3,11 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { PisteProfile } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { wrapPi } from '../../../simulation/math';
 import type { MountainDefinition } from '../../../simulation/mountain/MountainDefinition';
-import { PISTES, VILLAGE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import {
+  PISTES,
+  VILLAGE,
+  VILLAGE_ARCH_Z,
+} from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import { difficultyColor, difficultyCss } from '../../difficultyPalette';
 import {
   NET_HEIGHT_M,
@@ -260,7 +264,7 @@ export function buildPisteFurniture(
     );
   }
   const fx = VILLAGE.x;
-  const fz = VILLAGE.z + VILLAGE.radius * 0.72;
+  const fz = VILLAGE_ARCH_Z;
   addArch(
     gates,
     disposables,

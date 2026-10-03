@@ -7,6 +7,9 @@ export class MenuNavigation {
   constructor(
     private readonly root: HTMLElement,
     private readonly back: () => void,
+    /** Keys that back out while visible (Escape by default; the trail map
+     *  declares Escape and KeyM — no more class sniffing here). */
+    private readonly closeKeys: readonly string[] = ['Escape'],
   ) {
     window.addEventListener('keydown', this.key, true);
     this.frame = requestAnimationFrame(this.poll);
@@ -29,7 +32,7 @@ export class MenuNavigation {
   private key = (e: KeyboardEvent): void => {
     if (this.root.hidden || !this.root.isConnected) return;
     e.stopImmediatePropagation();
-    if (e.code === 'Escape' || (e.code === 'KeyM' && this.root.classList.contains('trailmap'))) {
+    if (this.closeKeys.includes(e.code)) {
       e.preventDefault();
       this.back();
     } else if (e.code === 'Tab') {

@@ -3,8 +3,8 @@ import type { JibDefinition, KickerDefinition } from './MountainDefinition';
 /**
  * Pure park-feature geometry (P20): where a point sits relative to a jump or
  * a jib, in the feature's own frame. Shared by the pop timing, the trick
- * judge and the presentation — one definition of "on the lip" / "in the
- * sweet spot" everywhere.
+ * judge and the presentation — the ONE definition of "on the lip" (the two
+ * windows below) / "in the sweet spot" everywhere.
  */
 
 /** Position in a kicker's frame: metres along its axis from the ramp foot
@@ -22,6 +22,23 @@ export function kickerStation(k: KickerDefinition, x: number, z: number): Kicker
 
 /** Window before the lip (m) where a released pop is "on the lip". */
 export const LIP_POP_WINDOW_M = 2.6;
+/** Window before the lip (m) in which leaving the snow still counts as
+ *  taking off FROM the kicker (trick attribution). Deliberately wider than
+ *  the pop window: the judge credits the ramp's lift to jumps launched near
+ *  the lip, while the pop bonus demands sharper release timing. */
+export const LIP_TAKEOFF_M = 3;
+
+/** `along` (m) sits inside the pop-release window before the lip — a pop
+ *  released here earns the timed lip bonus. */
+export function onPopLip(k: KickerDefinition, along: number): boolean {
+  return along >= k.length - LIP_POP_WINDOW_M;
+}
+
+/** `along` (m) is close enough to the lip that a takeoff here is attributed
+ *  to the kicker (the trick judge's "off the kicker" flag). */
+export function onTakeoffLip(k: KickerDefinition, along: number): boolean {
+  return along > k.length - LIP_TAKEOFF_M;
+}
 
 /** The kicker whose ramp (x, z) is on, or null. */
 export function kickerRampAt(

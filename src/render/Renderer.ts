@@ -499,24 +499,29 @@ export class Renderer {
 
   /**
    * Time of day on top of the mountain's lighting profile: the preset tints
-   * and re-aims the sun, recolours sky/fog/fill and scales exposure. The
-   * shared SUN_UNIFORM carries the direction to the snow glints.
+   * and re-aims the sun, recolours sky/fog/fill, scales exposure and rebakes
+   * the sky's environment map from the same light. The shared SUN_UNIFORM
+   * carries the direction to the snow glints.
    */
-  setTimeOfDay(tod: TimeOfDay, environment: TimeOfDay | null = tod): void {
+  setTimeOfDay(tod: TimeOfDay): void {
+    this.applyTimeOfDay(tod);
+    this.bakeEnvironment(tod);
+  }
+
+  /**
+   * Rebakes the sky's environment map for this light — costly, so it is done
+   * once per step (DayLight's cuts and mid-ride bakes), never per frame of a
+   * blend. Recolouring alone goes through `applyTimeOfDay` (private).
+   */
+  bakeEnvironment(tod: TimeOfDay): void {
+    this.sky?.bakeColors(tod.zenith, tod.mid, tod.horizon, tod.sunDir);
+  }
+
+  /** Recolours the world for `tod`, leaving the environment map as it is. */
+  private applyTimeOfDay(tod: TimeOfDay): void {
     this.tod = tod;
     const profile = this.lightingProfile;
-    // The environment map is rebaked only when asked (a blend in progress
-    // recolours every frame and bakes once): from `tod` itself, or from the
-    // light the blend is heading to.
-    this.sky?.setColors(tod.zenith, tod.mid, tod.horizon, tod.sunDir, environment === tod);
-    if (environment && environment !== tod) {
-      this.sky?.bakeColors(
-        environment.zenith,
-        environment.mid,
-        environment.horizon,
-        environment.sunDir,
-      );
-    }
+    this.sky?.setColors(tod.zenith, tod.mid, tod.horizon, tod.sunDir, false);
     SUN_UNIFORM.value.copy(tod.sunDir);
     applySunTint(tod);
     this.sunOffset.copy(tod.sunDir).multiplyScalar(profile.sunDistanceM);
@@ -609,11 +614,6 @@ export class Renderer {
   /** Front foot (regular / goofy) — presentation only. */
   setStance(stance: Stance): void {
     this.avatar.setStance(stance);
-  }
-
-  /** Advances the skinned rider's animation mixer (no-op for the rigid rider). */
-  updateSkinned(frameDeltaSec: number): void {
-    this.avatar.updateSkinned(frameDeltaSec);
   }
 
   /**

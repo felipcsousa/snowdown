@@ -1,5 +1,5 @@
-import { clamp01 } from '../state/InputSnapshot';
-import { DEFAULT_TUNING, smoothstep01, type SnowboardTuning } from '../tuning/SnowboardTuning';
+import { clamp01, smoothstep01 } from '../math';
+import { DEFAULT_TUNING, type SnowboardTuning } from '../tuning/SnowboardTuning';
 
 /**
  * Control-domain types (P3). Both controllers produce the same

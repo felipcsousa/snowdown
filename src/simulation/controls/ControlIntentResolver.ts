@@ -1,4 +1,4 @@
-import { clamp01 } from '../state/InputSnapshot';
+import { clamp01 } from '../math';
 import {
   ASSIST_LIMITS,
   assistEdgeHold,

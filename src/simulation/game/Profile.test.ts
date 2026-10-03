@@ -26,6 +26,18 @@ describe('normalizeProfile', () => {
     expect(profile.flakes).toEqual([1, 4]);
     expect(profile.jacket).toBe(DEFAULT_JACKET_ID);
   });
+
+  it('keeps the powder progress of a day, and falls back per field', () => {
+    expect(normalizeProfile({ powderDay: 4, powderSec: 12.5 })).toMatchObject({
+      powderDay: 4,
+      powderSec: 12.5,
+    });
+    expect(normalizeProfile({ powderDay: -3 }).powderDay).toBe(-1);
+    expect(normalizeProfile({ powderDay: 2.5 }).powderDay).toBe(-1);
+    expect(normalizeProfile({ powderSec: -1 }).powderSec).toBe(0);
+    expect(normalizeProfile({ powderSec: 'x' }).powderSec).toBe(0);
+    expect(normalizeProfile(null)).toMatchObject({ powderDay: -1, powderSec: 0 });
+  });
 });
 
 describe('mergeLegacyRecords', () => {

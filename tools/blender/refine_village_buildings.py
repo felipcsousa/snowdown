@@ -1,4 +1,4 @@
-"""Rebuild only village art and its structural collision templates.
+"""Rebuild only the village art in the library GLB (the fallback buildings).
 Run from repo root: Blender -b -P tools/blender/refine_village_buildings.py
 """
 import os
@@ -18,6 +18,3 @@ bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', export_apply=True,
     export_animations=False, export_vertex_color='ACTIVE', export_normals=True,
     export_texcoords=True, export_extras=True)
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(ROOT, 'assets/pinepeak/village_refined.blend'))
-village.write_collision_templates(ROOT)
-for name, mesh in village.COLLISIONS.items():
-    print(name, len(mesh['indices'])//3, 'collision triangles')

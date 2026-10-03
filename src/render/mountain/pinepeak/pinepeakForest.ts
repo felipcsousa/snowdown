@@ -1,4 +1,4 @@
-import { ForestLodBlend, forestDissolve } from './forestLodBlend';
+import { ForestLodBlend, BandMixer, forestDissolve } from './forestLodBlend';
 import { SceneryResidency, type ResidencyStats, type SceneryChunk } from './sceneryResidency';
 import { renderQuality, isMobileTier } from '../../quality';
 import { applyAssetSurface } from './assetSurfaces';
@@ -15,6 +15,8 @@ import { CORE_BOUNDS, LAKE } from '../../../simulation/mountain/pinepeak/pinepea
 import { farSurfaceHeight } from './pinepeakTerrainMesh';
 import { applyDistanceHaze } from '../../distanceHaze';
 import { simplifierReady, simplifyFlatGeometry } from '../../meshSimplify';
+import { paintGeometry } from './geometryPaint';
+import { liftEndpoints } from './pinepeakNodes';
 
 /**
  * PinePeak forests: dense stands of low-poly, snow-tipped conifers on the
@@ -34,6 +36,15 @@ const LOD_MID_M = isMobileTier() ? 380 : 650;
  *  rest draw its decimated twin. Bands are per 150 m tile, so without this a
  *  pine 300 m away cost as much as the one beside the piste. */
 const NEAR_FULL_M = isMobileTier() ? 20 : 45;
+/** A super tile's block impostor takes over this far past the mid band, and
+ *  gives the tiles back only once clearly inside it (×SUPER_MID_SLACK). */
+const SUPER_MID_M = LOD_MID_M + 80;
+const SUPER_MID_SLACK = 1.08;
+/** The near band keeps its tiles this far past the limit they entered by. */
+const NEAR_BAND_SLACK = 1.12;
+/** The full conifer holds the tile this far past the swap distance before it
+ *  dissolves into its twin (and back): no thrash at the boundary. */
+const DETAIL_SWAP_SLACK = 1.25;
 /** Triangles the twin keeps, and how far it may stray (fraction of height). */
 const LITE_RATIO = 0.4;
 const LITE_ERROR = 0.035;
@@ -64,36 +75,27 @@ export interface TreeInstance {
   scale: number;
 }
 
+const RAD2DEG = 180 / Math.PI;
+
+/** Slope at a height-grid cell, in degrees: the rise over the two-cell run
+ *  that the placement scans sample either side of a point. (Forest and rocks
+ *  thin out on the same steepness, so they read the same number.) */
+export function gridSlopeDeg(dhx: number, dhz: number, cell: number): number {
+  return Math.atan(Math.hypot(dhx, dhz) / (2 * cell)) * RAD2DEG;
+}
+
 const GREEN = new THREE.Color(0x24573f);
 const GREEN_LIGHT = new THREE.Color(0x32704f);
 const SNOW = new THREE.Color(0xf2f6fb);
 const FAR_GREEN = new THREE.Color(0x224f3a);
 const TRUNK = new THREE.Color(0x5b3f2c);
 
-function paint(
-  geo: THREE.BufferGeometry,
-  color: THREE.Color | ((y: number) => THREE.Color),
-): THREE.BufferGeometry {
-  const g = geo.index ? geo.toNonIndexed() : geo;
-  const pos = g.attributes.position!;
-  const colors = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i++) {
-    const c = typeof color === 'function' ? color(pos.getY(i)) : color;
-    colors[i * 3] = c.r;
-    colors[i * 3 + 1] = c.g;
-    colors[i * 3 + 2] = c.b;
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  g.deleteAttribute('uv');
-  return g;
-}
-
 /** Detailed pine (~9 m at scale 1): trunk + three tiers with snow caps. */
 export function makePineGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const trunk = new THREE.CylinderGeometry(0.28, 0.4, 2.2, 5);
   trunk.translate(0, 1.1, 0);
-  parts.push(paint(trunk, TRUNK));
+  parts.push(paintGeometry(trunk, TRUNK));
   const tiers: Array<[number, number, number]> = [
     [2.9, 4.4, 1.5],
     [2.25, 3.8, 3.6],
@@ -103,12 +105,12 @@ export function makePineGeometry(): THREE.BufferGeometry {
     const tier = new THREE.ConeGeometry(r, h, 7, 1, false);
     tier.rotateY(i * 0.45);
     tier.translate(0, y + h / 2, 0);
-    parts.push(paint(tier, i === 1 ? GREEN_LIGHT : GREEN));
+    parts.push(paintGeometry(tier, i === 1 ? GREEN_LIGHT : GREEN));
     // Snow cap sitting on the tier's upper third + a thin snowy skirt tip.
     const cap = new THREE.ConeGeometry(r * 0.46, h * 0.42, 7, 1, true);
     cap.rotateY(i * 0.45);
     cap.translate(0, y + h - h * 0.21 + 0.05, 0);
-    parts.push(paint(cap, SNOW));
+    parts.push(paintGeometry(cap, SNOW));
   });
   const merged = mergeGeometries(parts)!;
   for (const p of parts) p.dispose();
@@ -120,7 +122,7 @@ export function makePineGeometry(): THREE.BufferGeometry {
 function makeFarPineGeometry(): THREE.BufferGeometry {
   const cone = new THREE.ConeGeometry(2.8, 9, 6, 1, true);
   cone.translate(0, 4.5 + 0.6, 0);
-  const g = paint(cone, (y) => (y > 8.4 ? SNOW : FAR_GREEN));
+  const g = paintGeometry(cone, (y) => (y > 8.4 ? SNOW : FAR_GREEN));
   g.computeVertexNormals();
   return g;
 }
@@ -134,8 +136,7 @@ export function placeTrees(
   const { grid } = terrain;
   const core: TreeInstance[] = [];
   const liftSegs = lifts.map((l) => {
-    const a = l.path[0]!;
-    const b = l.path[l.path.length - 1]!;
+    const { a, b } = liftEndpoints(l);
     return [a.x, a.z, b.x, b.z] as const;
   });
 
@@ -154,7 +155,7 @@ export function placeTrees(
       const y = terrain.heightAt(x, z);
       const hx = grid.heights[k + 1]! - grid.heights[k - 1]!;
       const hz = grid.heights[k + grid.cols]! - grid.heights[k - grid.cols]!;
-      const slopeDeg = Math.atan(Math.hypot(hx, hz) / (2 * grid.cellSize)) * 57.2958;
+      const slopeDeg = gridSlopeDeg(hx, hz, grid.cellSize);
       // Stands: clumpy density field, thinning with altitude and steepness.
       const stand = fbm(x / 340, z / 340, 3, 81);
       const detail = fbm(x / 60, z / 60, 2, 83);
@@ -513,6 +514,7 @@ export function buildForest(
     carpet.push(mesh);
   }
 
+  const mixer = new BandMixer();
   const setBand = (tile: Tile, band: number, now: number): void => {
     if (band === 3) {
       tile.blend.reset();
@@ -529,17 +531,12 @@ export function buildForest(
     }
     tile.blend.set(band, now);
     tile.band = band;
-    const near = tile.blend.weights[0]!;
     // The near band's share of the screen door is split between the full
     // conifer and its twin: complementary intervals, never a hole.
-    const full = tile.nearLite.length > 0 ? near * (1 - tile.liteK) : near;
-    tile.fades.forEach(({ band: level, fade, lite }) => {
-      if (level === 0) {
-        if (lite) fade.set(near - full, full);
-        else fade.set(full, 0);
-        return;
-      }
-      fade.set(tile.blend.weights[level]!, near + (level === 2 ? tile.blend.weights[1]! : 0));
+    const intervals = mixer.intervals(tile.fades, tile.blend.weights, tile.liteK);
+    tile.fades.forEach(({ fade }, i) => {
+      const { lower, upper } = intervals[i]!;
+      fade.set(upper - lower, lower);
     });
   };
 
@@ -589,15 +586,13 @@ export function buildForest(
   };
 
   // Prewarm before the visible mid band; budget and delayed retirement remain bounded.
-  const residency = new SceneryResidency(
-    group,
-    detailChunks,
-    LOD_MID_M + 150,
-    5,
-    2,
-    100,
-    KEEP_RESIDENT_M,
-  );
+  const residency = new SceneryResidency(group, detailChunks, {
+    rangeM: LOD_MID_M + 150,
+    graceSec: 5,
+    buildsPerUpdate: 2,
+    frustumMarginM: 100,
+    keepWithinM: KEEP_RESIDENT_M,
+  });
   let lastNow = performance.now() / 1000;
   return {
     group,
@@ -612,16 +607,17 @@ export function buildForest(
       residency.update(camera, now);
       for (const sup of superTiles) {
         const d = tileDistance(sup, cx, cz);
-        const mode = d > sup.cullM ? 3 : d > (LOD_MID_M + 80) * (sup.mode === 0 ? 1.08 : 1) ? 2 : 0;
+        const mode =
+          d > sup.cullM ? 3 : d > SUPER_MID_M * (sup.mode === 0 ? SUPER_MID_SLACK : 1) ? 2 : 0;
         sup.far.visible = mode === 2;
         if (mode !== 0) {
           if (mode !== sup.mode) for (const child of sup.children) setBand(child, 3, now);
         } else {
           for (const child of sup.children) {
             const dc = tileDistance(child, cx, cz);
-            const nearLimit = LOD_NEAR_M * (child.band === 0 ? 1.12 : 1);
+            const nearLimit = LOD_NEAR_M * (child.band === 0 ? NEAR_BAND_SLACK : 1);
             if (child.near.length > 0)
-              setDetail(child, dc > NEAR_FULL_M * (child.wantLite ? 1 : 1.25), dt);
+              setDetail(child, dc > NEAR_FULL_M * (child.wantLite ? 1 : DETAIL_SWAP_SLACK), dt);
             setBand(child, dc < nearLimit ? 0 : dc < LOD_MID_M ? 1 : 2, now);
           }
         }

@@ -27,7 +27,13 @@ export interface RawActions {
 
 export interface InputSource {
   readonly name: string;
-  sample(): RawActions;
+  /**
+   * Samples the device over the last `dtSec` — the REAL frame step, passed
+   * by InputManager. No default: ramping devices (keyboard) key their
+   * attack/release to it, and a fallback step makes the ramp frame-rate
+   * dependent. Momentary devices (touch/gamepad) ignore it.
+   */
+  sample(dtSec: number): RawActions;
   reset?(): void;
   dispose?(): void;
 }

@@ -25,7 +25,10 @@ const VERT = /* glsl */ `
   uniform float uDensity; // 0..1 share of the flakes in the air (weather)
   varying float vAlpha;
   void main() {
-    if (aSeed.w > uDensity) {
+    // Which flakes fall today (weather density) is picked by an independent
+    // hash of the seed — w stays purely the size/speed variety, so clear
+    // weather keeps flakes of every size, not just the smallest and slowest.
+    if (fract(aSeed.x * 7919.0) > uDensity) {
       // Not falling today: off screen, nothing to rasterise.
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       gl_PointSize = 0.0;

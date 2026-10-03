@@ -10,6 +10,7 @@ import { PLAYER_CAPSULE } from '../simulation/config';
 import { spawnById } from '../simulation/mountain/MountainDefinition';
 import {
   PINEPEAK_IDS,
+  retrySpawnId,
   type PinePeakMountain,
 } from '../simulation/mountain/pinepeak/pinepeakMountain';
 import { buildPinePeakWorld } from '../render/mountain/pinepeak/pinepeakWorld';
@@ -20,10 +21,6 @@ import { bakePinePeakSync, type PinePeakBaked } from './pinepeakBake';
 import type { Vec3 } from '../simulation/state/Vec3';
 import type { InstructorSpot } from '../simulation/mountain/pinepeak/pinepeakInstructors';
 import { LAKE, PISTES, SUMMIT_Y, VILLAGE } from '../simulation/mountain/pinepeak/pinepeakLayout';
-
-/** Trick points in one run for the style stamp: the park line asks for a
- *  real session, the others for one good jump. */
-const STYLE_TARGETS: Record<string, number> = { 'village-descent': 3000 };
 
 /**
  * PinePeak data and world assembly consumed by GameApp. The bundle owns the
@@ -54,6 +51,9 @@ export interface PinePeakBundle {
     altitude: { baseM: number; scale: number };
     /** Per-piste length / average pitch for the trail-map legend. */
     pisteStats: Record<string, { lengthM: number; avgDeg: number }>;
+    /** Spawn id a rider is put back on to retry a piste (the mountain's
+     *  own convention, surfaced so the app never imports it directly). */
+    retrySpawnId(pisteId: string): string;
     /** Lazily drawn trail map (M key). */
     trailMap(): TrailMapSource;
   };
@@ -106,12 +106,17 @@ export function buildPinePeakBundle(
     definition: mountain.definition,
     worldSetup: createPinePeakWorld(mountain, scenery.obstacles, scenery.rideable),
     game: {
+      // `start-<pisteId>` is pinepeakMountain's own run-start convention,
+      // minted inside buildPinePeakMountain (not exported), so the region
+      // ids are spelled the same way here.
       pistes: PISTES.map((p) => ({
         id: p.id,
         name: p.name,
         startRegionId: `start-${p.id}`,
         medals: p.medals,
-        styleTarget: STYLE_TARGETS[p.id],
+        // The authored style target lives on the layout itself (the park
+        // line asks for a real session, the others for one good jump).
+        styleTarget: p.styleTarget,
       })),
       tokens: mountain.tokens.map((t) => ({
         id: t.id,
@@ -122,6 +127,7 @@ export function buildPinePeakBundle(
       instructors: mountain.instructors,
       lodgeDoor: mountain.lodgeDoor,
       guide: mountain.guide,
+      retrySpawnId,
       landmarks: [
         { kind: 'lake', x: LAKE.x, z: LAKE.z, rx: LAKE.rx, rz: LAKE.rz },
         { kind: 'village', x: VILLAGE.x, z: VILLAGE.z, rx: VILLAGE.radius, rz: VILLAGE.radius },

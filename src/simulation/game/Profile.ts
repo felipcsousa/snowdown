@@ -27,6 +27,13 @@ export interface Profile {
   /** Events of the day won so far, and the day the last one was won on. */
   eventsWon: number;
   eventDay: number;
+  /**
+   * Powder progress: seconds really ridden off-piste, and the day they count
+   * for (-1 = none). Kept at save checkpoints (chair spends, event wins), so
+   * a reload resumes the day's powder event instead of losing it.
+   */
+  powderDay: number;
+  powderSec: number;
   /** The guide cleared the rider for heliski. */
   heliski: boolean;
   /** Equipped jacket id (see Notebook's JACKETS). */
@@ -51,6 +58,8 @@ export function createProfile(seed = 1): Profile {
     seed: seed >>> 0,
     eventsWon: 0,
     eventDay: 0,
+    powderDay: -1,
+    powderSec: 0,
     heliski: false,
     jacket: DEFAULT_JACKET_ID,
   };
@@ -67,6 +76,16 @@ export function normalizeProfile(raw: unknown, newSeed = 1): Profile {
   const profile = createProfile(natural(p.seed) ?? newSeed);
   profile.eventsWon = natural(p.eventsWon) ?? 0;
   profile.eventDay = natural(p.eventDay) ?? 0;
+  // Powder seconds accumulate per frame, so unlike the day they need no
+  // integer; the day itself is a whole one (or the -1 "none" sentinel).
+  profile.powderDay =
+    typeof p.powderDay === 'number' && Number.isInteger(p.powderDay) && p.powderDay >= -1
+      ? p.powderDay
+      : -1;
+  profile.powderSec =
+    typeof p.powderSec === 'number' && Number.isFinite(p.powderSec) && p.powderSec >= 0
+      ? p.powderSec
+      : 0;
   profile.heliski = p.heliski === true;
   if (p.records && typeof p.records === 'object') {
     for (const [id, value] of Object.entries(p.records as Record<string, unknown>)) {

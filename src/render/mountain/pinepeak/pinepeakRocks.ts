@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import type { PinePeakTerrain } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { fbm, hash01, smoothstep } from '../../../simulation/mountain/pinepeak/noise';
 import { CORE_BOUNDS } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import { gridSlopeDeg } from './pinepeakForest';
 
 /**
  * Low-poly boulders and outcrops: faceted grey rock in the terrain's own
@@ -186,7 +187,7 @@ export function placeRocks(
       if (terrain.clearing[k]! > 0.25 || nearSegment(px, pz)) continue;
       const hx = grid.heights[k + 1]! - grid.heights[k - 1]!;
       const hz = grid.heights[k + grid.cols]! - grid.heights[k - grid.cols]!;
-      const slopeDeg = Math.atan(Math.hypot(hx, hz) / (2 * grid.cellSize)) * 57.2958;
+      const slopeDeg = gridSlopeDeg(hx, hz, grid.cellSize);
       const crag =
         smoothstep(26, 40, slopeDeg) + smoothstep(470, 600, terrain.heightAt(px, pz)) * 0.6;
       // Loose boulders gather in fields with clean snow between them: an even

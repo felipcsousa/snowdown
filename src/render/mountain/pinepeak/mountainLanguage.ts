@@ -2,7 +2,12 @@ import type { PinePeakMountain } from '../../../simulation/mountain/pinepeak/pin
 import type { PisteProfile } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { pisteFrameAt } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { jumpTailM, shoulderRun } from '../../../simulation/mountain/pinepeak/pinepeakFeatures';
-import { PISTES, VILLAGE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import {
+  PISTES,
+  VILLAGE,
+  VILLAGE_ARCH_Z,
+} from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import { liftEndpoints } from './pinepeakNodes';
 import type {
   KickerDefinition,
   KickerSize,
@@ -327,7 +332,7 @@ export function placeMountainLanguage(mountain: PinePeakMountain): PropPlacement
   // --- finishes ------------------------------------------------------------
   // Village: the big arch at the end of the chute, lined with a corral.
   const fx = VILLAGE.x;
-  const fz = VILLAGE.z + VILLAGE.radius * 0.72;
+  const fz = VILLAGE_ARCH_Z;
   const archYaw = faceUphill(0, -1);
   out.push({
     kind: 'finishArch',
@@ -388,8 +393,7 @@ export function placeMountainLanguage(mountain: PinePeakMountain): PropPlacement
 
   // --- lift signs ----------------------------------------------------------
   for (const lift of definition.lifts) {
-    const a = lift.path[0]!;
-    const b = lift.path[lift.path.length - 1]!;
+    const { a, b } = liftEndpoints(lift);
     const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
     const ux = (b.x - a.x) / len;
     const uz = (b.z - a.z) / len;

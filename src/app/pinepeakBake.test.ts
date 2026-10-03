@@ -15,6 +15,11 @@ describe('pinepeakBake (worker path)', () => {
         baked.mountain.terrain.heightAt(x, z),
         6,
       );
+      expect(cloned.mountain.terrain.padBlend(x, z)).toBe(baked.mountain.terrain.padBlend(x, z));
+      expect(cloned.mountain.terrain.padGullyMask(x, z)).toBeCloseTo(
+        baked.mountain.terrain.padGullyMask(x, z),
+        6,
+      );
     }
     expect(cloned.scenery.obstacles.indices.length).toBe(baked.scenery.obstacles.indices.length);
     expect(cloned.scenery.trees.core.length).toBe(baked.scenery.trees.core.length);

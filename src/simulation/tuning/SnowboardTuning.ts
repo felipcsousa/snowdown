@@ -1,10 +1,12 @@
 import { GRAVITY_ACCEL } from '../physics/snowboardMath';
+import { smoothstep01 } from '../math';
 
 /**
  * Centralized snowboard tuning (ADR-012). Every mechanical constant and every
  * response curve of the snowboard model lives here — no magic numbers in
  * systems. Rates are per-second (frame-rate independent); accel figures in
- * m/s²; angles in degrees.
+ * m/s²; angles in degrees. Curve primitives (smoothstep01, clamp01) come
+ * from ../math — the one home for shared scalar math.
  */
 
 /** Surface condition: multiplies available grip and sets kinetic scrub. */
@@ -21,13 +23,6 @@ export const SURFACES: Record<SnowSurface['name'], SnowSurface> = {
   ice: { name: 'ice', gripMultiplier: 0.42, kineticFriction: 0.22 },
   powder: { name: 'powder', gripMultiplier: 0.68, kineticFriction: 0.5 },
 };
-
-/** Length-free smoothstep on [a, b] — the only curve primitive we need. */
-export function smoothstep01(x: number, a: number, b: number): number {
-  if (b <= a) return x >= b ? 1 : 0;
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-}
 
 export interface SnowboardTuning {
   surface: SnowSurface;

@@ -5,23 +5,16 @@ import type {
   MountainDefinition,
   SpawnPointDefinition,
 } from '../simulation/mountain/MountainDefinition';
-import { retrySpawnId } from '../simulation/mountain/pinepeak/pinepeakMountain';
 import { LiftPath } from '../simulation/mountain/LiftPath';
-import {
-  GameSession,
-  medalFor,
-  type RunResult,
-  type ToastTone,
-} from '../simulation/game/GameSession';
-import { JACKETS, Notebook } from '../simulation/game/Notebook';
-import { LESSONS, LessonRun, lessonById, type LessonDefinition } from '../simulation/game/Lesson';
+import { GameSession, type RunResult, type ToastTone } from '../simulation/game/GameSession';
+import { Notebook } from '../simulation/game/Notebook';
+import { LessonRun, lessonById, type LessonDefinition } from '../simulation/game/Lesson';
 import { LessonHud } from '../ui/LessonHud';
 import { LodgeOverlay, type LodgeView } from '../ui/LodgeOverlay';
 import { GuideOverlay } from '../ui/GuideOverlay';
 import type { Vec3 } from '../simulation/state/Vec3';
 import { VacationClock } from '../simulation/game/VacationClock';
-import { WEATHER_INFO, weatherFor, type Weather } from '../simulation/game/Weather';
-import { eventWindowLabel } from '../simulation/game/DayEvent';
+import { weatherFor, type Weather } from '../simulation/game/Weather';
 import { VacationDay, type DayNews } from '../simulation/game/VacationDay';
 import {
   createProfile,
@@ -29,13 +22,18 @@ import {
   normalizeProfile,
   type ProfileStore,
 } from '../simulation/game/Profile';
-import type { NotebookView, TodayView } from '../ui/notebookView';
-import { formatRunTime } from '../simulation/format';
+import {
+  buildLodgeView,
+  buildNotebookView,
+  buildTodayView,
+  buildTrailMapLegend,
+  type NotebookView,
+  type TodayView,
+} from '../ui/notebookView';
 import { GameHud } from '../ui/GameHud';
 import { TrailMapOverlay, type TrailMapLegend } from '../ui/TrailMapOverlay';
 import { buildGameHudModel, type InputDevice, type InteractOffer } from '../ui/gameHudModel';
 import type { Renderer } from '../render/Renderer';
-import { PLAYER_JACKET_COLOR } from '../render/objects/jacketRecolour';
 import type { PinePeakBundle } from './pinepeakBundle';
 
 const PROFILE_KEY = 'pinepeak.profile';
@@ -121,7 +119,7 @@ export interface GameControllerDeps {
  * draws the player HUD and the trail-map overlay. GameApp stays a pure
  * orchestrator — one update() per frame and one hook per finished run; every
  * gameplay rule lives in the simulation layer (GameSession, VacationDay),
- * every presentation rule in the views.
+ * every presentation rule in the views (notebookView shapes them).
  */
 export class GameController {
   private readonly hud: GameHud;
@@ -136,6 +134,8 @@ export class GameController {
   private readonly renderer: Renderer;
   /** Legend rows for lifts don't change: computed once from the definition. */
   private readonly liftLegend: TrailMapLegend['lifts'];
+  /** Interact spots are fixed content: built once, walked every frame. */
+  private readonly spots: InteractSpot[];
   private readonly lessonHud: LessonHud;
   private readonly clock: VacationClock;
   private readonly lodge: LodgeOverlay;
@@ -163,7 +163,13 @@ export class GameController {
       seed: this.notebook.seed,
       pistes,
       eventWonOn: (day) => this.notebook.eventWonOn(day),
-      winEvent: (day) => this.notebook.winEvent(day),
+      winEvent: (day) => {
+        const jackets = this.notebook.winEvent(day);
+        // A win is a checkpoint: keep the powder ridden so far today.
+        this.notebook.savePowder(this.clock.day, this.day.powderSec);
+        return jackets;
+      },
+      powderProgress: (day) => this.notebook.powderProgress(day),
     });
     this.renderer.setJacket(this.notebook.jacket.color);
     // FS/BS depend on the front foot.
@@ -190,6 +196,7 @@ export class GameController {
       },
       changed: (open) => deps.onMapChange?.(open),
     });
+    this.spots = this.buildSpots();
     this.liftLegend = definition.lifts.map((lift) => {
       const lengthM = new LiftPath(lift.path).totalLength;
       return {
@@ -309,10 +316,12 @@ export class GameController {
 
   /**
    * Every interact spot there is, in priority order: the lodge door first,
-   * then the heliski guide, then the instructors. The first one with an
+   * then the heliski guide, then the instructors. The content is fixed for
+   * the life of the controller, so the table is built once (constructor);
+   * the per-frame loop (updateSpots) only walks it. The first one with an
    * offer wins the prompt — and the interact press belongs to it alone.
    */
-  private interactSpots(): InteractSpot[] {
+  private buildSpots(): InteractSpot[] {
     const content = this.content;
     return [
       {
@@ -350,7 +359,7 @@ export class GameController {
   /** The one interact loop: first spot in priority order with an offer.
    *  Returns the offer for the HUD prompt (null when a press consumed it). */
   private updateSpots(sim: Simulation): InteractOffer | null {
-    for (const spot of this.interactSpots()) {
+    for (const spot of this.spots) {
       if (!this.stoppedAt(sim, spot.position, spot.radiusM)) continue;
       const offer = spot.offer();
       if (!offer) continue;
@@ -424,8 +433,9 @@ export class GameController {
 
   /** Finished run → medal/record/session score (result for the overlay). */
   onRunFinished(run: Parameters<GameSession['onRunFinished']>[0]): RunResult {
-    const racedPiste = this.session.pisteByStart(run.startRegionId);
-    const previousBestSec = racedPiste ? this.notebook.records.best(racedPiste.id) : null;
+    // The previous best rides on the result: the session read it before
+    // saving the new record, so this can never mistake the run's own time
+    // for "the previous best" — however the handling below is ordered.
     const result = this.session.onRunFinished(run);
     this.clock.note('runs');
     if (result.piste) {
@@ -437,7 +447,7 @@ export class GameController {
             falls: run.stats.falls,
             skidSec: run.stats.skidSec,
             trickScore: result.trickScore,
-            previousBestSec,
+            previousBestSec: result.previousBestSec,
             medal: result.medal !== null,
           },
           this.clock.day,
@@ -474,45 +484,24 @@ export class GameController {
       this.session.results[this.session.results.length - 1]?.piste ??
       null;
     if (!piste) return null;
-    const spawn = this.definition.spawnPoints.find((s) => s.id === retrySpawnId(piste.id));
+    // The retry-spawn convention is the mountain's own, surfaced by the bundle.
+    const spawnId = this.content?.retrySpawnId(piste.id);
+    const spawn = spawnId ? this.definition.spawnPoints.find((s) => s.id === spawnId) : undefined;
     return spawn ? { name: piste.name, spawn } : null;
   }
 
-  /** The notebook as the pause menu draws it. */
+  /** The notebook as the pause menu draws it (shaped by the view model). */
   notebookView(): NotebookView {
-    const next = this.notebook.nextTitle;
-    return {
-      title: this.notebook.title,
-      nextTitle: next ? `${next.name} em ${next.missing}` : null,
-      stampCount: this.notebook.stampCount,
-      stampTotal: this.notebook.stampTotal,
+    return buildNotebookView({
+      notebook: this.notebook,
       pistes: (this.content?.pistes ?? []).map((piste) => ({
+        id: piste.id,
         name: piste.name,
         badge: this.definition.pistes.find((p) => p.id === piste.id)?.difficulty ?? 'blue',
-        stamps: this.notebook.pisteStamps(piste.id),
       })),
+      lessonIds: (this.content?.instructors ?? []).map((spot) => spot.lessonId),
       today: this.todayView(),
-      lessons: (this.content?.instructors ?? []).flatMap((spot) => {
-        const lesson = LESSONS.find((l) => l.id === spot.lessonId);
-        return lesson
-          ? [
-              {
-                name: lesson.name,
-                detail: `${lesson.instructor} · ${lesson.where}`,
-                done: this.notebook.lessonDone(lesson.id),
-              },
-            ]
-          : [];
-      }),
-      jackets: JACKETS.map((jacket) => ({
-        id: jacket.id,
-        name: jacket.name,
-        how: jacket.how,
-        css: `#${(jacket.color ?? PLAYER_JACKET_COLOR).toString(16).padStart(6, '0')}`,
-        unlocked: this.notebook.jacketUnlocked(jacket.id),
-        equipped: this.notebook.jacket.id === jacket.id,
-      })),
-    };
+    });
   }
 
   /** Wears an unlocked jacket right away (the notebook saves the choice). */
@@ -547,26 +536,17 @@ export class GameController {
     this.emitDayNews(this.day.morningNews(this.clock.day, this.clock.chairs));
   }
 
-  /** Today as the lodge and the notebook page tell it. */
+  /** Today as the lodge and the notebook page tell it (view model). */
   private todayView(): TodayView {
-    const event = this.day.event(this.clock.day);
-    const won = this.notebook.eventWonOn(this.clock.day);
-    return {
-      clock: this.clock.label,
-      weather: `${WEATHER_INFO[this.weather].label} · ${WEATHER_INFO[this.weather].headline}`,
-      event: event
-        ? {
-            title: event.title,
-            goal: event.goal,
-            status: won ? 'vencido' : eventWindowLabel(event, this.clock.chairs),
-            progress:
-              event.kind === 'powder' && !won
-                ? `${Math.min(event.target, Math.floor(this.day.powderSec))}/${event.target} s`
-                : '',
-          }
-        : null,
+    return buildTodayView({
+      clockLabel: this.clock.label,
+      weather: this.weather,
+      event: this.day.event(this.clock.day),
+      eventWon: this.notebook.eventWonOn(this.clock.day),
+      powderSec: this.day.powderSec,
+      chairs: this.clock.chairs,
       eventsWon: this.notebook.eventsWon,
-    };
+    });
   }
 
   /** Day fraction (0 morning … 1 golden hour) now, and after one more chair. */
@@ -592,26 +572,28 @@ export class GameController {
 
   private spendChair(what: string): void {
     const use = this.clock.useChair();
+    // Chair rides are the save rhythm of the day's powder progress (never
+    // per frame): a reload resumes the event where the last chair left it.
+    this.notebook.savePowder(this.clock.day, this.day.powderSec);
     this.emitDayNews(
       this.day.chairNews(use, what, this.clock.day, this.clock.chairs, this.clock.phase),
     );
   }
 
+  /** The lodge's view: today, and what to chase tomorrow (view model). */
   private lodgeView(): LodgeView {
     const today = this.clock.summary;
-    const tomorrow = WEATHER_INFO[weatherFor(this.notebook.seed, this.clock.day + 1)];
-    return {
+    return buildLodgeView({
       today: this.todayView(),
-      forecast: `${tomorrow.label} · ${tomorrow.headline}`,
+      forecastWeather: weatherFor(this.notebook.seed, this.clock.day + 1),
       dayOver: this.clock.over,
       runs: today.runs,
       stamps: today.stamps,
       lessons: today.lessons,
       title: this.notebook.title,
-      suggestions: this.notebook
-        .suggestions()
-        .map((stamp) => ({ piste: this.pisteName(stamp.pisteId), stamp })),
-    };
+      suggestions: this.notebook.suggestions(),
+      pisteName: (pisteId) => this.pisteName(pisteId),
+    });
   }
 
   dispose(): void {
@@ -630,48 +612,27 @@ export class GameController {
     return device === 'gamepad' || device === 'touch' ? device : 'keyboard';
   }
 
-  /** Legend rows for the trail map (records come from the same store). */
+  /** Legend rows for the trail map (shaped by the view model). */
   private trailMapLegend(): TrailMapLegend {
     const content = this.content;
-    return {
-      pistes: (content?.pistes ?? []).map((info) => {
-        const piste = this.definition.pistes.find((p) => p.id === info.id);
-        const best = this.notebook.records.best(info.id);
-        const stats = content?.pisteStats[info.id];
-        const start = this.definition.regions.find(
-          (region) => region.id === info.startRegionId,
-        )?.position;
-        const accessLift = start
-          ? [...this.definition.lifts].sort((a, b) => {
-              const distance = (lift: typeof a): number => {
-                const top = lift.path.reduce(
-                  (highest, point) => (point.y > highest.y ? point : highest),
-                  lift.path[0]!,
-                );
-                return Math.hypot(top.x - start.x, top.z - start.z);
-              };
-              return distance(a) - distance(b);
-            })[0]
-          : null;
-        return {
-          name: info.name,
-          start: start ? { x: start.x, z: start.z } : undefined,
-          access: accessLift
-            ? `Lift mais próximo da largada: ${accessLift.name}`
-            : 'Passe pelo portal de largada para iniciar.',
-          targets: `Ouro ${formatRunTime(info.medals[0])} · Prata ${formatRunTime(info.medals[1])} · Bronze ${formatRunTime(info.medals[2])}`,
-          badge: piste?.difficulty ?? 'blue',
-          lengthKm: (stats?.lengthM ?? 0) / 1000,
-          avgDeg: stats?.avgDeg ?? 0,
-          best: best === null ? null : formatRunTime(best),
-          medal: best === null ? null : medalFor(best, info.medals),
-          stamps: this.notebook.pisteStamps(info.id),
-        };
-      }),
-      lifts: this.liftLegend,
+    return buildTrailMapLegend({
+      pistes: (content?.pistes ?? []).map((info) => ({
+        info,
+        badge: this.definition.pistes.find((p) => p.id === info.id)?.difficulty ?? 'blue',
+        stats: content?.pisteStats[info.id],
+        start: this.definition.regions.find((region) => region.id === info.startRegionId)?.position,
+        stamps: this.notebook.pisteStamps(info.id),
+      })),
+      lifts: this.definition.lifts,
+      liftRows: this.liftLegend,
       score: this.session.score,
-      flakes: `❄ ${this.session.collected.size}/${this.session.tokenTotal}`,
-      notebook: `${this.notebook.title} · ${this.notebook.stampCount}/${this.notebook.stampTotal} carimbos · ${this.clock.label}`,
-    };
+      flakesGot: this.session.collected.size,
+      flakesTotal: this.session.tokenTotal,
+      notebookTitle: this.notebook.title,
+      stampCount: this.notebook.stampCount,
+      stampTotal: this.notebook.stampTotal,
+      clockLabel: this.clock.label,
+      bestOf: (pisteId) => this.notebook.records.best(pisteId),
+    });
   }
 }

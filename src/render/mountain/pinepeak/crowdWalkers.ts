@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
+import { smoothstep01 } from '../../../simulation/math';
 import type { WorldFocus } from '../../Renderer';
 import { BOARDS, BOARD_SCALE } from './crowdBoards';
 import { ANIMATE_RADIUS_M, JACKETS, type Figure, type Stage } from './crowdFigure';
 import { IDLE_CLIPS, idlesOf, inSight, nextIdle, regard, type IdleClip } from './crowdIdle';
+import { stopSpeed, wrapAngle } from './crowdMotion';
 import type { StaffRig } from './crowdStaff';
 import { CrowdTrack, type TrackSample } from './crowdTrack';
 import type { Stander, Stroller } from './pinepeakNodes';
@@ -28,6 +30,13 @@ export const WALKER_CLIPS: readonly string[] = [...IDLE_CLIPS, ...STROLLER_LOOPS
 
 /** How long a stroller stands at each stop (s). */
 const STROLL_DWELL_S: readonly [number, number] = [3.5, 8];
+/** The stroll's own ease (this module's tuning, gentler than the queues'):
+ *  drawing to a halt by the room left (m/s²), the creep it is raised by
+ *  (m/s, so arriving still reads as motion) and how quickly the speed
+ *  follows (1/s). */
+const STROLL_STOP_DECEL = 0.9;
+const STROLL_CREEP_MS = 0.12;
+const STROLL_EASE = 4;
 /** Authored stride of `walk_carry` at 1× (m/s, at the crowd's scale). */
 const WALK_CLIP_SPEED_MS = 1.2 * PROP_SCALE;
 /** Someone waves when the player walks up this close, this slowly… */
@@ -45,11 +54,52 @@ const CARRY_TURN = new THREE.Quaternion()
   .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2))
   .multiply(new THREE.Quaternion().setFromAxisAngle(UP, -Math.PI / 2));
 
-const smooth01 = (v: number): number => {
-  const t = v < 0 ? 0 : v > 1 ? 1 : v;
-  return t * t * (3 - 2 * t);
-};
-const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+/** The moving parts of a stroller's walk (what `strollStep` advances). */
+export interface StrollState {
+  s: number;
+  heading: 1 | -1;
+  speed: number;
+  /** Seconds left standing at the current stop. */
+  dwell: number;
+}
+
+/**
+ * One step of a stroller's walk along the stop distances (pure, tested):
+ * eases toward the next stop, draws to a halt there, stands `roll`-drawn
+ * seconds (a uniform in [0, 1)), then turns round at the ends of the line.
+ * Mutates `walk` and returns the speed the step aimed for — the callers feed
+ * it their own randoms.
+ */
+export function strollStep(
+  walk: StrollState,
+  stops: readonly number[],
+  trackLength: number,
+  cruise: number,
+  dt: number,
+  roll: number,
+): number {
+  let target = 0;
+  if (walk.dwell > 0) walk.dwell -= dt;
+  else {
+    const ahead =
+      walk.heading > 0
+        ? (stops.find((s) => s > walk.s + 1e-3) ?? trackLength)
+        : stops.reduce((best, s) => (s < walk.s - 1e-3 ? s : best), 0);
+    const room = Math.abs(ahead - walk.s);
+    target = Math.min(cruise, stopSpeed(room, STROLL_STOP_DECEL) + STROLL_CREEP_MS);
+    const move = Math.min(walk.speed * dt, room);
+    walk.s += walk.heading * move;
+    if (room - move < 0.02) {
+      walk.s = ahead;
+      walk.dwell = STROLL_DWELL_S[0] + roll * (STROLL_DWELL_S[1] - STROLL_DWELL_S[0]);
+      if (ahead >= trackLength - 1e-3) walk.heading = -1;
+      else if (ahead <= 1e-3) walk.heading = 1;
+      target = 0;
+    }
+  }
+  walk.speed += (target - walk.speed) * Math.min(1, dt * STROLL_EASE);
+  return target;
+}
 
 interface StanderView {
   figure: Figure;
@@ -58,6 +108,10 @@ interface StanderView {
   idle: IdleClip;
   /** Seconds left of the current idle. */
   left: number;
+  /** Where their planted board stands in the snow (re-shown with the figure). */
+  board: THREE.Matrix4;
+  /** Was visible last time `see` ran: the board follows the flips. */
+  shown: boolean;
 }
 
 interface StrollerView {
@@ -72,6 +126,8 @@ interface StrollerView {
   cruise: number;
   dwell: number;
   yaw: number;
+  /** Was visible last frame: the carried board follows the flips. */
+  shown: boolean;
 }
 
 export function buildWalkers(
@@ -104,16 +160,26 @@ export function buildWalkers(
     figure.root.rotation.y = spec.yaw;
     const first = nextIdle(spec.role, null, hash01(i, 11, 97), hash01(i, 13, 97));
     figure.snapTo(first.clip);
-    // Board planted upright in the snow beside them.
+    // Board planted upright in the snow beside them (kept, so it can be
+    // re-shown every time the figure comes back into sight).
     const side = h > 0.5 ? 1 : -1;
     const off = v
       .set(side * 0.55, 0.72, -0.15)
       .multiplyScalar(PROP_SCALE)
       .applyEuler(figure.root.rotation);
     q.setFromEuler(new THREE.Euler(0, spec.yaw + 0.3 * side, Math.PI / 2 - 0.12 * side, 'YXZ'));
-    boards.place(slot, m.compose(v2.set(spec.x, y, spec.z).add(off), q, BOARD_SCALE));
+    const board = new THREE.Matrix4().compose(v2.set(spec.x, y, spec.z).add(off), q, BOARD_SCALE);
+    boards.place(slot, board);
     boards.colour(slot, Math.floor(hash01(i, 7, 101) * BOARDS.length));
-    return { figure, slot, spec, idle: first.clip, left: first.holdSec * hash01(i, 17, 97) };
+    return {
+      figure,
+      slot,
+      spec,
+      idle: first.clip,
+      left: first.holdSec * hash01(i, 17, 97),
+      board,
+      shown: true,
+    };
   });
 
   const strollers: StrollerView[] = strollerSpecs.map((spec, i) => {
@@ -141,14 +207,21 @@ export function buildWalkers(
       cruise: spec.speed,
       dwell: 0,
       yaw: Math.atan2(p.tx, p.tz),
+      shown: true,
     };
   });
 
   function updateStander(view: StanderView, dt: number, focus: WorldFocus): void {
     const { figure, spec } = view;
     const dist = sight.dist(spec.x, spec.z);
-    figure.see(dist);
-    if (dist > ANIMATE_RADIUS_M) return;
+    const shown = figure.see(dist);
+    // The planted board follows the figure in and out of sight.
+    if (shown !== view.shown) {
+      view.shown = shown;
+      if (shown) boards.place(view.slot, view.board);
+      else boards.hide(view.slot);
+    }
+    if (!shown || dist > ANIMATE_RADIUS_M) return;
     view.left -= dt;
     if (view.left <= 0) {
       const next = nextIdle(spec.role, view.idle, rng.next(), rng.next());
@@ -176,43 +249,29 @@ export function buildWalkers(
 
   /** Moves a stroller toward their next stop; they pause at each. */
   function stroll(view: StrollerView, dt: number): void {
-    let target = 0;
-    if (view.dwell > 0) view.dwell -= dt;
-    else {
-      const { track } = view;
-      const ahead =
-        view.heading > 0
-          ? (view.stops.find((s) => s > view.s + 1e-3) ?? track.length)
-          : view.stops.reduce((best, s) => (s < view.s - 1e-3 ? s : best), 0);
-      const room = Math.abs(ahead - view.s);
-      target = Math.min(view.cruise, Math.sqrt(2 * 0.9 * room) + 0.12);
-      const move = Math.min(view.speed * dt, room);
-      view.s += view.heading * move;
-      if (room - move < 0.02) {
-        view.s = ahead;
-        view.dwell = rng.range(STROLL_DWELL_S[0], STROLL_DWELL_S[1]);
-        if (ahead >= track.length - 1e-3) view.heading = -1;
-        else if (ahead <= 1e-3) view.heading = 1;
-        target = 0;
-      }
-    }
-    view.speed += (target - view.speed) * Math.min(1, dt * 4);
+    strollStep(view, view.stops, view.track.length, view.cruise, dt, rng.next());
   }
 
   function updateStroller(view: StrollerView, dt: number): void {
     const { figure, track } = view;
-    const here = track.sample(view.s, sample);
-    const dist = sight.dist(here.x, here.z);
-    figure.see(dist);
-    if (dist > ANIMATE_RADIUS_M) return;
+    // They keep walking (and carrying) whenever they can be seen: only the
+    // mixer itself stops past the animation radius, as the riders' posing does.
     stroll(view, dt);
     const p = track.sample(view.s, sample);
+    if (!figure.see(sight.dist(p.x, p.z))) {
+      if (view.shown) {
+        view.shown = false;
+        boards.hide(view.slot);
+      }
+      return;
+    }
+    view.shown = true;
     const facing = Math.atan2(p.tx * view.heading, p.tz * view.heading);
     const turn = wrapAngle(facing - view.yaw);
     view.yaw += Math.sign(turn) * Math.min(Math.abs(turn), 2.6 * dt);
     figure.root.position.set(p.x, groundY(p.x, p.z), p.z);
     figure.root.rotation.y = view.yaw;
-    const walking = smooth01((view.speed - 0.05) / 0.45);
+    const walking = smoothstep01((view.speed - 0.05) / 0.45, 0, 1);
     figure.rest();
     figure.aim('walk_carry', walking);
     figure.aim(strollIdle, 1 - walking);

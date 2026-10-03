@@ -2,7 +2,7 @@ import { isMobileTier } from '../../quality';
 import * as THREE from 'three';
 import type { Rng } from '../../../simulation/Rng';
 import type { ChairPose } from '../../../simulation/mountain/LiftSystem';
-import { BOARD_SCALE, type BoardSet } from './crowdBoards';
+import { BOARD_SCALE, BOARDS, type BoardSet } from './crowdBoards';
 import { JACKETS, type CrowdRig, type Sight } from './crowdFigure';
 import { PROP_SCALE } from './pinepeakScale';
 
@@ -57,6 +57,14 @@ const PREFILL_SHARE = 0.55;
 const UNSEEN_BOARDING_SHARE = 0.4;
 /** Without fresh chair poses (lift out of range) the line still moves (s). */
 const FALLBACK_CHAIR_SEC = 5.5;
+/**
+ * A chair crosses the loading point part-way round the cable's loop, where
+ * its arc wraps from `total` back to 0: the crossing shows as the arc jumping
+ * from the last quarter of the loop straight into the first (the arc-0
+ * convention — the departure end is `total`, the loading end is 0).
+ */
+const CROSS_PAST_SHARE = 0.75;
+const CROSS_TO_SHARE = 0.25;
 /** Poses older than this are no longer where the chairs are (s). */
 const STALE_SEC = 1;
 /** Seated riders are drawn on the chairs within this radius (m). */
@@ -85,8 +93,15 @@ export function seatMatrix(
 /** One or two strangers on a chair. */
 function party(rng: Rng): Seat[] {
   const side = rng.next() < 0.5 ? 1 : -1;
-  const seats: Seat[] = [{ side, jacket: rng.int(0, 7), board: rng.int(0, 5) }];
-  if (rng.next() < 0.4) seats.push({ side: -side, jacket: rng.int(0, 7), board: rng.int(0, 5) });
+  const seats: Seat[] = [
+    { side, jacket: rng.int(0, JACKETS.length - 1), board: rng.int(0, BOARDS.length - 1) },
+  ];
+  if (rng.next() < 0.4)
+    seats.push({
+      side: -side,
+      jacket: rng.int(0, JACKETS.length - 1),
+      board: rng.int(0, BOARDS.length - 1),
+    });
   return seats;
 }
 
@@ -166,7 +181,8 @@ export class ChairLine {
     } else {
       const total = feed.totalLength;
       for (let i = 0; i < poses.length; i++) {
-        if (this.arcs[i]! > total * 0.75 && poses[i]!.arc < total * 0.25) crossed = i;
+        if (this.arcs[i]! > total * CROSS_PAST_SHARE && poses[i]!.arc < total * CROSS_TO_SHARE)
+          crossed = i;
       }
     }
     for (let i = 0; i < poses.length; i++) this.arcs[i] = poses[i]!.arc;

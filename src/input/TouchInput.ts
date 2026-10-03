@@ -49,7 +49,9 @@ export class TouchInput implements InputSource {
     this.held.delete(button);
   }
 
-  sample(): RawActions {
+  /** `dtSec` is ignored: touch actions are instantaneous stick/button
+   *  positions, there is nothing to ramp. */
+  sample(_dtSec?: number): RawActions {
     const actions = zeroActions();
     actions.moveRight =
       Math.sign(this.stickX) * Math.pow(Math.abs(this.stickX), INPUT_TUNING.touchSteerGamma);

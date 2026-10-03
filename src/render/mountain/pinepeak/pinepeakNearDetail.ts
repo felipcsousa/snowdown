@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { PisteProfile } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
+import { paintGeometry } from './geometryPaint';
 
 /**
  * Near-field detail along the piste edges — what the chase camera sees
@@ -27,42 +28,22 @@ const NEEDLE_DARK = new THREE.Color(0x1f4a35);
 const BARK = new THREE.Color(0x5b3f2c);
 const ROCK = new THREE.Color(0x6f737e);
 
-function painted(
-  geo: THREE.BufferGeometry,
-  color: (y: number, i: number) => THREE.Color,
-): THREE.BufferGeometry {
-  const g = geo.index ? geo.toNonIndexed() : geo;
-  if (g !== geo) geo.dispose();
-  g.deleteAttribute('uv');
-  const pos = g.attributes.position!;
-  const col = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i += 3) {
-    // flat per-face colour (the facet reads crisp)
-    const y = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
-    const c = color(y, i / 3);
-    for (let k = 0; k < 3; k++) {
-      col[(i + k) * 3] = c.r;
-      col[(i + k) * 3 + 1] = c.g;
-      col[(i + k) * 3 + 2] = c.b;
-    }
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return g;
-}
-
 /** ~2.2 m sapling: two jagged tiers + snowy tip (≈ 40 tris). */
 function saplingGeometry(): THREE.BufferGeometry {
-  const trunk = painted(
+  const trunk = paintGeometry(
     new THREE.CylinderGeometry(0.06, 0.09, 0.5, 5).translate(0, 0.25, 0),
     () => BARK,
+    { perFace: true, disposeSource: true },
   );
-  const low = painted(
+  const low = paintGeometry(
     new THREE.ConeGeometry(0.75, 1.3, 7, 1, true).translate(0, 0.35 + 0.65, 0),
     (y, i) => (y > 1.25 && i % 3 === 0 ? SNOW : i % 2 ? NEEDLE : NEEDLE_DARK),
+    { perFace: true, disposeSource: true },
   );
-  const top = painted(
+  const top = paintGeometry(
     new THREE.ConeGeometry(0.48, 1.1, 6, 1, true).rotateY(0.4).translate(0, 1.1 + 0.55, 0),
     (y) => (y > 1.95 ? SNOW : NEEDLE),
+    { perFace: true, disposeSource: true },
   );
   const merged = mergeGeometries([trunk, low, top])!;
   for (const g of [trunk, low, top]) g.dispose();
@@ -81,7 +62,10 @@ function moundGeometry(): THREE.BufferGeometry {
     const bump = 0.85 + 0.3 * hash01(Math.round(x * 10), Math.round(z * 10), 41);
     pos.setXYZ(i, x * 1.4 * bump, Math.max(-0.2, y) * 0.45, z * bump);
   }
-  const out = painted(g, (_, i) => (i % 3 === 0 ? SNOW_SHADE : SNOW));
+  const out = paintGeometry(g, (_, i) => (i % 3 === 0 ? SNOW_SHADE : SNOW), {
+    perFace: true,
+    disposeSource: true,
+  });
   out.computeVertexNormals();
   return out;
 }
@@ -94,7 +78,10 @@ function rockGeometry(): THREE.BufferGeometry {
     const j = 0.8 + 0.4 * hash01(i, 3, 43);
     pos.setXYZ(i, pos.getX(i) * j * 1.3, pos.getY(i) * j * 0.75, pos.getZ(i) * j);
   }
-  const out = painted(g, (y) => (y > 0.18 ? SNOW : ROCK));
+  const out = paintGeometry(g, (y) => (y > 0.18 ? SNOW : ROCK), {
+    perFace: true,
+    disposeSource: true,
+  });
   out.computeVertexNormals();
   return out;
 }

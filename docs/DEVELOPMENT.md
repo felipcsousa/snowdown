@@ -85,9 +85,7 @@ blender -b -P tools/blender/refine_village_buildings.py
 ```
 
 O script salva `assets/pinepeak/village_refined.blend` e atualiza a biblioteca
-GLB. Os colisores desses prédios antigos não entram mais no jogo
-(`villageCollisionTemplates.ts` pertence a `build_buildings.py`); o script os
-grava em `assets/pinepeak/village_library_collisions.ts`, só como referência.
+GLB.
 
 Nos prédios antigos, a colisão de cada casa é um ORÇAMENTO DE CONTATOS autorado junto com a arte
 (`CONTACT_TRIANGLE_BUDGET` em `village_buildings.py`): paredes, telhados
@@ -96,9 +94,7 @@ e marquises conservam sua forma física; ferragens, soleiras e toldos de
 tecido não entram — a parede atrás delas já bloqueia, e um toldo inclinado
 em altura de cabeça só desviaria o rider para baixo. O próprio build valida
 os contatos contra a arte (raios de aproximação e de pouso por BVH) e falha
-se um volume alcançável ficar sem contato;
-`tools/blender/regen_village_collisions.py` regenera só os templates, sem
-re-exportar o GLB.
+se um volume alcançável ficar sem contato.
 
 `tests/pinepeakContacts.test.ts` confere o centro dos dois triângulos de
 cada célula do terreno, testa a saída do spawn sem remar, aproximações às

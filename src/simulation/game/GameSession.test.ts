@@ -83,12 +83,16 @@ describe('GameSession', () => {
     const first = session.onRunFinished(run(75));
     expect(first.medal).toBe('bronze');
     expect(first.newRecord).toBe(true);
+    expect(first.previousBestSec).toBeNull();
     expect(records.data.get('red')).toBe(75);
     const second = session.onRunFinished(run(58));
     expect(second.medal).toBe('gold');
     expect(second.bestSec).toBe(58);
+    // Read BEFORE the new record was saved — the record day-event's yardstick.
+    expect(second.previousBestSec).toBe(75);
     const third = session.onRunFinished(run(80));
     expect(third.newRecord).toBe(false);
+    expect(third.previousBestSec).toBe(58);
     expect(records.data.get('red')).toBe(58);
     expect(session.score).toBe(400 + 1500 + 400);
   });

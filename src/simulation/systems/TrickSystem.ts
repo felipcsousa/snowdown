@@ -1,8 +1,15 @@
 import type { JibStyle, LandingGrade, PlayerState, TrickGrab } from '../state/PlayerState';
 import type { JibDefinition, KickerDefinition, KickerSize } from '../mountain/MountainDefinition';
-import { jibStation, kickerRampAt, landingZone, type LandingZone } from '../mountain/parkGeometry';
+import {
+  jibStation,
+  kickerRampAt,
+  landingZone,
+  onTakeoffLip,
+  type LandingZone,
+} from '../mountain/parkGeometry';
 import { travelAlong } from '../physics/snowboardMath';
-import { wrapPi } from '../math';
+import { clamp01, wrapPi } from '../math';
+import { landingImpactMs } from './landingImpact';
 
 /** Top air spin rate at full steer (rad/s): a 360 needs ~0.9 s of air. */
 export const TRICK_SPIN_RATE = 7.2;
@@ -125,8 +132,6 @@ interface Slide {
   t: number;
 }
 
-const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
-
 /** Leftover past the nearest square (rad); anything under π is no rotation. */
 function leftover(rad: number): number {
   return Math.abs(rad) < Math.PI ? 0 : Math.abs(wrapPi(rad));
@@ -181,7 +186,7 @@ export class TrickSystem {
   /**
    * @param fallImpactMs the rider-condition hard-landing threshold: a
    *   touchdown at or past it is a crash for the judge too (the two must
-   *   never disagree — same normal projection, same number).
+   *   never disagree — both read landingImpactMs, one projection).
    */
   constructor(
     private readonly jibs: readonly JibDefinition[] = [],
@@ -251,7 +256,7 @@ export class TrickSystem {
       x: prev.position.x,
       y: prev.position.y,
       z: prev.position.z,
-      kicker: ramp && ramp.station.along > ramp.kicker.length - 3 ? ramp.kicker : null,
+      kicker: ramp && onTakeoffLip(ramp.kicker, ramp.station.along) ? ramp.kicker : null,
       popped: note !== null,
       lipPop: note?.onLip ?? false,
       switchIn: along < -0.3,
@@ -325,10 +330,7 @@ export class TrickSystem {
       ? landingZone(t.kicker, curr.position.x, curr.position.z)
       : 'none';
     const n = curr.groundNormal;
-    const impactN = Math.max(
-      0,
-      -(prev.velocity.x * n.x + prev.velocity.y * n.y + prev.velocity.z * n.z),
-    );
+    const impactN = Math.max(0, landingImpactMs(prev.velocity, n));
     const notes: string[] = [];
 
     const whipping =

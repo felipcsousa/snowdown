@@ -16,10 +16,14 @@ Run:  blender -b --factory-startup -P tools/blender/build_snowboard.py
 
 import math
 import os
+import sys
 
 import bmesh
 import bpy
 from mathutils import Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # sibling prop_build
+from prop_build import export_glb, palette_materials, srgb  # noqa: E402
 
 ROOT = os.environ.get("SNOWDOWN_ROOT") or os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 GLB_OUT = os.path.join(ROOT, "public", "assets", "characters", "snowboard.glb")
@@ -31,24 +35,6 @@ TIP_HALF = 0.148  # half width at the widest point (contact points)
 EFFECTIVE = 0.58  # half length of the running edge
 THICK = 0.014
 RISE = 0.065
-
-
-def srgb(hex_):
-    out = []
-    for i in (16, 8, 0):
-        c = ((hex_ >> i) & 0xFF) / 255.0
-        out.append(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
-    return (*out, 1.0)
-
-
-def material(name, hex_, rough=0.5, metal=0.0):
-    m = bpy.data.materials.get(name) or bpy.data.materials.new(name)
-    m.use_nodes = True
-    b = m.node_tree.nodes["Principled BSDF"]
-    b.inputs["Base Color"].default_value = srgb(hex_)
-    b.inputs["Roughness"].default_value = rough
-    b.inputs["Metallic"].default_value = metal
-    return m
 
 
 def outline(t):
@@ -207,31 +193,20 @@ def build():
     for coll in (bpy.data.objects, bpy.data.meshes, bpy.data.materials):
         for block in list(coll):
             coll.remove(block)
-    mats = {
-        "B_TOP": material("B_TOP", 0xF06A1F, 0.35),
-        "B_GRAPHIC": material("B_GRAPHIC", 0x1D2026, 0.4),
-        "B_BASE": material("B_BASE", 0x14161A, 0.25),
-        "B_EDGE": material("B_EDGE", 0xB9C0C8, 0.25, 0.9),
-        "B_BIND": material("B_BIND", 0x22262C, 0.55),
-        "B_STRAP": material("B_STRAP", 0x3A3F47, 0.6),
-    }
+    mats = palette_materials({
+        "B_TOP": (0xF06A1F, 0.35, 0.0),
+        "B_GRAPHIC": (0x1D2026, 0.4, 0.0),
+        "B_BASE": (0x14161A, 0.25, 0.0),
+        "B_EDGE": (0xB9C0C8, 0.25, 0.9),
+        "B_BIND": (0x22262C, 0.55, 0.0),
+        "B_STRAP": (0x3A3F47, 0.6, 0.0),
+    })
     return [board(mats), binding(mats)]
 
 
 def export(objs):
     os.makedirs(os.path.dirname(GLB_OUT), exist_ok=True)
-    bpy.ops.object.select_all(action="DESELECT")
-    for ob in objs:
-        ob.select_set(True)
-    bpy.ops.export_scene.gltf(
-        filepath=GLB_OUT,
-        export_format="GLB",
-        use_selection=True,
-        export_apply=True,
-        export_animations=False,
-        export_texcoords=False,
-        export_yup=True,
-    )
+    export_glb(objs, GLB_OUT, export_apply=True, export_texcoords=False)
     bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=BLEND_OUT)
 

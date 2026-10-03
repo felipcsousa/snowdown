@@ -1,6 +1,7 @@
 import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
 import {
   VILLAGE,
+  VILLAGE_ARCH_Z,
   liftById,
   liftLoadingPlan,
   liftStationFrame,
@@ -47,6 +48,12 @@ export function basePoint(liftId: string, along: number, out: number): XZ {
 /** Unit vector toward a lift base's queue side (away from the return rope). */
 export function baseOut(liftId: string): XZ {
   return liftLoadingPlan(liftById(liftId)).out;
+}
+
+/** A lift's two path ends (bottom, top): the rope's straight segment, where
+ *  its stations stand. (Was re-inlined at every lift-line clearance check.) */
+export function liftEndpoints<P>(lift: { readonly path: readonly P[] }): { a: P; b: P } {
+  return { a: lift.path[0]!, b: lift.path[lift.path.length - 1]! };
 }
 
 /** Yaw that turns a prop's front (glTF +Z) toward a point. */
@@ -298,7 +305,8 @@ interface BaseSpec {
 /** Mouth and exit of the village finish chute (mountainLanguage: the corral
  *  runs 9 m either side of this line): arrivals ride through the arch. */
 const CHUTE_X = VILLAGE.x;
-const CHUTE_ARCH_Z = VILLAGE.z + VILLAGE.radius * 0.72;
+/** The finish arch's line — the layout's own anchor (mountainLanguage). */
+const CHUTE_ARCH_Z = VILLAGE_ARCH_Z;
 /** From the finish arch across the square to the back of the express station. */
 const SQUARE_TO_EXPRESS: XZ[] = [
   { x: 54, z: -848 },

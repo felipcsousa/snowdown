@@ -79,7 +79,7 @@ export class KeyboardInput implements InputSource {
   private readonly onKeyUp: (e: KeyboardEvent) => void;
   private readonly onBlur: () => void;
 
-  sample(dtSec: number = 1 / 60): RawActions {
+  sample(dtSec: number): RawActions {
     const target = keyboardActions(this.pressed);
     const actions: RawActions = {
       ...target,

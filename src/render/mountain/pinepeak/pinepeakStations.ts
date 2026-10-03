@@ -7,6 +7,7 @@ import {
   liftStationCentre,
 } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import type { ObstacleColliderBuilder } from './pinepeakColliders';
+import { liftEndpoints } from './pinepeakNodes';
 
 /**
  * Chairlift terminals (tools/blender/lift_station.py) — where they stand.
@@ -70,8 +71,7 @@ export function liftStationPlacements(
   lift: LiftDefinition,
   cableGapM: number,
 ): [StationPlacement, StationPlacement] {
-  const first = lift.path[0]!;
-  const last = lift.path[lift.path.length - 1]!;
+  const { a: first, b: last } = liftEndpoints(lift);
   const mirror = lift.returnSide ?? 1;
   const yaw = Math.atan2(last.x - first.x, last.z - first.z);
   const place = (

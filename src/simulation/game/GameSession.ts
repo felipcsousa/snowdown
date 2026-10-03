@@ -3,26 +3,20 @@ import type { TrickLanding } from '../systems/TrickSystem';
 import type { PlayerState } from '../state/PlayerState';
 import type { Vec3 } from '../state/Vec3';
 import { formatSec } from '../format';
+import { medalFor, type Medal, type PisteInfo, type RecordStore } from './runFacts';
 import type { NotebookRunOutcome } from './Notebook';
 
 /**
  * Game layer on top of the ride (scoring, combos, pickups, medals, records).
  * Pure and deterministic: fed the simulation's outputs after each frame,
  * emits toasts for the HUD. No DOM, no storage — records are injected so
- * the app can persist them (localStorage) and tests can pin them.
+ * the app can persist them (localStorage) and tests can pin them. The run
+ * vocabulary (medals, piste info, record store) lives in runFacts and is
+ * re-exported here for the session's own consumers.
  */
 
-export type Medal = 'gold' | 'silver' | 'bronze' | null;
-
-export interface PisteInfo {
-  id: string;
-  name: string;
-  startRegionId: string;
-  /** Medal targets (s): gold / silver / bronze. */
-  medals: readonly [number, number, number];
-  /** Trick points in one run for the notebook's style stamp. */
-  styleTarget?: number;
-}
+export { medalFor } from './runFacts';
+export type { Medal, PisteInfo, RecordStore } from './runFacts';
 
 export interface TokenInfo {
   id: number;
@@ -47,16 +41,18 @@ export interface RunResult {
   medal: Medal;
   bestSec: number | null;
   newRecord: boolean;
+  /**
+   * Best time on the piste BEFORE this run (null = none), read before the
+   * new record is saved. The day's 'record' event judges the run against
+   * it, so it travels with the result — a reorder of the app's handling
+   * can never read the run's own time as "the previous best".
+   */
+  previousBestSec: number | null;
   runScore: number;
   /** Points from tricks landed during the run (no pickups, no medal bonus). */
   trickScore: number;
   /** Stamps, jackets and next goal — set by the app when a notebook exists. */
   notebook?: NotebookRunOutcome;
-}
-
-export interface RecordStore {
-  best(pisteId: string): number | null;
-  save(pisteId: string, timeSec: number): void;
 }
 
 export const TOKEN_RADIUS_M = 2.6;
@@ -67,13 +63,6 @@ const COMBO_WINDOW_SEC = 7;
 const MAX_COMBO = 5;
 
 const MEDAL_NAME = { gold: 'ouro', silver: 'prata', bronze: 'bronze' } as const;
-
-export function medalFor(timeSec: number, targets: readonly [number, number, number]): Medal {
-  if (timeSec <= targets[0]) return 'gold';
-  if (timeSec <= targets[1]) return 'silver';
-  if (timeSec <= targets[2]) return 'bronze';
-  return null;
-}
 
 const SPIN_POINTS: Record<number, number> = { 360: 500, 720: 1200, 1080: 2200, 1440: 3500 };
 
@@ -296,6 +285,8 @@ export class GameSession {
     const piste = this.pisteByStart(run.startRegionId);
     const time = run.stats.timeSec;
     const medal = piste ? medalFor(time, piste.medals) : null;
+    // ORDER: the previous best is read here, before records.save below —
+    // the day's 'record' event judges against it (RunResult.previousBestSec).
     const previous = piste ? this.records.best(piste.id) : null;
     const newRecord = piste !== null && (previous === null || time < previous);
     if (piste && newRecord) this.records.save(piste.id, time);
@@ -308,6 +299,7 @@ export class GameSession {
       medal,
       bestSec: piste ? this.records.best(piste.id) : null,
       newRecord,
+      previousBestSec: previous,
       runScore: this.score - this.runScoreStart,
       trickScore: this.runTrickScore,
     };

@@ -1,7 +1,12 @@
 import { dayRng } from '../Rng';
 import { formatPts } from '../format';
-import type { PisteInfo } from './GameSession';
-import { CLEAN_SKID_MAX, DEFAULT_STYLE_TARGET, type RunFacts } from './Notebook';
+import {
+  CLEAN_SKID_MAX,
+  isCleanLine,
+  styleTargetFor,
+  type PisteInfo,
+  type RunFacts,
+} from './runFacts';
 import { CHAIRS_PER_DAY } from './VacationClock';
 import type { Weather } from './Weather';
 
@@ -98,8 +103,7 @@ export function eventFor(
         ...window,
       };
     case 'park': {
-      const target =
-        Math.round(((piste.styleTarget ?? DEFAULT_STYLE_TARGET) * PARK_FACTOR) / 100) * 100;
+      const target = Math.round((styleTargetFor(piste) * PARK_FACTOR) / 100) * 100;
       return {
         kind,
         pisteId: piste.id,
@@ -167,5 +171,7 @@ export function runWinsEvent<E extends RunDayEvent>(event: E, run: EventRunFacts
     return facts.previousBestSec === null ? facts.medal : run.timeSec < facts.previousBestSec;
   }
   if (event.kind === 'park') return run.trickScore >= event.target;
-  return run.falls === 0 && run.timeSec > 0 && run.skidSec / run.timeSec <= CLEAN_SKID_MAX;
+  // The event refuses an untimed run outright (requireTimed — see
+  // isCleanLine): the notebook's stamp judges the same rule without it.
+  return isCleanLine(run, { requireTimed: true });
 }

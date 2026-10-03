@@ -7,7 +7,6 @@ import {
   baseHeight,
   CELL_SIZE_M,
   coreSignedDistance,
-  padGullyMask,
 } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { fbm, smoothstep } from '../../../simulation/mountain/pinepeak/noise';
 import { LAKE, LAKE_Y } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
@@ -58,6 +57,8 @@ const FRAG_HEAD = /* glsl */ `
   uniform float triCell;
   uniform vec3 sunDir;
   uniform vec3 sunTint;
+  // ppHash/ppNoise are local to this material: the once-shared glslChunks
+  // module was deleted unused, and this shader is the only consumer left.
   float ppHash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
@@ -278,7 +279,8 @@ export function createTerrainMaterial(
   return material;
 }
 
-/** Albedo of the core terrain at one grid point (snow / rock by slope). */
+/** Albedo of the core terrain at one grid point (snow / rock by slope).
+ *  `padGullyMask` is the baked terrain's field of the same name. */
 export function coreAlbedo(
   x: number,
   z: number,
@@ -286,6 +288,7 @@ export function coreAlbedo(
   slopeDeg: number,
   groom: number,
   out: THREE.Color,
+  padGullyMask: (x: number, z: number) => number,
 ): THREE.Color {
   const n = fbm(x / 40, z / 40, 2, 5);
   // Rock tint only where today's steepness is the terrain's own: a face the
@@ -357,7 +360,7 @@ export function buildPinePeakTerrain(terrain: PinePeakTerrain): PinePeakTerrainV
           normals[v * 3 + 2] = -dz / len;
           const slopeDeg = Math.acos(1 / len) * (180 / Math.PI);
           const g = terrain.groom[k]!;
-          coreAlbedo(x, z, y, slopeDeg, g, color);
+          coreAlbedo(x, z, y, slopeDeg, g, color, terrain.padGullyMask);
           colors[v * 3] = color.r;
           colors[v * 3 + 1] = color.g;
           colors[v * 3 + 2] = color.b;

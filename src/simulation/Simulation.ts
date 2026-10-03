@@ -4,8 +4,7 @@ import { createInputSnapshot, type InputSnapshot } from './state/InputSnapshot';
 import type { SimulationState } from './state/SimulationState';
 import type { SnowboardControlIntent } from './controls/ControlTypes';
 import { createBootstrapArena } from './systems/WorldSetup';
-import { DEFAULT_SEED, FIXED_DT } from './config';
-import { Rng } from './Rng';
+import { FIXED_DT } from './config';
 import { SnowboardPhysicsSystem } from './systems/SnowboardPhysicsSystem';
 import { GroundProbeSystem } from './systems/GroundProbeSystem';
 import { SurfaceFollowSystem } from './systems/SurfaceFollowSystem';
@@ -21,19 +20,15 @@ import {
 } from './controls/ControlTypes';
 import { ControlIntentResolver } from './controls/ControlIntentResolver';
 import type { KickerDefinition, MountainDefinition } from './mountain/MountainDefinition';
-import { LIP_POP_WINDOW_M, kickerRampAt } from './mountain/parkGeometry';
-import {
-  KICKER_POP_SHARE,
-  LIP_POP_BONUS,
-  POP_COYOTE_SEC,
-  POP_MAX_CHARGE_SEC,
-  canPop,
-  popScaleFor,
-} from './systems/popPolicy';
+import { PopController, popCanFire } from './systems/popPolicy';
 import { PisteTrackingSystem } from './mountain/PisteTrackingSystem';
 import { RunSystem } from './runs/RunSystem';
 import { LiftSystem, type LiftInput } from './mountain/LiftSystem';
-import { copySimulationState, createSimulationState } from './state/SimulationState';
+import {
+  copySimulationState,
+  copyTransportState,
+  createSimulationState,
+} from './state/SimulationState';
 import type { PlayerState } from './state/PlayerState';
 import { isFiniteVec3, sanitizeVec3, type Vec3 } from './state/Vec3';
 
@@ -71,7 +66,11 @@ interface MountainSystems {
 
 export interface SimulationOptions {
   physics: PhysicsWorld;
-  /** Seed for the deterministic RNG (replay/multiplayer requirement). */
+  /**
+   * Reserved for replay determinism (the replay/multiplayer record keys off
+   * it). The sim is currently fully deterministic with zero randomness, so
+   * nothing consumes it yet — callers (GameApp, scenarios) keep passing it.
+   */
   seed?: number;
   fixedDt?: number;
   /** Arena builder — swap for scenario terrain (slopes, drops, no ground…). */
@@ -115,7 +114,6 @@ export class Simulation {
   private readonly tuning: SnowboardTuning;
   readonly controlMode: ControlMode;
   readonly assist: AssistSettings;
-  private readonly rng: Rng;
   /** Current authoritative state; mutated in place by step(). */
   private readonly curr: SimulationState;
   /** Snapshot of the previous tick, kept for render interpolation. */
@@ -138,12 +136,8 @@ export class Simulation {
     popScale: 1,
     skate: false,
   };
-  /** Sim-time deadline each buffered press stays armed (pop / skate). */
-  private popArmedUntilSec = -1;
-  /** Pop load (P20): charging between the jump press and its release. */
-  private popCharging = false;
-  /** Impulse scale the armed pop will fire with. */
-  private popArmedScale = 1;
+  /** Pop state machine (P20) — charging/armed/fired lives in popPolicy. */
+  private readonly pop = new PopController();
   /** Held state of the last applied snapshot (release edge detection). */
   private jumpHeld = false;
   private readonly kickers: readonly KickerDefinition[];
@@ -172,7 +166,6 @@ export class Simulation {
   constructor(options: SimulationOptions) {
     this.fixedDt = options.fixedDt ?? FIXED_DT;
     this.physics = options.physics;
-    this.rng = new Rng(options.seed ?? DEFAULT_SEED);
     this.tuning = options.tuning ?? DEFAULT_TUNING;
     this.kickers = options.mountain?.kickers ?? [];
     this.tricks = new TrickSystem(
@@ -270,7 +263,7 @@ export class Simulation {
     this.physics.setLinvel(this.playerHandle, player.velocity);
     this.tricks.reset(player);
     this.handback(player);
-    this.popArmedUntilSec = -1;
+    this.pop.disarm();
     this.skateArmedUntilSec = -1;
     this.zeroIntent();
     if (curr.run.status === 'RUNNING') this.mountainSystems?.runSystem.abortRun(curr.run);
@@ -323,28 +316,21 @@ export class Simulation {
     const player = this.curr.player;
     // Pop (P20): the press starts loading (knees sink), the release fires.
     // The load sets the height; releasing on the kicker's lip adds a timed
-    // bonus. A tap still pops — a small one.
-    if (this.tickDiscrete.jump) {
-      this.popCharging = true;
-      player.popChargeSec = 0;
-    }
-    if (this.popCharging && i.jump && player.grounded) {
-      player.popChargeSec = Math.min(POP_MAX_CHARGE_SEC, player.popChargeSec + this.fixedDt);
-    }
-    if (this.tickDiscrete.jumpRelease && this.popCharging) {
-      this.popCharging = false;
-      const ramp = kickerRampAt(this.kickers, player.groundPoint.x, player.groundPoint.z);
-      const onRamp = ramp !== null && (player.grounded || player.airtimeSec < POP_COYOTE_SEC);
-      const onLip = onRamp && ramp.station.along >= ramp.kicker.length - LIP_POP_WINDOW_M;
-      // On a kicker the ramp does the lifting: the legs only add to it.
-      this.popArmedScale =
-        popScaleFor(player.popChargeSec) *
-        (onLip ? LIP_POP_BONUS : 1) *
-        (onRamp ? KICKER_POP_SHARE : 1);
-      this.tricks.notePopRelease(player.popChargeSec, onLip, !player.grounded);
-      player.popChargeSec = 0;
-      this.popArmedUntilSec = nowSec + this.tuning.popBufferMs / 1000;
-    }
+    // bonus. A tap still pops — a small one. The FSM (charge → release →
+    // arm) lives in popPolicy; here we only relay its decision to the judge.
+    const release = this.pop.tick(
+      {
+        pressed: this.tickDiscrete.jump,
+        held: i.jump,
+        released: this.tickDiscrete.jumpRelease,
+        nowSec,
+        dtSec: this.fixedDt,
+        bufferSec: this.tuning.popBufferMs / 1000,
+        kickers: this.kickers,
+      },
+      player,
+    );
+    if (release) this.tricks.notePopRelease(release.chargeSec, release.onLip, release.late);
     if (this.tickDiscrete.skate) {
       this.skateArmedUntilSec = nowSec + this.tuning.skateBufferMs / 1000;
     }
@@ -358,15 +344,15 @@ export class Simulation {
     intent.pressure = Math.min(i.heelPressure, i.toePressure);
     intent.tuck = i.tuck;
     intent.brake = i.brake;
-    intent.pop = this.popArmedUntilSec > nowSec;
-    intent.popScale = this.popArmedScale;
+    intent.pop = this.pop.armed(nowSec);
+    intent.popScale = this.pop.scale;
     intent.skate = this.skateArmedUntilSec > nowSec;
 
     // The physics applies pop on the first grounded full-authority tick (and
     // skate on the first RIDING grounded tick): disarm there so each press
     // fires exactly once even when one snapshot feeds several fixed steps.
-    if (intent.pop && canPop(player) && player.controlAuthority > 0.99) {
-      this.popArmedUntilSec = -1;
+    if (intent.pop && popCanFire(player)) {
+      this.pop.disarm();
     }
     if (intent.skate && player.grounded && player.condition === 'RIDING') {
       this.skateArmedUntilSec = -1;
@@ -467,13 +453,7 @@ export class Simulation {
         riding,
       );
       liftSystem.update(curr.tick, this.fixedDt, curr.player, this.liftCommand());
-      curr.transport.status = liftSystem.transport.status;
-      curr.transport.liftId = liftSystem.transport.liftId;
-      curr.transport.rideProgress = liftSystem.transport.rideProgress;
-      curr.transport.phase = liftSystem.transport.phase;
-      curr.transport.chair = liftSystem.transport.chair;
-      curr.transport.speedScale = liftSystem.transport.speedScale;
-      curr.transport.speedScaleTarget = liftSystem.transport.speedScaleTarget;
+      copyTransportState(curr.transport, liftSystem.transport);
 
       const ridingNow = curr.transport.status === 'RIDING';
       if (ridingNow !== riding) {
@@ -523,7 +503,6 @@ export class Simulation {
     this.intent.brake = 0;
     this.intent.pop = false;
     this.intent.skate = false;
-    this.popCharging = false;
-    this.curr.player.popChargeSec = 0;
+    this.pop.cancelCharge(this.curr.player);
   }
 }

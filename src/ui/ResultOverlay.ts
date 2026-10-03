@@ -1,5 +1,5 @@
 import { icon } from './icons';
-import { MenuNavigation } from './MenuNavigation';
+import { ModalOverlay } from './ModalOverlay';
 import type { CompletedRun } from '../simulation/runs/RunSystem';
 import type { RunResult } from '../simulation/game/GameSession';
 import { formatKm, formatRunTime } from '../simulation/format';
@@ -11,25 +11,20 @@ const MEDAL_LABEL = { gold: 'OURO', silver: 'PRATA', bronze: 'BRONZE' } as const
 /**
  * Non-blocking run result (P7 §13): freezes and shows the stats of the run
  * that just finished while the world keeps existing behind it. Dismiss with
- * Enter, Esc, the button — or just keep riding; nothing pauses.
+ * Enter, Esc, the button — or just keep riding; nothing pauses. The
+ * auto-shown card is a passive announcement (`open(false)`: no focus, no
+ * navigation); `showLast` raises the detailed one as a real modal — focus
+ * is captured and restored by ModalOverlay.
  */
-export class ResultOverlay {
-  private readonly root: HTMLDivElement;
+export class ResultOverlay extends ModalOverlay {
   private last: { run: CompletedRun; result?: RunResult } | null = null;
-  private navigation: MenuNavigation | null = null;
-  get hasLast(): boolean {
-    return this.last !== null;
-  }
-  showLast(): void {
-    if (this.last) this.show(this.last.run, this.last.result, true);
-  }
   private readonly onDismiss: () => void;
+  private autoHide = 0;
   private readonly onKey = (e: KeyboardEvent): void => {
     if (!this.visible) return;
     if (e.code === 'Enter' || e.code === 'Escape') {
       e.preventDefault();
-      this.hide();
-      this.onDismiss();
+      this.dismiss();
     }
   };
 
@@ -38,22 +33,23 @@ export class ResultOverlay {
     onDismiss: () => void = () => {},
     /** "Back to the start" of the piste just raced (absent = no button). */
     private readonly onRetry?: () => void,
+    /** Opened / closed — the app's modal owner consumes this. */
+    onChange?: (open: boolean) => void,
   ) {
+    super(parent, { className: 'result-overlay', ariaLabel: 'Resultado da descida', onChange });
     this.onDismiss = onDismiss;
-    this.root = document.createElement('div');
-    this.root.className = 'result-overlay';
-    this.root.style.display = 'none';
-    parent.appendChild(this.root);
     window.addEventListener('keydown', this.onKey);
   }
 
-  get visible(): boolean {
-    return this.root.style.display !== 'none';
+  get hasLast(): boolean {
+    return this.last !== null;
+  }
+
+  showLast(): void {
+    if (this.last) this.show(this.last.run, this.last.result, true);
   }
 
   show(run: CompletedRun, result?: RunResult, detailed = false): void {
-    this.navigation?.dispose();
-    this.navigation = null;
     this.last = { run, result };
     this.root.classList.toggle('is-detailed', detailed);
     this.root.setAttribute('role', detailed ? 'dialog' : 'status');
@@ -124,33 +120,34 @@ export class ResultOverlay {
       this.hide();
       this.onRetry?.();
     });
-    this.root.querySelector('.result-close')?.addEventListener('click', () => {
-      this.hide();
-      this.onDismiss();
-    });
-    this.root.style.display = 'flex';
+    this.root.querySelector('.result-close')?.addEventListener('click', () => this.dismiss());
+    // Detailed is a real modal (focus capture + navigation); the auto-shown
+    // card is a passive status that must not steal the keyboard mid-ride.
+    this.open(detailed);
     // Non-blocking: the card fades on its own while you keep riding.
     window.clearTimeout(this.autoHide);
     if (!detailed) this.autoHide = window.setTimeout(() => this.hide(), 6500);
-    else
-      this.navigation = new MenuNavigation(this.root, () => {
-        this.hide();
-        this.onDismiss();
-      });
   }
-
-  private autoHide = 0;
 
   hide(): void {
-    this.root.style.display = 'none';
     window.clearTimeout(this.autoHide);
-    this.navigation?.dispose();
-    this.navigation = null;
+    this.close();
   }
 
-  dispose(): void {
+  /** Any user dismissal (key, button, gamepad back): hide, then report. */
+  private dismiss(): void {
     this.hide();
+    this.onDismiss();
+  }
+
+  /** MenuNavigation back-out (Esc / gamepad B on the detailed card). */
+  protected override back(): void {
+    this.dismiss();
+  }
+
+  override dispose(): void {
+    window.clearTimeout(this.autoHide);
     window.removeEventListener('keydown', this.onKey);
-    this.root.remove();
+    super.dispose();
   }
 }

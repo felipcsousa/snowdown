@@ -9,7 +9,8 @@ import {
   type RecordRunContext,
 } from './DayEvent';
 import type { PisteInfo } from './GameSession';
-import type { RunFacts } from './Notebook';
+import type { RunFacts } from './runFacts';
+import { isCleanLine } from './runFacts';
 import { CHAIRS_PER_DAY } from './VacationClock';
 import { weatherFor, type Weather } from './Weather';
 
@@ -136,6 +137,11 @@ describe('runWinsEvent', () => {
   it('clean line: no falls, little skidding', () => {
     expect(runWinsEvent(event('clean'), run({ falls: 1 }))).toBe(false);
     expect(runWinsEvent(event('clean'), run({ skidSec: 30 }))).toBe(false);
+  });
+
+  it('clean line: an untimed run wins nothing here (the notebook stamp would pass it)', () => {
+    expect(runWinsEvent(event('clean'), run({ timeSec: 0 }))).toBe(false);
+    expect(isCleanLine(run({ timeSec: 0 }))).toBe(true);
   });
 
   it('record: beat the previous best, or medal on a first time', () => {

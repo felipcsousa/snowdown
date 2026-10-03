@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { VacationDay, type PowderRide, type VacationDayDeps } from './VacationDay';
-import type { PisteInfo } from './GameSession';
-import type { Jacket } from './Notebook';
+import type { PisteInfo } from './runFacts';
+import type { Jacket } from './Wardrobe';
 import type { RecordRunContext } from './DayEvent';
-import type { RunFacts } from './Notebook';
+import type { RunFacts } from './runFacts';
 
 const PISTES: PisteInfo[] = [
   { id: 'lake-route', name: 'Lake Route', startRegionId: 'start-lake', medals: [60, 70, 90] },
@@ -26,6 +26,7 @@ function makeDay(over: Partial<VacationDayDeps> = {}): VacationDay {
     pistes: PISTES,
     eventWonOn: () => false,
     winEvent: () => [],
+    powderProgress: () => 0,
     ...over,
   });
 }
@@ -131,6 +132,31 @@ describe('VacationDay — the powder event', () => {
     expect(day.powderSec).toBe(45); // the win closed the event
     expect(wins).toBe(1);
   });
+
+  it('a reload resumes the powder progress saved for the day', () => {
+    // The profile side: accumulate, save at a checkpoint, hand back what the
+    // day owns (a powder day of another year reads as nothing).
+    let savedDay = -1;
+    let savedSec = 0;
+    const deps: VacationDayDeps = {
+      seed: SEED,
+      pistes: PISTES,
+      eventWonOn: () => false,
+      winEvent: () => [],
+      powderProgress: (day) => (day === savedDay ? savedSec : 0),
+    };
+    const before = new VacationDay(deps);
+    before.notePowder(RIDING, 30, 5, 3);
+    savedDay = 5; // the notebook.savePowder checkpoint
+    savedSec = before.powderSec;
+    const after = new VacationDay(deps);
+    expect(after.powderSec).toBe(0); // nothing yet: the day was not drawn
+    expect(after.event(5)!.kind).toBe('powder');
+    expect(after.powderSec).toBe(30); // resumed from the saved profile
+    // The remaining seconds land the event on the resumed instance.
+    expect(after.notePowder(RIDING, 15, 5, 3)).not.toEqual([]);
+    expect(after.powderSec).toBe(45);
+  });
 });
 
 describe('VacationDay — a finished run against the event', () => {
@@ -147,12 +173,14 @@ describe('VacationDay — a finished run against the event', () => {
   it('park: the trick points of one run', () => {
     const day = makeDay();
     // Day 3: park session on Village Descent, open from the first chair.
-    expect(day.noteRunFinished(run({ pisteId: 'village-descent', trickScore: 4499 }), 3, 1)).toEqual(
-      [],
-    );
+    expect(
+      day.noteRunFinished(run({ pisteId: 'village-descent', trickScore: 4499 }), 3, 1),
+    ).toEqual([]);
     expect(
       day.noteRunFinished(run({ pisteId: 'village-descent', trickScore: 4500 }), 3, 1),
-    ).toEqual([{ title: 'Evento vencido!', body: 'Sessão de manobras · Village Descent', tone: 'medal' }]);
+    ).toEqual([
+      { title: 'Evento vencido!', body: 'Sessão de manobras · Village Descent', tone: 'medal' },
+    ]);
   });
 
   it('clean: no falls and little skidding', () => {

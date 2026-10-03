@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FALL_ANIM_SEC,
   RECOVER_ANIM_SEC,
   RIDER_CLIPS,
   clipBlendRate,
@@ -9,6 +10,7 @@ import {
   clipPlaybackRate,
   type RiderAnimInput,
 } from './riderAnimation';
+import { DEFAULT_TUNING } from '../../simulation/tuning/SnowboardTuning';
 
 const base: RiderAnimInput = {
   seated: false,
@@ -27,6 +29,14 @@ const base: RiderAnimInput = {
 };
 
 const sum = (w: Record<string, number>): number => Object.values(w).reduce((a, b) => a + b, 0);
+
+describe('constants vs the simulation clock', () => {
+  it('the fall clip completes before the sim’s fall settles', () => {
+    // FALL_ANIM_SEC ≤ fallDownSec: the pose reads settled while the tumble
+    // finishes (the clip holds its last sample for the remainder).
+    expect(FALL_ANIM_SEC).toBeLessThanOrEqual(DEFAULT_TUNING.fallDownSec);
+  });
+});
 
 describe('riderAnimTargets', () => {
   it('walking eases continuously out of standing at low speed', () => {

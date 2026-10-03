@@ -1,4 +1,5 @@
 import type { LandingGrade } from '../../simulation/state/PlayerState';
+import { clamp, clamp01, smoothstep01 } from '../../simulation/math';
 
 /**
  * Physics-driven body layer (presentation only) — the part of the rider that
@@ -128,13 +129,6 @@ class Spring {
   }
 }
 
-const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
-const clamp01 = (v: number): number => clamp(v, 0, 1);
-const smooth = (v: number, a: number, b: number): number => {
-  const t = clamp01((v - a) / (b - a));
-  return t * t * (3 - 2 * t);
-};
-
 /** Smooth 1-D value noise in −1..1 (cheap, deterministic). */
 export function noise1(t: number, seed: number): number {
   const i = Math.floor(t);
@@ -255,10 +249,10 @@ export class RiderBodyDynamics {
 
     this.weight += ((s.active ? 1 : 0) - this.weight) * Math.min(1, dt * (s.active ? 4 : 10));
 
-    const speedK = smooth(s.speedMs, 3, 22);
+    const speedK = smoothstep01(s.speedMs, 3, 22);
     const edge = clamp01(Math.abs(s.edgeDeg) / 35);
     const side = Math.sign(s.edgeDeg);
-    const load = edge * (0.5 + 0.5 * clamp01(s.edgePressure)) * smooth(s.speedMs, 2, 12);
+    const load = edge * (0.5 + 0.5 * clamp01(s.edgePressure)) * smoothstep01(s.speedMs, 2, 12);
     const toeLoad = side > 0 ? load : 0;
     const heelLoad = side < 0 ? load : 0;
     const sw = clamp01(s.switchBlend);
@@ -346,7 +340,7 @@ export class RiderBodyDynamics {
     const airborne = !s.grounded && s.airtimeSec > 0.05;
     const descending = airborne && s.vy < -1;
     /** 0..1 the snow is coming: legs reach for it just before touchdown. */
-    const spotting = descending ? 1 - smooth(s.heightAboveGround, 0.4, 1.8) : 0;
+    const spotting = descending ? 1 - smoothstep01(s.heightAboveGround, 0.4, 1.8) : 0;
     const instability = clamp01(
       s.skid * 0.8 * speedK +
         s.roughness * speedK * 0.7 +

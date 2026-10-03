@@ -15,9 +15,11 @@ function recorder(): DayLightTarget & { lights: number[]; bakes: number[] } {
   return {
     lights,
     bakes,
-    setTimeOfDay(tod, environment) {
+    setTimeOfDay(tod) {
       lights.push(tod.sunDir.y);
-      if (environment) bakes.push(environment.sunDir.y);
+    },
+    bakeEnvironment(tod) {
+      bakes.push(tod.sunDir.y);
     },
   };
 }
@@ -105,6 +107,38 @@ describe('DayLight', () => {
     for (let i = 0; i < 600; i++) light.update(DT, 1 / 6, null, 2 / 6);
     expect(target.lights[target.lights.length - 1]).toBeCloseTo(sunY(1 / 6), 6);
     expect(target.bakes).toEqual([sunY(0), sunY(1 / 6)]);
+  });
+
+  it('pin applies the look at once and holds the schedule', () => {
+    const target = recorder();
+    const light = new DayLight(target, 0.5);
+    const golden = timeOfDayById('golden');
+    light.pin(golden);
+    // The pinned preset is on screen and its environment baked, in one step.
+    expect(target.lights[target.lights.length - 1]).toBe(golden.sunDir.y);
+    expect(target.bakes).toEqual([sunY(0.5), golden.sunDir.y]);
+    // The day's clock may run on: nothing else is applied while pinned.
+    const applied = target.lights.length;
+    for (let i = 0; i < 600; i++) light.update(DT, 0.99, null, 2 / 3);
+    expect(target.lights).toHaveLength(applied);
+    expect(target.bakes).toHaveLength(2);
+  });
+
+  it('after a pin, a ride eases from the pinned look, not a stale hour', () => {
+    const target = recorder();
+    const light = new DayLight(target, 0.5);
+    light.pin(timeOfDayById('golden'));
+    // The ride's first applied frame still reads (almost) golden — the pin
+    // re-anchored `shown`; the stale 0.5 hour would show as the day look.
+    light.update(DT, 0.5, 0.02, 1 / 6);
+    const eased = target.lights[target.lights.length - 1]!;
+    expect(eased).toBeCloseTo(sunY(1), 2);
+    expect(Math.abs(eased - sunY(0.5))).toBeGreaterThan(0.05);
+    // The ride still lands on its hour, baked once mid-ride.
+    for (let p = 0.04; p <= 1; p += 0.02) light.update(DT, 0.5, Math.min(1, p), 1 / 6);
+    light.update(DT, 1 / 6, 1, 1 / 6);
+    expect(target.lights[target.lights.length - 1]).toBeCloseTo(sunY(1 / 6), 6);
+    expect(target.bakes).toEqual([sunY(0.5), timeOfDayById('golden').sunDir.y, sunY(1 / 6)]);
   });
 });
 

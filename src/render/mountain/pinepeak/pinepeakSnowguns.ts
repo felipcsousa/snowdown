@@ -212,7 +212,11 @@ export function buildSnowguns(
       },
     };
   });
-  const residency = new SceneryResidency(group, chunks, 300, 5, 1);
+  const residency = new SceneryResidency(group, chunks, {
+    rangeM: 300,
+    graceSec: 5,
+    buildsPerUpdate: 1,
+  });
   return {
     group,
     update(camera: THREE.Camera) {

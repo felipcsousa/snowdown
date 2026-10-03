@@ -90,10 +90,6 @@ export function desiredDirection(input: InputSnapshot): Vec3 | null {
   return { x: x / len, y: 0, z: z / len };
 }
 
-export function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
-}
-
 /** Clamps to [−1, 1], normalizing −0 to 0. */
 export function clampAxis(v: number): number {
   const c = v < -1 ? -1 : v > 1 ? 1 : v;

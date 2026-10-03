@@ -1,4 +1,4 @@
-import type { PisteInfo, ToastTone } from './GameSession';
+import type { ToastTone } from './GameSession';
 import {
   POWDER_MIN_SPEED_MS,
   eventFor,
@@ -7,7 +7,8 @@ import {
   runWinsEvent,
   type DayEvent,
 } from './DayEvent';
-import type { Jacket, RunFacts } from './Notebook';
+import type { Jacket } from './Wardrobe';
+import type { PisteInfo, RunFacts } from './runFacts';
 import type { RecordRunContext } from './DayEvent';
 import { CHAIRS_PER_DAY, type ChairUse, type DayPhase } from './VacationClock';
 import { WEATHER_INFO, weatherFor } from './Weather';
@@ -19,7 +20,8 @@ import { WEATHER_INFO, weatherFor } from './Weather';
  * controller feeds it the day, the chairs used and the ride's facts each
  * frame, and wires the plain news it returns to the session's toast queue.
  * The event is drawn once per day (seed + day), so reloading never rerolls
- * it; a new day resets the powder count.
+ * it; the powder ridden so far today comes from the profile, so a reload
+ * resumes it, and a new day starts it over.
  */
 
 /** A plain piece of game news: exactly what GameSession.toast takes. */
@@ -48,6 +50,11 @@ export interface VacationDayDeps {
   eventWonOn(day: number): boolean;
   /** Records the day's event as won; returns the jackets it unlocked. */
   winEvent(day: number): readonly Jacket[];
+  /**
+   * Powder seconds already saved for `day` (the profile keeps them at the
+   * save checkpoints), so a reload resumes the event; 0 for another day.
+   */
+  powderProgress(day: number): number;
 }
 
 export class VacationDay {
@@ -67,7 +74,10 @@ export class VacationDay {
   event(day: number): DayEvent | null {
     if (this.drawnDay !== day) {
       this.drawnDay = day;
-      this.powder = 0;
+      // The powder already ridden today comes from the profile (a reload
+      // resumes it); a genuinely new day reads no saved seconds and starts
+      // from zero.
+      this.powder = this.deps.powderProgress(day);
       this.drawn = eventFor(this.deps.seed, day, weatherFor(this.deps.seed, day), this.deps.pistes);
     }
     return this.drawn;
@@ -95,11 +105,7 @@ export class VacationDay {
   }
 
   /** A finished run: does it win today's event? Returns the win news. */
-  noteRunFinished(
-    facts: RunFacts & RecordRunContext,
-    day: number,
-    chairs: number,
-  ): DayNews[] {
+  noteRunFinished(facts: RunFacts & RecordRunContext, day: number, chairs: number): DayNews[] {
     const event = this.openEvent(day, chairs);
     // Powder is won by riding, never by a run.
     if (!event || event.kind === 'powder') return [];

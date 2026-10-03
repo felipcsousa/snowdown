@@ -86,3 +86,44 @@ export function forestDissolve(mesh: THREE.InstancedMesh) {
     },
   };
 }
+
+/** One mesh's place in a tile's dissolve: which LOD band draws it, and whether
+ *  it is the near band's decimated twin. */
+export interface BandSlot {
+  band: number;
+  lite?: boolean;
+}
+
+/** Complementary screen-door interval [lower, upper) — forestDissolve.set()'s
+ *  weight and lower, derived. */
+export interface BandInterval {
+  lower: number;
+  upper: number;
+}
+
+/**
+ * Packs a tile's three band weights into one screen-door interval per mesh,
+ * cumulative in band order: the full conifer and (once built) its decimated
+ * twin split the near band's share between them, then the mid and far weights
+ * follow on — so the intervals tile [0, 1) with no hole and no overlap, and a
+ * mesh dissolving out hands its exact slice to the next one dissolving in.
+ * (This used to be hand-rolled arithmetic at every fade in pinepeakForest.)
+ */
+export class BandMixer {
+  intervals(slots: readonly BandSlot[], weights: readonly number[], liteK = 0): BandInterval[] {
+    const near = weights[0]!;
+    const mid = weights[1]!;
+    const far = weights[2]!;
+    const hasLite = slots.some((slot) => slot.lite);
+    // The near weight splits between the twin — its `liteK` share, taken off
+    // the END of the near band's interval — and the full conifer.
+    const full = hasLite ? near * (1 - liteK) : near;
+    return slots.map((slot) => {
+      if (slot.band === 0) {
+        return slot.lite ? { lower: full, upper: near } : { lower: 0, upper: full };
+      }
+      const lower = slot.band === 1 ? near : near + mid;
+      return { lower, upper: lower + (slot.band === 1 ? mid : far) };
+    });
+  }
+}

@@ -43,6 +43,9 @@ export const SUMMIT_LAUNCH_POINTS: XZ[] = [
   { x: -21.8, z: 822.2 },
 ];
 export const VILLAGE: XZ & { radius: number } = { x: 30, z: -950, radius: 185 };
+/** Z of the finish arch on the village chute — the one anchor the arch, the
+ *  corral, the beacon avenue and the crowd routes all line up on. */
+export const VILLAGE_ARCH_Z = VILLAGE.z + VILLAGE.radius * 0.72;
 export const LAKE: XZ & { rx: number; rz: number } = { x: -1010, z: -720, rx: 225, rz: 160 };
 
 export type AnchorId =
@@ -86,6 +89,12 @@ export interface PisteLayout {
    * tucked, 1.5× cruise) − 3%.
    */
   medals: [number, number, number];
+  /**
+   * Trick points in one run for the style stamp (blank = no style stamp on
+   * this piste): the park line asks for a real session, the others for one
+   * good jump.
+   */
+  styleTarget?: number;
 }
 
 export const PISTES: PisteLayout[] = [
@@ -190,6 +199,7 @@ export const PISTES: PisteLayout[] = [
     from: 'ridge-base',
     to: 'village',
     medals: [54, 67, 83],
+    styleTarget: 3000,
     points: [
       px(1118, 568),
       px(1102, 612),

@@ -198,18 +198,7 @@ export function extractAmbientProps(root: THREE.Object3D): AmbientPropTemplates 
   for (const kind of AMBIENT_KINDS) {
     const name = `AMB_${kind.toUpperCase()}`;
     if (!root.getObjectByName(name)) continue;
-    const geometry = vertexColorGeometry(root, name);
-    const color = geometry.getAttribute('color');
-    if (color && color.itemSize !== 3) {
-      const rgb = new Float32Array(color.count * 3);
-      for (let i = 0; i < color.count; i++) {
-        rgb[i * 3] = color.getX(i);
-        rgb[i * 3 + 1] = color.getY(i);
-        rgb[i * 3 + 2] = color.getZ(i);
-      }
-      geometry.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
-    }
-    out[kind] = geometry;
+    out[kind] = rgbColours(vertexColorGeometry(root, name));
   }
   return out;
 }
