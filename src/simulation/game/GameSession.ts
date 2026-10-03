@@ -3,7 +3,7 @@ import type { TrickLanding } from '../systems/TrickSystem';
 import type { PlayerState } from '../state/PlayerState';
 import type { Vec3 } from '../state/Vec3';
 import { formatSec } from '../format';
-import { medalFor, type Medal, type PisteInfo, type RecordStore } from './runFacts';
+import { byStartRegion, medalFor, type Medal, type PisteInfo, type RecordStore } from './runFacts';
 import type { NotebookRunOutcome } from './Notebook';
 
 /**
@@ -317,7 +317,7 @@ export class GameSession {
   }
 
   pisteByStart(startRegionId: string): PisteInfo | null {
-    return this.pistes.find((p) => p.startRegionId === startRegionId) ?? null;
+    return byStartRegion(this.pistes, startRegionId);
   }
 
   private collect(position: Vec3): void {

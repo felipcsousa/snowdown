@@ -484,7 +484,7 @@ export class GameController {
       this.session.results[this.session.results.length - 1]?.piste ??
       null;
     if (!piste) return null;
-    // The retry-spawn convention is the mountain's own, surfaced by the bundle.
+    // The retry-spawn convention is the catalog's, surfaced by the bundle.
     const spawnId = this.content?.retrySpawnId(piste.id);
     const spawn = spawnId ? this.definition.spawnPoints.find((s) => s.id === spawnId) : undefined;
     return spawn ? { name: piste.name, spawn } : null;
@@ -497,7 +497,8 @@ export class GameController {
       pistes: (this.content?.pistes ?? []).map((piste) => ({
         id: piste.id,
         name: piste.name,
-        badge: this.definition.pistes.find((p) => p.id === piste.id)?.difficulty ?? 'blue',
+        // The content rows are the resolved catalog: the grade rides along.
+        badge: piste.difficulty,
       })),
       lessonIds: (this.content?.instructors ?? []).map((spot) => spot.lessonId),
       today: this.todayView(),
@@ -618,7 +619,9 @@ export class GameController {
     return buildTrailMapLegend({
       pistes: (content?.pistes ?? []).map((info) => ({
         info,
-        badge: this.definition.pistes.find((p) => p.id === info.id)?.difficulty ?? 'blue',
+        // Resolved catalog rows carry the grade; only region geometry (the
+        // gate position) still comes from the definition.
+        badge: info.difficulty,
         stats: content?.pisteStats[info.id],
         start: this.definition.regions.find((region) => region.id === info.startRegionId)?.position,
         stamps: this.notebook.pisteStamps(info.id),

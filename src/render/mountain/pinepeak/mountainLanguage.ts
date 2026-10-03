@@ -2,11 +2,8 @@ import type { PinePeakMountain } from '../../../simulation/mountain/pinepeak/pin
 import type { PisteProfile } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { pisteFrameAt } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { jumpTailM, shoulderRun } from '../../../simulation/mountain/pinepeak/pinepeakFeatures';
-import {
-  PISTES,
-  VILLAGE,
-  VILLAGE_ARCH_Z,
-} from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import { VILLAGE, VILLAGE_ARCH_Z } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import { PISTE_CATALOG } from '../../../simulation/mountain/pinepeak/pisteCatalog';
 import { liftEndpoints } from './pinepeakNodes';
 import type {
   KickerDefinition,
@@ -259,11 +256,10 @@ export function placeMountainLanguage(mountain: PinePeakMountain): PropPlacement
   }
 
   // --- piste starts, trail markers ----------------------------------------
-  PISTES.forEach((layout, index) => {
+  PISTE_CATALOG.forEach((layout, index) => {
     const profile = profiles.get(layout.id);
-    const piste = definition.pistes.find((p) => p.id === layout.id);
-    if (!profile || !piste) return;
-    const region = definition.regions.find((r) => r.id === piste.startRegionId);
+    if (!profile) return;
+    const region = definition.regions.find((r) => r.id === layout.startRegionId);
     const samples = profile.samples;
     const first = samples[0]!;
     const last = samples[samples.length - 1]!;

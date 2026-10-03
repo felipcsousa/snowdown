@@ -10,17 +10,8 @@ import { isTouchDevice } from '../render/quality';
 import { RapierPhysicsAdapter } from '../physics/RapierPhysicsAdapter';
 import { Renderer } from '../render/Renderer';
 import { RideAudio } from '../audio/RideAudio';
-import type { Vec3 } from '../simulation/state/Vec3';
-import { travelAlong } from '../simulation/physics/snowboardMath';
-import {
-  EdgeChangeDetector,
-  crowdProximity,
-  detectPop,
-  iceField,
-  nearestTowerDistance,
-  surfaceMix,
-  type CrowdSpot,
-} from '../audio/rideAudioMix';
+import { iceField } from '../audio/rideAudioMix';
+import { RideDirector } from '../audio/rideDirector';
 import { nextTimeOfDay, timeOfDayPinned } from '../render/timeOfDay';
 import { DayLight } from '../render/DayLight';
 import { weatherLook } from '../render/weatherLook';
@@ -245,10 +236,12 @@ export class GameApp {
     this.audio.cue('start');
   }
 
-  private readonly edgeChanges = new EdgeChangeDetector();
-  /** Base areas the crowd murmur comes from (lift boarding, run finishes). */
-  private crowdSpots: CrowdSpot[] = [];
-  private liftPaths = new Map<string, Vec3[]>();
+  /**
+   * The per-frame soundscape decision (see src/audio/rideDirector.ts): world
+   * facts + event edges + the continuous mix. Null until the mountain
+   * definition is in (start); every use is guarded.
+   */
+  private rideDirector: RideDirector | null = null;
   private firstFrameMarked = false;
   private speedLines: SpeedLines | null = null;
   private input: InputManager | null = null;
@@ -422,10 +415,17 @@ export class GameApp {
     const definition = bundle.definition;
 
     this.boardingZones = resolveBoardingZones(definition);
-    this.crowdSpots = definition.regions
-      .filter((r) => r.kind !== 'run-start')
-      .map((r) => ({ x: r.position.x, z: r.position.z, radius: r.radius }));
-    this.liftPaths = new Map(definition.lifts.map((lift) => [lift.id, lift.path]));
+    this.rideDirector = new RideDirector({
+      audio: this.audio,
+      world: {
+        // Base areas the crowd murmur comes from (lift boarding, run finishes).
+        crowdSpots: definition.regions
+          .filter((r) => r.kind !== 'run-start')
+          .map((r) => ({ x: r.position.x, z: r.position.z, radius: r.radius })),
+        liftPaths: new Map(definition.lifts.map((lift) => [lift.id, lift.path])),
+        iceField,
+      },
+    });
     this.game = new GameController({
       container: this.container,
       renderer: this.renderer,
@@ -578,6 +578,9 @@ export class GameApp {
     this.speedLines = null;
     this.renderer?.dispose();
     this.renderer = null;
+    // The director holds only world facts + the shared audio — rebuilt by the
+    // next start(); dropping it keeps a failed beginRun from leaving one behind.
+    this.rideDirector = null;
     this.physics?.dispose();
     this.physics = null;
     this.simulation = null;
@@ -747,7 +750,27 @@ export class GameApp {
       this.audio.landing((impact.verticalSpeedMs - 3) / 9, player.landingGrade === 'sketchy');
       rumble(Math.min(1, impact.verticalSpeedMs / 10), 120);
     }
-    this.updateAudio(frameDeltaSec);
+    // The director owns the ride soundscape decision (event edges + the
+    // continuous mix); the app keeps only the devices: the crowd's visual
+    // reaction beside each cheer, and the gamepad rumble for a fall.
+    const fallImpact = this.rideDirector?.frame(
+      this.simulation.previousState.player,
+      player,
+      {
+        status: this.simulation.state.transport.status,
+        prevStatus: this.simulation.previousState.transport.status,
+        liftId: this.simulation.state.transport.liftId,
+      },
+      frameDeltaSec,
+      {
+        input,
+        offPiste: this.simulation.state.piste.offPiste,
+        foliage: this.renderer.drainFoliageTouches(),
+        trickLandings: this.simulation.trickLandings,
+        onCrowdCheer: (size) => this.renderer?.cheerCrowd(size),
+      },
+    );
+    if (fallImpact != null) rumble(fallImpact, FALL_RUMBLE_MS);
     this.speedLines?.update(
       this.debugControls.feedback.speedLines && !this.preferences.value.reducedMotion,
       speedKmh,
@@ -774,85 +797,6 @@ export class GameApp {
       frameDeltaSec,
     );
   };
-
-  /**
-   * Ride soundscape for the frame: the continuous mix from the simulation
-   * (edge, skid, surface, speed, posture, place) plus the discrete moments —
-   * fall, pop, edge change, skate push, lift pick-up/drop-off, a crowd cheer
-   * for a clean trick landed near people.
-   */
-  private updateAudio(frameDeltaSec: number): void {
-    const sim = this.simulation;
-    if (!sim) return;
-    const state = sim.state;
-    const prev = sim.previousState;
-    const player = state.player;
-    if (player.condition === 'FALLEN' && prev.player.condition !== 'FALLEN') {
-      this.audio.fall();
-      rumble(1, 260);
-    }
-    if (detectPop(prev.player, player)) this.audio.pop();
-    for (const touch of this.renderer?.drainFoliageTouches() ?? [])
-      this.audio.foliage(touch.strength);
-    const edgeChange = this.edgeChanges.update(player);
-    if (edgeChange > 0) this.audio.edgeChange(edgeChange);
-    if (sim.input.skatePressed) this.audio.crunch();
-    if (player.jibSec > 0 && prev.player.jibSec === 0) this.audio.jibOn();
-    const onLift = state.transport.status === 'ON_LIFT';
-    if (onLift !== (prev.transport.status === 'ON_LIFT')) this.audio.liftClunk();
-
-    const crowd = crowdProximity(player.position.x, player.position.z, this.crowdSpots);
-    // Landings drained by the game layer after this: peek, don't consume.
-    for (const landing of sim.trickLandings) {
-      if (!landing.clean || landing.grade === 'sketchy') continue;
-      const size = Math.min(
-        1,
-        0.25 +
-          landing.spinDeg / 720 +
-          Math.abs(landing.flipDeg) / 360 +
-          landing.grabSec * 0.4 +
-          landing.slideSec * 0.3 +
-          (landing.perfect ? 0.2 : 0) +
-          landing.amplitudeM * 0.05,
-      );
-      this.audio.cheer(size * crowd);
-      this.renderer?.cheerCrowd(size);
-    }
-
-    const along = travelAlong(player.velocity, player.boardForward);
-    const liftPath = state.transport.liftId
-      ? this.liftPaths.get(state.transport.liftId)
-      : undefined;
-    this.audio.update(
-      {
-        riding:
-          state.transport.status === 'RIDING' && player.condition === 'RIDING' && !player.onFoot,
-        grounded: player.grounded,
-        onLift,
-        onFoot: player.onFoot,
-        speedMs: Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z),
-        edgeAngleDeg: player.board.edgeAngleDeg,
-        edgePressure: player.board.edgePressure,
-        skidRatio: player.board.skidRatio,
-        brake: sim.input.brake,
-        tuck: sim.input.tuck,
-        roughness: player.surfaceRoughness,
-        travelSign: along < -0.2 ? -1 : 1,
-        surface: surfaceMix(
-          state.piste.offPiste,
-          player.slopeAngleDeg,
-          iceField(player.position.x, player.position.z),
-        ),
-        crowd,
-        onJib: player.jibSec > 0,
-        jibWobble: Math.abs(player.jibBalance),
-      },
-      frameDeltaSec,
-      onLift && liftPath
-        ? nearestTowerDistance(player.position.x, player.position.z, liftPath)
-        : Infinity,
-    );
-  }
 
   /** Boarding zones of all lifts, resolved once at start (HUD prompt). */
   private boardingZones: RegionDefinition[] = [];
@@ -901,6 +845,10 @@ export class GameApp {
     };
   }
 }
+
+/** A fall rumbles at full strength (the director reports the impact); the
+ *  device-side half — how long — lives with the device call. */
+const FALL_RUMBLE_MS = 260;
 
 /** Gamepad haptics (Chromium `vibrationActuator`); silently absent elsewhere. */
 function rumble(strength01: number, durationMs: number): void {

@@ -65,11 +65,6 @@ export interface WorldFocus extends FoliageRider {
 /** The rider's own place on a chair: one end of it (m off its middle, toward
  *  the chair's right), so whoever boards with them takes the other end. */
 export const PLAYER_SEAT_SIDE_M = 0.52;
-/** Boarding: the rider skates to the loading line, then sits as the chair
- *  comes in; getting off they stay seated for the first of the slide. */
-const BOARD_SIT_FROM = 0.84;
-const BOARD_SKATE_UNTIL = 0.6;
-const UNLOAD_SEATED_UNTIL = 0.15;
 /** Contact-shadow ground probe: straight down, this far (m). */
 const GROUND_PROBE_DOWN: Vec3 = { x: 0, y: -1, z: 0 };
 const GROUND_PROBE_MAX_M = 40;
@@ -301,12 +296,11 @@ export class Renderer {
 
     const player = current.player;
     // On the chair the board frame is stale (no snowboard physics): pose the
-    // rider from the chair heading and sit them down.
+    // rider from the chair heading and sit them down. The sim publishes what
+    // the transport phase means (phaseKind) — seated on the chair, skating in,
+    // standing off it — so no rendering-side thresholds to keep in step.
     const transport = current.transport;
-    const seated =
-      transport.status === 'ON_LIFT' ||
-      (transport.status === 'LIFT_BOARDING' && transport.phase > BOARD_SIT_FROM) ||
-      (transport.status === 'DISEMBARKING' && transport.phase < UNLOAD_SEATED_UNTIL);
+    const seated = transport.status === 'ON_LIFT' || transport.phaseKind === 'seated';
     if (seated) {
       const yaw = player.yaw;
       this.seatForward.x = Math.sin(yaw);
@@ -320,10 +314,7 @@ export class Renderer {
     this.seatAt.y = this.interpolated.y;
     this.seatAt.z = this.interpolated.z + this.seatRight.z * side;
     // Two pushes with the back foot on the way to the loading line.
-    const boardingSkate =
-      transport.status === 'LIFT_BOARDING' && transport.phase < BOARD_SKATE_UNTIL
-        ? 1 - (((transport.phase / BOARD_SKATE_UNTIL) * 2) % 1)
-        : 0;
+    const boardingSkate = transport.phaseKind === 'skate-in' ? 1 - ((transport.phaseT * 2) % 1) : 0;
     this.avatar.setPose(
       side > 0 ? this.seatAt : this.interpolated,
       seated ? this.seatRight : player.boardLateral,

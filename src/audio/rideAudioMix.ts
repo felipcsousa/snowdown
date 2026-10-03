@@ -54,6 +54,17 @@ export interface RideAudioInput {
   jibWobble?: number;
 }
 
+/**
+ * The board actually speaking to the surface: strapped in and up, in contact
+ * with the snow — and not sliding a jib box, which mutes the snow layers in
+ * favour of the grind. ONE gate for both halves of the soundscape (this
+ * mix's `board` and MaterialAudio's level) so they can never disagree about
+ * when the board talks.
+ */
+export function boardOnSnow(s: Pick<RideAudioInput, 'riding' | 'grounded' | 'onJib'>): boolean {
+  return s.riding && s.grounded && !s.onJib;
+}
+
 export interface RideAudioMix {
   carveGain: number;
   carveHz: number;
@@ -165,7 +176,7 @@ export function nearestTowerDistance(x: number, z: number, path: readonly Vec3[]
 
 export function rideAudioMix(s: Readonly<RideAudioInput>): RideAudioMix {
   const v = Math.max(0, s.speedMs);
-  const board = s.riding && s.grounded && !s.onJib ? 1 : 0;
+  const board = boardOnSnow(s) ? 1 : 0;
   const { powder, ice } = s.surface;
   const packed = clamp01(1 - powder - ice);
   const edge = clamp01(Math.abs(s.edgeAngleDeg) / 45);

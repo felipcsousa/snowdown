@@ -17,7 +17,11 @@ import {
   type SlideSample,
 } from './slidePath';
 import { arcToPhase, detachSpeedFactor, phaseToArc, type DetachProfile } from './detachProfile';
-import { createTransportState, type TransportState } from '../state/TransportState';
+import {
+  applyTransportPhase,
+  createTransportState,
+  type TransportState,
+} from '../state/TransportState';
 import { DOWN, FIXED_DT } from '../config';
 import type { PlayerState } from '../state/PlayerState';
 import type { Vec3 } from '../state/Vec3';
@@ -72,12 +76,15 @@ const UNLOAD_MAX_TICKS = 160;
 /** A way out through a chute is longer than a straight slide: its cap. */
 const UNLOAD_VIA_MAX_TICKS = 300;
 /** Standing up from the chair takes this long whatever the way out (ticks),
- *  and is this share of the transport phase (the renderer's seated window). */
+ *  and shapes this share of the transport phase: the rider stays seated
+ *  exactly while that stand-up window runs — the sim publishes the window
+ *  itself as phaseKind 'seated' (UNLOAD_SEATED_UNTIL, see TransportState). */
 const UNLOAD_STAND_TICKS = 8;
 const UNLOAD_STAND_PHASE = 0.15;
 /** Pace of the way in (m/s), its longest hold (ticks), and the last step
  *  onto the chair: this long whatever the way in (ticks), this share of the
- *  transport phase (the renderer's skate → sit windows). */
+ *  transport phase — the sim publishes the skate → step → sit windows as
+ *  phaseKind (see TransportState). */
 const BOARD_PACE_MS = 3.2;
 const BOARDING_MAX_TICKS = 420;
 const BOARD_STEP_TICKS = 29;
@@ -302,16 +309,18 @@ export class LiftSystem {
         const lift = this.activeLift();
         if (!lift) break;
         lift.boardingTicksLeft -= 1;
-        this.transport.phase = tailPhase(
-          lift.boardingTicks - Math.max(0, lift.boardingTicksLeft),
-          lift.boardingTicks,
-          BOARD_STEP_TICKS,
-          BOARD_STEP_PHASE,
+        this.setPhase(
+          tailPhase(
+            lift.boardingTicks - Math.max(0, lift.boardingTicksLeft),
+            lift.boardingTicks,
+            BOARD_STEP_TICKS,
+            BOARD_STEP_PHASE,
+          ),
         );
         this.walkToLoadingPoint(lift, player);
         if (lift.boardingTicksLeft <= 0) {
           this.transport.status = 'ON_LIFT';
-          this.transport.phase = 0;
+          this.setPhase(0);
           this.attachToChair(lift);
           this.seatPlayer(lift, player);
         }
@@ -340,7 +349,7 @@ export class LiftSystem {
           this.transport.status = 'RIDING';
           this.transport.liftId = null;
           this.transport.rideProgress = null;
-          this.transport.phase = 0;
+          this.setPhase(0);
         }
         break;
       }
@@ -389,6 +398,16 @@ export class LiftSystem {
   /** Lift of the ride in progress (liftId is set by beginBoarding). */
   private activeLift(): LiftRuntime | undefined {
     return this.transport.liftId ? this.lifts.get(this.transport.liftId) : undefined;
+  }
+
+  /**
+   * Advances the transport phase gauge and publishes its meaning (phaseKind,
+   * phaseT) with it — the one way phase moves, so the kind and the
+   * within-window progress can never drift from the number.
+   */
+  private setPhase(phase: number): void {
+    this.transport.phase = phase;
+    applyTransportPhase(this.transport);
   }
 
   /** Every cable runs every tick; the rider's lift follows the dev speed
@@ -450,7 +469,7 @@ export class LiftSystem {
     lift.rideStartTick = tick;
     lift.playerChair = -1;
     this.transport.chair = -1;
-    this.transport.phase = 0;
+    this.setPhase(0); // skate-in: the way to the loading line starts now
     lift.boardFrom.x = player.position.x;
     lift.boardFrom.y = player.position.y;
     lift.boardFrom.z = player.position.z;
@@ -561,8 +580,8 @@ export class LiftSystem {
     this.chooseExit(lift, player, steer);
     lift.playerChair = -1;
     this.transport.chair = -1;
-    this.transport.phase = 0;
     this.transport.status = 'DISEMBARKING';
+    this.setPhase(0); // seated: the stand-up window opens the slide
     this.completedRides.push({
       liftId: lift.spec.id,
       rideTicks: Math.max(0, tick - lift.rideStartTick),
@@ -677,11 +696,13 @@ export class LiftSystem {
     player.position.y = y;
     player.position.z = z;
     this.faceBoard(player);
-    this.transport.phase = headPhase(
-      lift.unloadTicks - Math.max(0, lift.unloadTicksLeft),
-      lift.unloadTicks,
-      UNLOAD_STAND_TICKS,
-      UNLOAD_STAND_PHASE,
+    this.setPhase(
+      headPhase(
+        lift.unloadTicks - Math.max(0, lift.unloadTicksLeft),
+        lift.unloadTicks,
+        UNLOAD_STAND_TICKS,
+        UNLOAD_STAND_PHASE,
+      ),
     );
     this.physics.setTranslation(this.playerHandle, player.position);
     this.physics.setLinvel(this.playerHandle, player.velocity);

@@ -1,10 +1,13 @@
-/**
- * What a finished run is and how it is judged: the facts a run reports, the
+/** What a finished run is and how it is judged: the facts a run reports, the
  * clean-line rule, the per-piste style target, the medal ladder and the
  * record store — plus the stamp vocabulary (kinds, ids, labels) the run
  * stamps are named with. Pure leaf shared by the session, the notebook and
  * the day's events; owned here (not in GameSession, not in Notebook) so the
  * game layer stays acyclic and the rules exist exactly once.
+ *
+ * PisteInfo is the game-layer projection of a mountain's resolved piste row
+ * (pinepeak's pisteCatalog ResolvedPiste): id, name, startRegionId, medals
+ * and the style target — never the geometry. Every catalog row satisfies it.
  */
 
 export type Medal = 'gold' | 'silver' | 'bronze' | null;
@@ -17,6 +20,16 @@ export interface PisteInfo {
   medals: readonly [number, number, number];
   /** Trick points in one run for the notebook's style stamp. */
   styleTarget?: number;
+}
+
+/** The piste a start region opens (null: it starts none) — the reverse
+ *  lookup of PisteInfo.startRegionId, defined once for the game layer. The
+ *  mountain's catalog carries its own over the resolved rows. */
+export function byStartRegion(
+  pistes: readonly PisteInfo[],
+  startRegionId: string,
+): PisteInfo | null {
+  return pistes.find((piste) => piste.startRegionId === startRegionId) ?? null;
 }
 
 export function medalFor(timeSec: number, targets: readonly [number, number, number]): Medal {

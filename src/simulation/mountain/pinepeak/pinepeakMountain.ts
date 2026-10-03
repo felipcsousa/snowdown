@@ -21,7 +21,6 @@ import { bakePinePeakTerrain, type PinePeakTerrain, type PisteProfile } from './
 import {
   ANCHORS,
   LIFTS,
-  PISTES,
   VILLAGE,
   SUMMIT_LAUNCH_POINTS,
   liftPriorityLane,
@@ -31,6 +30,10 @@ import {
   type LiftLayout,
   type XZ,
 } from './pinepeakLayout';
+import { byId, PISTE_CATALOG } from './pisteCatalog';
+
+// Compat re-export: the retry identity is minted in pisteCatalog now.
+export { retrySpawnId } from './pisteCatalog';
 import {
   placeKickers,
   placeJibs,
@@ -60,11 +63,6 @@ export const PINEPEAK_IDS = {
   finishPineBase: 'finish-pine-base',
   finishRidgeBase: 'finish-ridge-base',
 } as const;
-
-/** Spawn a rider is put back on to try a piste again. */
-export function retrySpawnId(pisteId: string): string {
-  return `retry-${pisteId}`;
-}
 
 /** Chair hanger geometry offset: seat just below the rider's hips. */
 export const CHAIR_SEAT_OFFSET_Y = -0.45;
@@ -109,7 +107,7 @@ function exitChoices(
   const choices = layout.exit.choices;
   if (!choices) return undefined;
   const choice = (c: LiftExitChoiceLayout | undefined) => {
-    const name = PISTES.find((p) => p.id === c?.pisteId)?.name;
+    const name = byId(c?.pisteId ?? '')?.name;
     if (!c || !name) return undefined;
     return {
       position: { x: c.release.x, y: heightAt(c.release.x, c.release.z) + 1.1, z: c.release.z },
@@ -206,9 +204,9 @@ export function buildPinePeakMountain(
     // the pad's falloff well outside radius + 14 (Ridge Run: 58 m out), and
     // a rider who crashed there was left short of the line on a flat.
     let radius = a.radius + 14;
-    for (const layout of PISTES) {
-      if (layout.to !== anchorId) continue;
-      const profile = terrain.pisteProfiles.find((p) => p.id === layout.id);
+    for (const piste of PISTE_CATALOG) {
+      if (piste.to !== anchorId) continue;
+      const profile = terrain.pisteProfiles.find((p) => p.id === piste.id);
       const end = profile?.samples[profile.samples.length - 1];
       if (end) radius = Math.max(radius, Math.hypot(end.x - a.x, end.z - a.z) + 6);
     }
@@ -229,23 +227,23 @@ export function buildPinePeakMountain(
   };
 
   // --- pistes + start gates ---
-  for (const layout of PISTES) {
-    const profile = profiles.get(layout.id)!;
+  for (const piste of PISTE_CATALOG) {
+    const profile = profiles.get(piste.id)!;
     // Start gate ~70 m in (clear of plazas/boarding pads that share the top).
-    const gate = sampleAt(profile, layout.from === 'summit' ? 60 : 75);
-    const startId = `start-${layout.id}`;
+    const gate = sampleAt(profile, piste.from === 'summit' ? 60 : 75);
+    const startId = piste.startRegionId;
     regions.push({
       id: startId,
       kind: 'run-start',
       position: { x: gate.x, y: gate.y, z: gate.z },
       radius: profile.halfWidth + 6,
-      finishRegionIds: finishesFor[layout.id]!,
+      finishRegionIds: finishesFor[piste.id]!,
     });
     // "Back to the start": just uphill of the gate, so the run still opens
     // by crossing it (a retry never starts the timer from a standstill).
     const retryAt = sampleAt(profile, Math.max(4, gate.s - (profile.halfWidth + 6) - 8));
     spawnPoints.push({
-      id: retrySpawnId(layout.id),
+      id: piste.retrySpawnId,
       position: { x: retryAt.x, y: heightAt(retryAt.x, retryAt.z) + 1.2, z: retryAt.z },
       yawDeg: yawToward(retryAt, gate),
     });
@@ -257,11 +255,11 @@ export function buildPinePeakMountain(
     const last = profile.samples[profile.samples.length - 1]!;
     centerline.push({ x: last.x, y: heightAt(last.x, last.z), z: last.z });
     pistes.push({
-      id: layout.id,
-      name: layout.name,
-      difficulty: layout.difficulty,
+      id: piste.id,
+      name: piste.name,
+      difficulty: piste.difficulty,
       centerline,
-      width: layout.width,
+      width: piste.width,
       startRegionId: startId,
     });
     // Trail sign beside the top of each piste.
@@ -275,8 +273,8 @@ export function buildPinePeakMountain(
     signs.push({
       position: { x: sx, y: heightAt(sx, sz), z: sz },
       yawDeg: yawToward(first, next) + 180,
-      label: layout.name,
-      difficulty: layout.difficulty,
+      label: piste.name,
+      difficulty: piste.difficulty,
     });
   }
 
