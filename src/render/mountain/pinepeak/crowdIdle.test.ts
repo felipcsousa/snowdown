@@ -4,6 +4,7 @@ import {
   LOOK_MAX_YAW,
   attention,
   cheers,
+  idlesOf,
   inSight,
   lookYaw,
   nextIdle,
@@ -26,8 +27,19 @@ describe('crowd idles', () => {
       for (const clip of seen[role]) expect(IDLE_CLIPS).toContain(clip);
   });
 
+  it('the staff play what nobody else does', () => {
+    const teach = new Set<string>();
+    for (let i = 0; i < 200; i++) teach.add(nextIdle('teach', null, i / 200, 0.5).clip);
+    expect([...teach].sort()).toEqual(['stand', 'teach_beckon', 'teach_demo', 'teach_point']);
+    for (const role of ['fire', 'terrace', 'watch'] as const)
+      expect(idlesOf(role).some((clip) => clip.startsWith('teach_'))).toBe(false);
+    // A figure loads only its own idles — and always the stance gestures sit on.
+    expect(idlesOf('teach')).toEqual(['stand', 'teach_beckon', 'teach_demo', 'teach_point']);
+    expect(idlesOf('fire')).toContain('stand');
+  });
+
   it('always moves on to something else', () => {
-    for (const current of IDLE_CLIPS) {
+    for (const current of idlesOf('terrace')) {
       for (let i = 0; i < 50; i++)
         expect(nextIdle('terrace', current, i / 50, 0).clip).not.toBe(current);
     }

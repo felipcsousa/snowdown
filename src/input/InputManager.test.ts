@@ -6,21 +6,34 @@ import type { InputSnapshot } from '../simulation/state/InputSnapshot';
 
 class StubSource implements InputSource {
   readonly name: string;
+  /** Last dtSec the manager forwarded (the keyboard ramp keys off it). */
+  lastDtSec: number | null = null;
   constructor(public actions: RawActions) {
     this.name = `stub-${Math.random().toString(36).slice(2, 7)}`;
   }
-  sample(): RawActions {
+  sample(dtSec: number): RawActions {
+    this.lastDtSec = dtSec;
     return this.actions;
   }
 }
 
 describe('InputManager', () => {
   it('produz snapshot zerado quando nenhuma fonte está ativa', () => {
-    const manager = new InputManager([new StubSource(zeroActions())]);
+    const source = new StubSource(zeroActions());
+    const manager = new InputManager([source]);
     const snapshot = manager.sample();
     expect(snapshot.moveForward).toBe(0);
     expect(snapshot.jump).toBe(false);
     expect(snapshot.jumpPressed).toBe(false);
+  });
+
+  it('passa o dt real da amostra para a fonte (rampa independe do frame rate)', () => {
+    const source = new StubSource(zeroActions());
+    const manager = new InputManager([source]);
+    manager.sample(1 / 144);
+    expect(source.lastDtSec).toBeCloseTo(1 / 144, 9);
+    manager.sample();
+    expect(source.lastDtSec).toBeCloseTo(1 / 60, 9);
   });
 
   it('snapshot é serializável em JSON', () => {

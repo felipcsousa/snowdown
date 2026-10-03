@@ -4,17 +4,19 @@ import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
 import {
   LIFTS,
   VILLAGE,
-  liftLoadingPlan,
+  VILLAGE_ARCH_Z,
   type XZ,
 } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import type { PinePeakTerrain } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import type { LiftDefinition } from '../../../simulation/mountain/MountainDefinition';
 import { gameplayGap } from './pinepeakEnclosure';
+import { paintGeometry } from './geometryPaint';
 import {
   VILLAGE_CAFE_EAST,
   VILLAGE_CAFE_WEST,
   VILLAGE_FIRE,
   baseCafeCentre,
+  basePoint,
 } from './pinepeakNodes';
 
 /**
@@ -132,7 +134,7 @@ export function placeBeacons(
   // colours open from the arch toward the village and carry the eye (and the
   // rider) in. Each mast takes the free spot nearest its place in the line,
   // so the lines bend around the run-outs and the way to the Summit Express.
-  const archZ = VILLAGE.z + VILLAGE.radius * 0.72;
+  const archZ = VILLAGE_ARCH_Z;
   for (let k = 0; k < 6; k++) {
     for (const side of [-1, 1]) {
       // East of the arch riders peel off to the Summit Express: that line
@@ -153,11 +155,9 @@ export function placeBeacons(
 
   // Lift bases: two 12 m masts near the queue's far side, off the terrace.
   for (const lift of LIFTS) {
-    const plan = liftLoadingPlan(lift);
-    const at = (along: number, out: number): XZ => ({
-      x: plan.load.x + plan.along.x * along + plan.out.x * out,
-      z: plan.load.z + plan.along.z * along + plan.out.z * out,
-    });
+    // The base apron frame (`along` toward the line, `out` to the queue side)
+    // is pinepeakNodes' basePoint — the same one the café and the queue use.
+    const at = (along: number, out: number): XZ => basePoint(lift.id, along, out);
     const cands: XZ[] = [];
     for (let along = -40; along <= 24; along += 3) {
       for (let out = 9; out <= 40; out += 3) cands.push(at(along, out));
@@ -176,24 +176,6 @@ export function placeBeacons(
 
 const POLE = new THREE.Color(0x4a4f58);
 const KNOB = new THREE.Color(0xffc81f);
-
-function paint(
-  geo: THREE.BufferGeometry,
-  color: THREE.Color,
-  keepUv = false,
-): THREE.BufferGeometry {
-  // mergeGeometries() refuses a mix of indexed and non-indexed inputs (the
-  // indexed cylinder pole next to the non-indexed icosahedron knob): flatten
-  // everything to non-indexed, as colored() does in pinepeakVillage.ts.
-  const g = geo.index ? geo.toNonIndexed() : geo;
-  if (g !== geo) geo.dispose();
-  const n = g.getAttribute('position').count;
-  const arr = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) arr.set([color.r, color.g, color.b], i * 3);
-  g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-  if (!keepUv) g.deleteAttribute('uv');
-  return g;
-}
 
 export interface BeaconVisuals {
   group: THREE.Group;
@@ -215,10 +197,10 @@ export function buildBeacons(
     const y0 = groundY(m.x, m.z) - 0.3;
     const pole = new THREE.CylinderGeometry(0.11, 0.2, m.height + 0.3, 12);
     pole.translate(m.x, y0 + (m.height + 0.3) / 2, m.z);
-    poles.push(paint(pole, POLE));
+    poles.push(paintGeometry(pole, POLE));
     const knob = new THREE.IcosahedronGeometry(0.24, 1);
     knob.translate(m.x, y0 + m.height + 0.4, m.z);
-    poles.push(paint(knob, KNOB));
+    poles.push(paintGeometry(knob, KNOB));
     const [w, h] = m.flag;
     m.colors.forEach((hex, i) => {
       // Flags hang from the top down, each on its own slice of the pole.
@@ -234,7 +216,7 @@ export function buildBeacons(
       const phase = new Float32Array(pos.count).fill(hash01(mi, i, 401) * 6.28);
       g.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
       g.translate(m.x, 0, m.z);
-      flags.push(paint(g, new THREE.Color(hex), true));
+      flags.push(paintGeometry(g, new THREE.Color(hex), { keepUv: true, disposeSource: true }));
     });
   });
 

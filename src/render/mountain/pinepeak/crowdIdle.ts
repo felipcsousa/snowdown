@@ -7,15 +7,35 @@ import type { StanderRole } from './pinepeakNodes';
  */
 
 /** Idle loops authored for the crowd (tools/blender/animate_rider.py). */
-export const IDLE_CLIPS = ['stand', 'chat_a', 'chat_b', 'warm', 'spot'] as const;
+export const IDLE_CLIPS = [
+  'stand',
+  'chat_a',
+  'chat_b',
+  'warm',
+  'spot',
+  'teach_beckon',
+  'teach_demo',
+  'teach_point',
+] as const;
 export type IdleClip = (typeof IDLE_CLIPS)[number];
 
-/** How often each role falls into each idle (relative shares). */
-const IDLE_MIX: Record<StanderRole, Record<IdleClip, number>> = {
-  fire: { warm: 0.55, stand: 0.2, chat_a: 0.15, chat_b: 0.1, spot: 0 },
-  terrace: { chat_a: 0.3, chat_b: 0.3, stand: 0.28, spot: 0.12, warm: 0 },
-  watch: { spot: 0.5, stand: 0.3, chat_b: 0.2, chat_a: 0, warm: 0 },
+/** How often each role falls into each idle (relative shares). The staff
+ *  have clips nobody else plays: an instructor calls you over, shows a turn
+ *  with their hands, points out the line. */
+const IDLE_MIX: Record<StanderRole, Partial<Record<IdleClip, number>>> = {
+  fire: { warm: 0.55, stand: 0.2, chat_a: 0.15, chat_b: 0.1 },
+  terrace: { chat_a: 0.3, chat_b: 0.3, stand: 0.28, spot: 0.12 },
+  watch: { spot: 0.5, stand: 0.3, chat_b: 0.2 },
+  teach: { teach_demo: 0.35, teach_beckon: 0.25, teach_point: 0.2, stand: 0.2 },
+  guide: { spot: 0.35, teach_beckon: 0.3, stand: 0.35 },
 };
+
+/** The idles someone of `role` ever plays (a figure only loads these). */
+export function idlesOf(role: StanderRole): IdleClip[] {
+  const mix = IDLE_MIX[role];
+  // Everyone can stand: it is what a gesture is layered over.
+  return IDLE_CLIPS.filter((clip) => clip === 'stand' || (mix[clip] ?? 0) > 0);
+}
 
 /** A beat is long enough to read, short enough that nobody looks frozen (s). */
 const HOLD_MIN_S = 5;
@@ -33,13 +53,14 @@ export function nextIdle(
 ): { clip: IdleClip; holdSec: number } {
   const mix = IDLE_MIX[role];
   let total = 0;
-  for (const clip of IDLE_CLIPS) if (clip !== current) total += mix[clip];
+  for (const clip of IDLE_CLIPS) if (clip !== current) total += mix[clip] ?? 0;
   let left = pick * total;
   let chosen: IdleClip = 'stand';
   for (const clip of IDLE_CLIPS) {
-    if (clip === current || mix[clip] <= 0) continue;
+    const share = mix[clip] ?? 0;
+    if (clip === current || share <= 0) continue;
     chosen = clip;
-    left -= mix[clip];
+    left -= share;
     if (left < 0) break;
   }
   return { clip: chosen, holdSec: HOLD_MIN_S + hold * (HOLD_MAX_S - HOLD_MIN_S) };

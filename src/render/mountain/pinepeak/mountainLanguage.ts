@@ -2,7 +2,9 @@ import type { PinePeakMountain } from '../../../simulation/mountain/pinepeak/pin
 import type { PisteProfile } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { pisteFrameAt } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { jumpTailM, shoulderRun } from '../../../simulation/mountain/pinepeak/pinepeakFeatures';
-import { PISTES, VILLAGE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import { VILLAGE, VILLAGE_ARCH_Z } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import { PISTE_CATALOG } from '../../../simulation/mountain/pinepeak/pisteCatalog';
+import { liftEndpoints } from './pinepeakNodes';
 import type {
   KickerDefinition,
   KickerSize,
@@ -254,11 +256,10 @@ export function placeMountainLanguage(mountain: PinePeakMountain): PropPlacement
   }
 
   // --- piste starts, trail markers ----------------------------------------
-  PISTES.forEach((layout, index) => {
+  PISTE_CATALOG.forEach((layout, index) => {
     const profile = profiles.get(layout.id);
-    const piste = definition.pistes.find((p) => p.id === layout.id);
-    if (!profile || !piste) return;
-    const region = definition.regions.find((r) => r.id === piste.startRegionId);
+    if (!profile) return;
+    const region = definition.regions.find((r) => r.id === layout.startRegionId);
     const samples = profile.samples;
     const first = samples[0]!;
     const last = samples[samples.length - 1]!;
@@ -298,20 +299,9 @@ export function placeMountainLanguage(mountain: PinePeakMountain): PropPlacement
       const hx = f.p.x - f.dirX * 3 - f.nx * (side + 1);
       const hz = f.p.z - f.dirZ * 3 - f.nz * (side + 1);
       out.push({ kind: 'timingHut', x: hx, z: hz, yaw: yaw + Math.PI / 2 });
-      // Corral: two short barrier runs funnel into the gate.
-      for (const sgn of [-1, 1]) {
-        for (let k = 0; k < 3; k++) {
-          const along = -4 - k * 3.1;
-          out.push({
-            kind: 'barrier',
-            x: f.p.x + f.dirX * along + f.nx * sgn * 6,
-            z: f.p.z + f.dirZ * along + f.nz * sgn * 6,
-            // Banner faces into the lane.
-            yaw: Math.atan2(f.dirX, f.dirZ) + (Math.PI / 2) * sgn,
-            face: { kind: 'barrier' },
-          });
-        }
-      }
+      // No corral: the gate is a landmark, not a chute (the run starts
+      // anywhere across the piste). Solid barriers funnelling into it caught
+      // riders coming across from the lift.
     }
     // Trail markers: alternating edges, numbered, facing uphill.
     let side = 1;
@@ -338,7 +328,7 @@ export function placeMountainLanguage(mountain: PinePeakMountain): PropPlacement
   // --- finishes ------------------------------------------------------------
   // Village: the big arch at the end of the chute, lined with a corral.
   const fx = VILLAGE.x;
-  const fz = VILLAGE.z + VILLAGE.radius * 0.72;
+  const fz = VILLAGE_ARCH_Z;
   const archYaw = faceUphill(0, -1);
   out.push({
     kind: 'finishArch',
@@ -399,8 +389,7 @@ export function placeMountainLanguage(mountain: PinePeakMountain): PropPlacement
 
   // --- lift signs ----------------------------------------------------------
   for (const lift of definition.lifts) {
-    const a = lift.path[0]!;
-    const b = lift.path[lift.path.length - 1]!;
+    const { a, b } = liftEndpoints(lift);
     const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
     const ux = (b.x - a.x) / len;
     const uz = (b.z - a.z) / len;

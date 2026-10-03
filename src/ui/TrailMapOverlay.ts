@@ -2,13 +2,17 @@
  * Full-screen trail map (M): the resort's printed map drawn from the live
  * world, the rider's position, and a legend with each run's length,
  * average pitch, best time and medal, plus the lifts. Pure DOM view; the
- * map canvas and the legend data come from the app layer.
+ * map canvas and the legend data come from the app layer. Modal chrome
+ * (visibility, focus capture/restore, Esc/M back-out) lives in
+ * ModalOverlay; this subclass owns the KeyM toggle when the map is closed.
  */
 
 import { isTouchDevice } from '../render/quality';
 import { icon } from './icons';
-import { MenuNavigation } from './MenuNavigation';
+import { ModalOverlay } from './ModalOverlay';
 import { escapeHtml } from './escapeHtml';
+import { stampRow } from './notebookView';
+import type { StampStatus } from '../simulation/game/Notebook';
 
 export type LegendBadge = 'green' | 'blue' | 'red' | 'black' | 'orange';
 
@@ -23,10 +27,14 @@ export interface TrailMapLegend {
     avgDeg: number;
     best: string | null;
     medal: 'gold' | 'silver' | 'bronze' | null;
+    /** Notebook stamps of the piste (earned or not). */
+    stamps?: StampStatus[];
   }>;
   lifts: Array<{ name: string; lengthM: number; rideMin: number }>;
   score: number;
   flakes: string;
+  /** Title and stamp count ("Aprendiz · 4/20 carimbos"). */
+  notebook?: string;
 }
 
 export interface TrailMapSource {
@@ -36,8 +44,7 @@ export interface TrailMapSource {
 
 const MEDAL = { gold: icon('medal'), silver: icon('medal'), bronze: icon('medal') } as const;
 
-export class TrailMapOverlay {
-  private readonly root: HTMLDivElement;
+export class TrailMapOverlay extends ModalOverlay {
   private readonly mapBox: HTMLDivElement;
   private readonly marker: HTMLDivElement;
   private riderX = 0;
@@ -45,15 +52,13 @@ export class TrailMapOverlay {
   private riderHeading = 0;
   private readonly legendEl: HTMLDivElement;
   private source: TrailMapSource | null = null;
-  private open = false;
   private selected = -1;
-  private navigation: MenuNavigation | null = null;
-  private previousFocus: HTMLElement | null = null;
+  /** KeyM owns the toggle while the map is closed. While it is open the
+   *  base's MenuNavigation answers M and Esc first (capture phase) and this
+   *  listener never fires. */
   private readonly onKey = (e: KeyboardEvent): void => {
     if (e.code === 'KeyM' && !e.repeat) {
       e.preventDefault();
-      this.toggle();
-    } else if (e.code === 'Escape' && this.open) {
       this.toggle();
     }
   };
@@ -62,11 +67,14 @@ export class TrailMapOverlay {
     parent: HTMLElement,
     private readonly getSource: () => TrailMapSource | null,
     private readonly getLegend: () => TrailMapLegend,
-    private readonly onChange?: (open: boolean) => void,
+    onChange?: (open: boolean) => void,
   ) {
-    this.root = document.createElement('div');
-    this.root.className = 'trailmap';
-    this.root.style.display = 'none';
+    super(parent, {
+      className: 'trailmap',
+      ariaLabel: 'Mapa da montanha',
+      closeKeys: ['Escape', 'KeyM'],
+      onChange,
+    });
     this.mapBox = document.createElement('div');
     this.mapBox.className = 'trailmap-map';
     this.marker = document.createElement('div');
@@ -80,21 +88,21 @@ export class TrailMapOverlay {
     close.textContent = isTouchDevice() ? 'Fechar mapa' : 'Fechar mapa · Esc';
     close.addEventListener('click', () => this.toggle());
     card.append(this.mapBox, this.legendEl, close);
-    this.root.setAttribute('role', 'dialog');
-    this.root.setAttribute('aria-modal', 'true');
-    this.root.setAttribute('aria-label', 'Mapa da montanha');
     this.root.append(card);
-    parent.appendChild(this.root);
     window.addEventListener('keydown', this.onKey);
   }
 
+  /** Controller-facing alias of `visible` (the public API is unchanged). */
   get isOpen(): boolean {
-    return this.open;
+    return this.visible;
   }
 
   toggle(): void {
-    this.open = !this.open;
-    if (this.open && !this.source) {
+    if (this.visible) {
+      this.close();
+      return;
+    }
+    if (!this.source) {
       this.source = this.getSource();
       if (this.source) {
         this.mapBox.style.setProperty(
@@ -105,20 +113,9 @@ export class TrailMapOverlay {
         this.mapBox.append(this.source.canvas, this.marker);
       }
     }
-    if (this.open) {
-      this.renderLegend();
-      this.placeMarker();
-    }
-    this.root.style.display = this.open ? 'flex' : 'none';
-    if (this.open) {
-      this.previousFocus = document.activeElement as HTMLElement;
-      this.navigation = new MenuNavigation(this.root, () => this.toggle());
-    } else {
-      this.navigation?.dispose();
-      this.navigation = null;
-      this.previousFocus?.focus();
-    }
-    this.onChange?.(this.open);
+    this.renderLegend();
+    this.placeMarker();
+    this.open();
   }
 
   /** Per-frame: where the rider is (plain fields — no per-frame object).
@@ -128,7 +125,12 @@ export class TrailMapOverlay {
     this.riderX = x;
     this.riderZ = z;
     this.riderHeading = heading;
-    if (this.open) this.placeMarker();
+    if (this.visible) this.placeMarker();
+  }
+
+  override dispose(): void {
+    window.removeEventListener('keydown', this.onKey);
+    super.dispose();
   }
 
   private placeMarker(): void {
@@ -138,12 +140,6 @@ export class TrailMapOverlay {
     this.marker.style.left = `${(p.x / c.width) * 100}%`;
     this.marker.style.top = `${(p.y / c.height) * 100}%`;
     this.marker.style.transform = `translate(-50%, -50%) rotate(${this.riderHeading}rad)`;
-  }
-
-  dispose(): void {
-    this.navigation?.dispose();
-    window.removeEventListener('keydown', this.onKey);
-    this.root.remove();
   }
 
   private renderLegend(): void {
@@ -158,6 +154,7 @@ export class TrailMapOverlay {
           <span class="tm-name">${escapeHtml(p.name)}</span>
           <span class="tm-meta">${p.lengthKm.toFixed(1)} km · ${Math.round(p.avgDeg)}°</span>
           <span class="tm-best">${p.best ? `${p.medal ? MEDAL[p.medal] + ' ' : ''}${p.best}` : 'Sem recorde'}</span>
+          ${p.stamps ? `<span class="tm-stamps">${stampRow(p.stamps)}</span>` : ''}
         </button>`,
       )
       .join('');
@@ -175,10 +172,19 @@ export class TrailMapOverlay {
       <div class="tm-sub">PINEPEAK MOUNTAIN RESORT</div>
       <div class="tm-section">Pistas · melhor tempo</div>
       ${rows}
-      <div class="tm-selection" aria-live="polite">${this.selected >= 0 && legend.pistes[this.selected] ? `<strong>${escapeHtml(legend.pistes[this.selected]!.name)}</strong><p>${escapeHtml(legend.pistes[this.selected]!.access ?? '')}</p><p>${escapeHtml(legend.pistes[this.selected]!.targets ?? '')}</p>` : 'Escolha uma pista para ver os alvos e o lift mais próximo.'}</div>
+      <div class="tm-selection" aria-live="polite">${
+        this.selected >= 0 && legend.pistes[this.selected]
+          ? `<strong>${escapeHtml(legend.pistes[this.selected]!.name)}</strong><p>${escapeHtml(legend.pistes[this.selected]!.access ?? '')}</p><p>${escapeHtml(legend.pistes[this.selected]!.targets ?? '')}</p>${(
+              legend.pistes[this.selected]!.stamps ?? []
+            )
+              .filter((stamp) => !stamp.earned)
+              .map((stamp) => `<p>${escapeHtml(`${stamp.label}: ${stamp.hint}`)}</p>`)
+              .join('')}`
+          : 'Escolha uma pista para ver os alvos e o lift mais próximo.'
+      }</div>
       <div class="tm-section">Teleféricos</div>
       ${lifts}
-      <div class="tm-foot">Pontos <strong>${legend.score.toLocaleString('en-US')}</strong> · ${icon('flake')} ${escapeHtml(legend.flakes.replace('❄ ', ''))}</div>
+      <div class="tm-foot">Pontos <strong>${legend.score.toLocaleString('en-US')}</strong> · ${icon('flake')} ${escapeHtml(legend.flakes.replace('❄ ', ''))}${legend.notebook ? ` · ${escapeHtml(legend.notebook)}` : ''}</div>
       <div class="tm-hint">M ou Esc para fechar</div>`;
     this.legendEl.querySelectorAll<HTMLButtonElement>('[data-piste]').forEach((button) =>
       button.addEventListener('click', () => {

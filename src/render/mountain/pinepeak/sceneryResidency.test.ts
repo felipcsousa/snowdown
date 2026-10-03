@@ -14,7 +14,11 @@ describe('scenery residency', () => {
   it('prioritizes nearby visible chunks and caps construction per frame', () => {
     const root = new THREE.Group();
     const chunks = [-250, -180, -100, 200].map(chunk);
-    const cache = new SceneryResidency(root, chunks, 350, 5, 2);
+    const cache = new SceneryResidency(root, chunks, {
+      rangeM: 350,
+      graceSec: 5,
+      buildsPerUpdate: 2,
+    });
     cache.update(camera(), 0);
     expect(chunks.map((c) => c.create.mock.calls.length)).toEqual([0, 1, 1, 0]);
     expect(cache.stats()).toMatchObject({ resident: 2, queued: 1 });
@@ -30,7 +34,12 @@ describe('scenery residency', () => {
     const strict = new SceneryResidency(new THREE.Group(), [edge]);
     strict.update(c, 0);
     expect(edge.create).not.toHaveBeenCalled();
-    const warm = new SceneryResidency(new THREE.Group(), [edge], 350, 5, 1, 100);
+    const warm = new SceneryResidency(new THREE.Group(), [edge], {
+      rangeM: 350,
+      graceSec: 5,
+      buildsPerUpdate: 1,
+      frustumMarginM: 100,
+    });
     warm.update(c, 0);
     expect(edge.create).toHaveBeenCalledTimes(1);
     expect(warm.stats().resident).toBe(1);

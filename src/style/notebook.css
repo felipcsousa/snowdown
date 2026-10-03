@@ -1,0 +1,346 @@
+/* ======================================================================
+   Vacation notebook: stamps (result card, trail map, pause menu) and the
+   jacket picker. A stamp's colour is its track; hollow until earned.
+   ====================================================================== */
+.stamp-row {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+.stamp {
+  --stamp: #4aa3ff;
+  display: inline-block;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--stamp);
+  transform: rotate(45deg);
+  opacity: 0.5;
+}
+.stamp.is-earned {
+  background: var(--stamp);
+  opacity: 1;
+}
+.stamp-style {
+  --stamp: #ff8757;
+}
+.stamp-explore {
+  --stamp: #46c98a;
+}
+.tm-stamps {
+  grid-area: stamps;
+  justify-self: end;
+}
+.tm-row.tm-piste {
+  grid-template-areas: 'badge name best' 'badge meta stamps';
+}
+.result-stamps {
+  display: grid;
+  gap: 6px;
+  margin: 14px 0 4px;
+  font-size: 15px;
+  text-align: left;
+}
+.result-stamps p {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+}
+.result-stamps .is-new {
+  color: #ffd59f;
+  font-weight: 700;
+}
+.result-stamps .is-next {
+  color: #b8cbd5;
+}
+.result-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+.result-retry {
+  min-height: 44px;
+  border: 0;
+  background: #38596e;
+  color: var(--snow);
+  font-family: Barlow, sans-serif;
+  font-size: 17px;
+  cursor: pointer;
+}
+.notebook {
+  display: grid;
+  gap: 14px;
+}
+.nb-title {
+  margin: 0;
+  font-size: 17px;
+  color: #d4dee0;
+}
+.nb-title strong {
+  color: #ffd59f;
+}
+.nb-pistes {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nb-piste {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  grid-template-areas: 'badge name stamps' 'badge next next';
+  align-items: center;
+  column-gap: 10px;
+}
+.nb-piste .ghud-badge {
+  grid-area: badge;
+  width: 14px;
+  height: 14px;
+}
+.nb-piste-name {
+  grid-area: name;
+  font-weight: 700;
+  font-size: 17px;
+}
+.nb-piste .stamp-row {
+  grid-area: stamps;
+}
+.nb-piste-next {
+  grid-area: next;
+  font-size: 13px;
+  color: #b8cbd5;
+}
+.nb-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  color: #b8cbd5;
+}
+.nb-legend .stamp {
+  margin-left: 8px;
+}
+.nb-legend .stamp:first-child {
+  margin-left: 2px;
+}
+.nb-jackets {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.nb-jacket {
+  display: grid;
+  grid-template-columns: 26px 1fr;
+  grid-template-areas: 'swatch name' 'swatch how';
+  column-gap: 10px;
+  align-items: center;
+  min-height: 48px;
+  padding: 7px 10px;
+  border: 2px solid transparent;
+  background: #173245;
+  color: var(--snow);
+  text-align: left;
+  cursor: pointer;
+}
+.nb-jacket.is-equipped {
+  border-color: var(--accent);
+}
+.nb-jacket:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.nb-swatch {
+  grid-area: swatch;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  box-shadow: inset 0 -4px rgba(0, 0, 0, 0.25);
+}
+.nb-jacket:disabled .nb-swatch {
+  filter: grayscale(0.7);
+}
+.nb-jacket-name {
+  grid-area: name;
+  font-size: 15px;
+  font-weight: 700;
+}
+.nb-jacket-how {
+  grid-area: how;
+  font-size: 12px;
+  color: #b8cbd5;
+}
+.presentation-panel:has(.notebook) {
+  max-height: 100%;
+  overflow-y: auto;
+}
+/* Lesson card: top centre, clear of the rider and of the corner panels. */
+.lesson-hud {
+  position: absolute;
+  top: calc(14px * var(--hud-scale));
+  left: 50%;
+  z-index: 12;
+  box-sizing: border-box;
+  width: min(420px, 46vw);
+  padding: 10px 14px 12px;
+  transform: translateX(-50%);
+  background: rgba(16, 36, 49, 0.9);
+  color: var(--snow);
+  font-family: Barlow, sans-serif;
+  pointer-events: none;
+}
+.lesson-head {
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #ffd59f;
+}
+.lesson-instruction {
+  margin-top: 3px;
+  font-size: 15px;
+  line-height: 1.3;
+}
+.lesson-bar {
+  height: 5px;
+  margin-top: 8px;
+  background: #38596e;
+}
+.lesson-fill {
+  width: 0;
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms linear;
+}
+.lesson-feedback {
+  margin-top: 7px;
+  font-size: 14px;
+  line-height: 1.3;
+  color: #b8e0f2;
+}
+.nb-lessons {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+}
+.nb-lessons li {
+  display: flex;
+  gap: 9px;
+  align-items: baseline;
+}
+.nb-lessons .is-done {
+  color: #ffd59f;
+  font-weight: 700;
+}
+.nb-lessons span {
+  font-size: 13px;
+  color: #b8cbd5;
+}
+/* Touch: the top centre holds the pause and map buttons, so the card sits
+   in the left column, under the location panel. */
+.touch-ui .lesson-hud {
+  top: calc(104px * var(--hud-scale) + 24px);
+  left: 14px;
+  width: min(250px, 34vw);
+  padding: 6px 10px 8px;
+  transform: none;
+}
+.touch-ui .lesson-head {
+  font-size: 13px;
+}
+.touch-ui .lesson-instruction,
+.touch-ui .lesson-feedback {
+  font-size: 12px;
+}
+/* Lodge: the day's summary and tomorrow's plan. */
+.lodge {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.today {
+  display: grid;
+  gap: 4px;
+}
+.today p {
+  margin: 0;
+}
+.today-weather,
+.today-event {
+  font-size: 15px;
+  line-height: 1.35;
+  color: #d4dee0;
+}
+.today-event strong {
+  color: var(--snow);
+}
+.today-clock {
+  margin: 0;
+  font-family: 'Barlow Condensed', sans-serif;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #ffd59f;
+}
+.lodge-today {
+  margin: 0;
+  font-size: 16px;
+  color: #d4dee0;
+}
+.lodge-plan {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+}
+.lodge-plan li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+/* Heliski guide: the checklist. */
+.guide-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 16px;
+}
+.guide-list li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: #d4dee0;
+}
+.guide-list .is-done {
+  color: #ffd59f;
+  font-weight: 700;
+}
+.guide-tick {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  border: 2px solid currentColor;
+  font-size: 14px;
+  line-height: 1;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

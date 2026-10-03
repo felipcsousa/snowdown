@@ -1,5 +1,6 @@
 import type { RiderCondition } from '../../simulation/state/RiderCondition';
 import type { LandingGrade, TrickGrab } from '../../simulation/state/PlayerState';
+import { clamp01, smoothstep01 } from '../../simulation/math';
 
 /**
  * Rider animation state machine (presentation only). Maps the interpolated
@@ -28,12 +29,26 @@ export const RIDER_CLIPS = [
   'recover',
   'fall_toe',
   'recover_toe',
-  'shake',
+  'fall_sit',
+  'recover_sit',
   'seated',
   'walk_carry',
   'stand_carry',
 ] as const;
 export type RiderClip = (typeof RIDER_CLIPS)[number];
+
+/** `sit`: the board stopped under the rider; `slam`: thrown onto the snow. */
+export type FallKind = 'sit' | 'slam';
+
+/** The fall / get-up clips of a fall on that side, of that kind. */
+export function fallClips(
+  side: 'toe' | 'heel' | undefined,
+  kind: FallKind | undefined,
+): { fall: RiderClip; recover: RiderClip } {
+  if (side === 'toe') return { fall: 'fall_toe', recover: 'recover_toe' };
+  if (kind === 'sit') return { fall: 'fall_sit', recover: 'recover_sit' };
+  return { fall: 'fall', recover: 'recover' };
+}
 
 export interface RiderAnimInput {
   seated: boolean;
@@ -59,6 +74,8 @@ export interface RiderAnimInput {
   steer?: number;
   /** Which edge caught when the rider went down (toe = pitched forward). */
   fallSide?: 'toe' | 'heel';
+  /** How the rider went down: a slow heel-side fall is sat down, not slammed. */
+  fallKind?: FallKind;
   /** 0..1 landing absorption pulse (decays after touchdown). */
   landing?: number;
   /** Unstrapped, walking with the board (speedMs = walking speed). */
@@ -99,12 +116,13 @@ export interface RiderAnimTargets {
 
 /** Must match GameApp's skate pulse decay (units/s). */
 export const SKATE_PULSE_DECAY = 1.8;
-/** Fall clip plays over this many seconds of FALLEN (down by fallDownSec). */
+/** Fall clip plays over this many seconds of FALLEN (down by fallDownSec).
+ *  Invariant: FALL_ANIM_SEC ≤ the sim's tuning.fallDownSec (0.9) — the clip
+ *  completes before the sim's fall settles, so the pose reads settled while
+ *  the tumble finishes. (Pinned in riderAnimation.test.ts.) */
 export const FALL_ANIM_SEC = 0.7;
-/** Getting up takes the first part of RECOVERING… */
+/** Getting up takes the whole of RECOVERING (tuning.fallRecoverSec). */
 export const RECOVER_ANIM_SEC = 1.2;
-/** …then the rider shakes the snow off (both ≈ tuning.fallRecoverSec). */
-export const SHAKE_ANIM_SEC = 1.2;
 /** Skate clip length (s) — one push per press. */
 export const SKATE_CLIP_SEC = 1.0;
 /** Airtime before the air pose takes over (small hops stay in stance). */
@@ -121,12 +139,6 @@ const SPEED_CROUCH_MS = 22;
 const SPEED_CROUCH = 0.3;
 /** Skid share that turns into the skid pose (brake clip / deep toe carve). */
 const SKID_POSE = 0.65;
-
-const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
-const smooth01 = (v: number): number => {
-  const t = clamp01(v);
-  return t * t * (3 - 2 * t);
-};
 
 /** Only riding poses permit additive offsets; other clips own their contacts. */
 export function bodyPoseWeight(weights: ReadonlyMap<RiderClip, number>): number {
@@ -160,7 +172,8 @@ export function clipPlaybackRate(clip: RiderClip, loopRate: number, variation: n
     case 'fall_toe':
     case 'recover':
     case 'recover_toe':
-    case 'shake':
+    case 'fall_sit':
+    case 'recover_sit':
     case 'skate':
       return 0;
     case 'walk_carry':
@@ -182,29 +195,20 @@ export function riderAnimTargets(s: Readonly<RiderAnimInput>): RiderAnimTargets 
     weights.seated = 1;
     return { weights, progress, loopRate: 1 };
   }
-  const toeFall = s.fallSide === 'toe';
+  const fall = fallClips(s.fallSide, s.fallKind);
   if (s.condition === 'FALLEN') {
-    const clip = toeFall ? 'fall_toe' : 'fall';
-    weights[clip] = 1;
-    progress[clip] = clamp01(s.conditionSec / FALL_ANIM_SEC);
+    weights[fall.fall] = 1;
+    progress[fall.fall] = clamp01(s.conditionSec / FALL_ANIM_SEC);
     return { weights, progress, loopRate };
   }
   if (s.condition === 'RECOVERING') {
-    if (s.conditionSec < RECOVER_ANIM_SEC) {
-      const clip = toeFall ? 'recover_toe' : 'recover';
-      const shake = smooth01((s.conditionSec - (RECOVER_ANIM_SEC - 0.18)) / 0.18);
-      weights[clip] = 1 - shake;
-      weights.shake = shake;
-      progress.shake = 0;
-      progress[clip] = clamp01(s.conditionSec / RECOVER_ANIM_SEC);
-    } else {
-      weights.shake = 1;
-      progress.shake = clamp01((s.conditionSec - RECOVER_ANIM_SEC) / SHAKE_ANIM_SEC);
-    }
+    // Up and riding: the get-up ends on the stance, nothing after it.
+    weights[fall.recover] = 1;
+    progress[fall.recover] = clamp01(s.conditionSec / RECOVER_ANIM_SEC);
     return { weights, progress, loopRate };
   }
   if (s.onFoot) {
-    const walking = smooth01((s.speedMs - 0.05) / 0.5);
+    const walking = smoothstep01((s.speedMs - 0.05) / 0.5, 0, 1);
     weights.walk_carry = walking;
     weights.stand_carry = 1 - walking;
     return { weights, progress, loopRate: Math.max(0, s.speedMs) / WALK_CLIP_SPEED_MS };
@@ -213,7 +217,7 @@ export function riderAnimTargets(s: Readonly<RiderAnimInput>): RiderAnimTargets 
   if (!s.grounded && (s.airtimeSec > AIR_DELAY_SEC || popped)) {
     const vy = s.verticalSpeedMs ?? 0;
     const h = s.heightAboveGround ?? 99;
-    const spot = vy < -1 ? smooth01((1.6 - h) / 1.2) : 0;
+    const spot = vy < -1 ? smoothstep01((1.6 - h) / 1.2, 0, 1) : 0;
     if (s.grabbing) {
       const kind = s.grab === 'nose' || s.grab === 'tail' || s.grab === 'method' ? s.grab : null;
       weights[kind ? (`grab_${kind}` as RiderClip) : 'grab'] = 1 - spot;
@@ -305,7 +309,7 @@ export function clipBlendRate(
       return 14;
     case 'recover':
     case 'recover_toe':
-    case 'shake':
+    case 'recover_sit':
       return 6;
     case 'seated':
     case 'walk_carry':

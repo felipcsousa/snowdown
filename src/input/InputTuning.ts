@@ -28,6 +28,9 @@ export interface InputTuning {
   touchStickRangePx: number;
   /** Touch stick radius that reads as zero (thumb jitter). */
   touchStickDeadzone: number;
+  /** Touch steering exponent γ: |x|^γ — fine control around the centre, the
+   *  full turn still at full travel (the thumb has ~56 px to work with). */
+  touchSteerGamma: number;
   /** Touch: below this rider speed (m/s) a forward stick also skates. */
   touchSkateBelowMs: number;
   /** Touch: stick travel that counts as "pushing forward". */
@@ -50,6 +53,7 @@ export const INPUT_TUNING: InputTuning = {
   ownershipHoldMs: 250,
   touchStickRangePx: 56,
   touchStickDeadzone: 0.08,
+  touchSteerGamma: 1.5,
   touchSkateBelowMs: 6,
   touchSkateStick: 0.45,
   touchSkatePeriodMs: 620,

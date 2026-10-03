@@ -3,28 +3,27 @@ import type { TrickLanding } from '../systems/TrickSystem';
 import type { PlayerState } from '../state/PlayerState';
 import type { Vec3 } from '../state/Vec3';
 import { formatSec } from '../format';
+import { byStartRegion, medalFor, type Medal, type PisteInfo, type RecordStore } from './runFacts';
+import type { NotebookRunOutcome } from './Notebook';
 
 /**
  * Game layer on top of the ride (scoring, combos, pickups, medals, records).
  * Pure and deterministic: fed the simulation's outputs after each frame,
  * emits toasts for the HUD. No DOM, no storage — records are injected so
- * the app can persist them (localStorage) and tests can pin them.
+ * the app can persist them (localStorage) and tests can pin them. The run
+ * vocabulary (medals, piste info, record store) lives in runFacts and is
+ * re-exported here for the session's own consumers.
  */
 
-export type Medal = 'gold' | 'silver' | 'bronze' | null;
-
-export interface PisteInfo {
-  id: string;
-  name: string;
-  startRegionId: string;
-  /** Medal targets (s): gold / silver / bronze. */
-  medals: readonly [number, number, number];
-}
+export { medalFor } from './runFacts';
+export type { Medal, PisteInfo, RecordStore } from './runFacts';
 
 export interface TokenInfo {
   id: number;
   position: Vec3;
   air: boolean;
+  /** Piste whose line the snowflake sits on (notebook's flakes stamp). */
+  pisteId?: string;
 }
 
 export type ToastTone = 'trick' | 'pickup' | 'medal' | 'fail' | 'info';
@@ -42,12 +41,18 @@ export interface RunResult {
   medal: Medal;
   bestSec: number | null;
   newRecord: boolean;
+  /**
+   * Best time on the piste BEFORE this run (null = none), read before the
+   * new record is saved. The day's 'record' event judges the run against
+   * it, so it travels with the result — a reorder of the app's handling
+   * can never read the run's own time as "the previous best".
+   */
+  previousBestSec: number | null;
   runScore: number;
-}
-
-export interface RecordStore {
-  best(pisteId: string): number | null;
-  save(pisteId: string, timeSec: number): void;
+  /** Points from tricks landed during the run (no pickups, no medal bonus). */
+  trickScore: number;
+  /** Stamps, jackets and next goal — set by the app when a notebook exists. */
+  notebook?: NotebookRunOutcome;
 }
 
 export const TOKEN_RADIUS_M = 2.6;
@@ -58,13 +63,6 @@ const COMBO_WINDOW_SEC = 7;
 const MAX_COMBO = 5;
 
 const MEDAL_NAME = { gold: 'ouro', silver: 'prata', bronze: 'bronze' } as const;
-
-export function medalFor(timeSec: number, targets: readonly [number, number, number]): Medal {
-  if (timeSec <= targets[0]) return 'gold';
-  if (timeSec <= targets[1]) return 'silver';
-  if (timeSec <= targets[2]) return 'bronze';
-  return null;
-}
 
 const SPIN_POINTS: Record<number, number> = { 360: 500, 720: 1200, 1080: 2200, 1440: 3500 };
 
@@ -188,9 +186,12 @@ export class GameSession {
   readonly collected = new Set<number>();
   readonly toasts: Toast[] = [];
   readonly results: RunResult[] = [];
+  /** Snowflakes picked up since the last drain (the notebook reads them). */
+  readonly pickups: TokenInfo[] = [];
   private toastSeq = 0;
   private comboTimer = 0;
   private runScoreStart = 0;
+  private runTrickScore = 0;
   private lastCondition: PlayerState['condition'] = 'RIDING';
   private stance: RiderStance = 'regular';
   /** Recent trick keys (name + feature) for variety. */
@@ -252,6 +253,7 @@ export class GameSession {
     const variety = Math.pow(REPEAT_DECAY, repeats);
     const points = Math.round(trickPoints(landing) * variety) * this.combo;
     this.score += points;
+    this.runTrickScore += points;
     const word = gradeWord(landing);
     const extras = [...landing.notes];
     if (repeats > 0) extras.push('repetido');
@@ -274,6 +276,7 @@ export class GameSession {
 
   onRunStarted(startRegionId: string): void {
     this.runScoreStart = this.score;
+    this.runTrickScore = 0;
     const piste = this.pisteByStart(startRegionId);
     if (piste) this.toast(piste.name, `Ouro em ${formatSec(piste.medals[0])} · Vai!`, 'info');
   }
@@ -282,6 +285,8 @@ export class GameSession {
     const piste = this.pisteByStart(run.startRegionId);
     const time = run.stats.timeSec;
     const medal = piste ? medalFor(time, piste.medals) : null;
+    // ORDER: the previous best is read here, before records.save below —
+    // the day's 'record' event judges against it (RunResult.previousBestSec).
     const previous = piste ? this.records.best(piste.id) : null;
     const newRecord = piste !== null && (previous === null || time < previous);
     if (piste && newRecord) this.records.save(piste.id, time);
@@ -294,7 +299,9 @@ export class GameSession {
       medal,
       bestSec: piste ? this.records.best(piste.id) : null,
       newRecord,
+      previousBestSec: previous,
       runScore: this.score - this.runScoreStart,
+      trickScore: this.runTrickScore,
     };
     this.results.push(result);
     if (medal) {
@@ -310,7 +317,7 @@ export class GameSession {
   }
 
   pisteByStart(startRegionId: string): PisteInfo | null {
-    return this.pistes.find((p) => p.startRegionId === startRegionId) ?? null;
+    return byStartRegion(this.pistes, startRegionId);
   }
 
   private collect(position: Vec3): void {
@@ -322,13 +329,15 @@ export class GameSession {
       const dz = token.position.z - position.z;
       if (dx * dx + dy * dy + dz * dz > r2) continue;
       this.collected.add(token.id);
+      this.pickups.push(token);
       const points = (token.air ? AIR_TOKEN_POINTS : TOKEN_POINTS) * this.combo;
       this.score += points;
       this.toast(token.air ? 'Floco dourado' : 'Floco', `+${points}`, 'pickup');
     }
   }
 
-  private toast(title: string, detail: string, tone: ToastTone): void {
+  /** Queues a HUD toast (also the app's channel for notebook news). */
+  toast(title: string, detail: string, tone: ToastTone): void {
     this.toasts.push({ id: ++this.toastSeq, title, detail, tone });
   }
 }

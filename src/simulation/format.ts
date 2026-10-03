@@ -21,3 +21,8 @@ export function formatSec(sec: number): string {
 export function formatKm(meters: number): string {
   return meters >= 1000 ? `${(meters / 1000).toFixed(2)} km` : `${meters.toFixed(0)} m`;
 }
+
+/** Thousands with a dot — score points inside PT-BR prose ("1.000 pts"). */
+export function formatPts(points: number): string {
+  return Math.round(points).toLocaleString('pt-BR');
+}

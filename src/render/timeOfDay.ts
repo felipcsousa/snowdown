@@ -122,3 +122,102 @@ export function nextTimeOfDay(current: TimeOfDayId): TimeOfDay {
   const i = TIMES_OF_DAY.findIndex((t) => t.id === current);
   return TIMES_OF_DAY[(i + 1) % TIMES_OF_DAY.length]!;
 }
+
+const scratchA = new THREE.Color();
+const scratchB = new THREE.Color();
+
+function mixHex(a: number, b: number, t: number): number {
+  return scratchA.setHex(a).lerp(scratchB.setHex(b), t).getHex();
+}
+
+function mixNumber(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function mixTriple(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+  t: number,
+): [number, number, number] {
+  return [mixNumber(a[0], b[0], t), mixNumber(a[1], b[1], t), mixNumber(a[2], b[2], t)];
+}
+
+/** The light `t` (0..1) of the way from preset `a` to preset `b`. */
+export function blendTimeOfDay(a: TimeOfDay, b: TimeOfDay, t: number): TimeOfDay {
+  if (t <= 0) return a;
+  if (t >= 1) return b;
+  const near = t < 0.5 ? a : b;
+  return {
+    id: near.id,
+    label: near.label,
+    sunDir: a.sunDir.clone().lerp(b.sunDir, t).normalize(),
+    sunColor: mixHex(a.sunColor, b.sunColor, t),
+    sunScale: mixNumber(a.sunScale, b.sunScale, t),
+    zenith: mixHex(a.zenith, b.zenith, t),
+    mid: mixHex(a.mid, b.mid, t),
+    horizon: mixHex(a.horizon, b.horizon, t),
+    hemiSky: mixHex(a.hemiSky, b.hemiSky, t),
+    hemiGround: mixHex(a.hemiGround, b.hemiGround, t),
+    hemiScale: mixNumber(a.hemiScale, b.hemiScale, t),
+    exposureScale: mixNumber(a.exposureScale, b.exposureScale, t),
+    grade: {
+      shadow: mixTriple(a.grade.shadow, b.grade.shadow, t),
+      highlight: mixTriple(a.grade.highlight, b.grade.highlight, t),
+    },
+  };
+}
+
+/** Share of the day (0..1) spent leaving the morning / reaching golden hour. */
+const MORNING_UNTIL = 0.4;
+const GOLDEN_FROM = 0.6;
+
+/**
+ * The light at a point of the vacation day: 0 = first chair of the morning,
+ * 1 = last chair of the afternoon. Morning opens into the audited noon look,
+ * which holds through the middle of the day and then leans into golden hour.
+ */
+export function timeOfDayAt(dayFraction: number): TimeOfDay {
+  const f = Math.max(0, Math.min(1, dayFraction));
+  const morning = timeOfDayById('morning');
+  const day = timeOfDayById('day');
+  const golden = timeOfDayById('golden');
+  if (f < MORNING_UNTIL) return blendTimeOfDay(morning, day, f / MORNING_UNTIL);
+  if (f <= GOLDEN_FROM) return day;
+  return blendTimeOfDay(day, golden, (f - GOLDEN_FROM) / (1 - GOLDEN_FROM));
+}
+
+/** True when the URL pins the light (#golden / #morning): captures and tests. */
+export function timeOfDayPinned(hash: string): boolean {
+  return TIMES_OF_DAY.some((t) => t.id !== 'day' && hash.includes(t.id));
+}
+
+/** A closed sky: flat grey above, pale at the horizon. */
+const OVERCAST_SKY = 0x8fa0b0;
+const OVERCAST_HORIZON = 0xc9d2d8;
+const NEUTRAL_GRADE: readonly [number, number, number] = [1, 1, 1];
+
+/**
+ * The same hour under cloud: the sky closes toward grey, the sun dims and
+ * the fill light takes over (soft shadows, flat snow). `amount` 0 returns
+ * the light untouched; 1 is a snowing sky.
+ */
+export function overcastTimeOfDay(tod: TimeOfDay, amount: number): TimeOfDay {
+  if (amount <= 0) return tod;
+  const a = Math.min(1, amount);
+  return {
+    ...tod,
+    sunDir: tod.sunDir,
+    sunColor: mixHex(tod.sunColor, 0xe6ebf0, a * 0.8),
+    sunScale: tod.sunScale * (1 - 0.6 * a),
+    zenith: mixHex(tod.zenith, OVERCAST_SKY, a * 0.85),
+    mid: mixHex(tod.mid, OVERCAST_SKY, a * 0.8),
+    horizon: mixHex(tod.horizon, OVERCAST_HORIZON, a * 0.8),
+    hemiSky: mixHex(tod.hemiSky, 0xd5dde4, a * 0.7),
+    hemiScale: tod.hemiScale * (1 + 0.3 * a),
+    exposureScale: tod.exposureScale * (1 - 0.06 * a),
+    grade: {
+      shadow: mixTriple(tod.grade.shadow, NEUTRAL_GRADE, a * 0.7),
+      highlight: mixTriple(tod.grade.highlight, NEUTRAL_GRADE, a * 0.7),
+    },
+  };
+}

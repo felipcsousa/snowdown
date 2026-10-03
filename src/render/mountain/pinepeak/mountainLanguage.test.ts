@@ -77,20 +77,20 @@ describe('mountain language — pistes, finishes, lifts', () => {
     expect(plan.filter((p) => p.kind === 'timingHut').length).toBeGreaterThanOrEqual(PISTES.length);
   });
 
-  it('corral banners face into the lane (start chutes and the village finish)', () => {
+  it('corral banners face into the lane; no corral stands in front of a start gate', () => {
     const gates = plan.filter((p) => p.kind === 'startGate' && p.face?.kind === 'startBanner');
     const barriers = plan.filter((p) => p.kind === 'barrier');
-    expect(barriers.length).toBeGreaterThan(PISTES.length * 6);
+    expect(gates.length).toBe(PISTES.length);
+    expect(barriers.length).toBeGreaterThan(10);
     for (const b of barriers) {
-      // Lane centre: the nearest start gate, or the finish chute's axis.
-      const gate = gates.reduce((best, g) =>
-        Math.hypot(g.x - b.x, g.z - b.z) < Math.hypot(best.x - b.x, best.z - b.z) ? g : best,
-      );
-      const nearGate = Math.hypot(gate.x - b.x, gate.z - b.z) < 20;
-      const cx = nearGate ? gate.x : VILLAGE.x;
-      const cz = nearGate ? gate.z : b.z;
+      // A start gate is a landmark, not a chute: riders reach it from across
+      // the piste, and solid barriers upstream of it caught them.
+      for (const gate of gates) {
+        expect(Math.hypot(gate.x - b.x, gate.z - b.z)).toBeGreaterThan(40);
+      }
+      // The village finish chute: banners face its axis.
       const f = facing(b);
-      expect(f.x * (cx - b.x) + f.z * (cz - b.z)).toBeGreaterThan(0);
+      expect(f.x * (VILLAGE.x - b.x)).toBeGreaterThan(0);
     }
   });
 

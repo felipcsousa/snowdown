@@ -1,8 +1,13 @@
 import * as THREE from 'three';
 import type { LiftDefinition } from '../../../simulation/mountain/MountainDefinition';
 import { LIFT_HUB_AHEAD_M, LIFT_STATION_HUB_BACK_M } from '../../../simulation/mountain/LiftLoop';
-import { liftStationCentre } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import {
+  PRIORITY_LANE,
+  STATION_QUEUE_FENCES,
+  liftStationCentre,
+} from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import type { ObstacleColliderBuilder } from './pinepeakColliders';
+import { liftEndpoints } from './pinepeakNodes';
 
 /**
  * Chairlift terminals (tools/blender/lift_station.py) — where they stand.
@@ -66,8 +71,7 @@ export function liftStationPlacements(
   lift: LiftDefinition,
   cableGapM: number,
 ): [StationPlacement, StationPlacement] {
-  const first = lift.path[0]!;
-  const last = lift.path[lift.path.length - 1]!;
+  const { a: first, b: last } = liftEndpoints(lift);
   const mirror = lift.returnSide ?? 1;
   const yaw = Math.atan2(last.x - first.x, last.z - first.z);
   const place = (
@@ -134,6 +138,28 @@ export const STATION_SOLIDS = {
     top: { x: 8.0, y: 8.0, width: 2.8, length: 3.3, height: 2.5 },
   },
 } as const;
+
+/**
+ * Outer fences of the BASE station's queue, template frame, as axis-aligned
+ * runs [x0, y0, x1, y1]: the maze's three walls (its bottom one leaves the
+ * entry portal open), the pen's outer fence either side of the player's gate,
+ * the pen's top rail either side of the hut, and the fence between the queue
+ * and the lane. Every number comes from the single fence table
+ * (STATION_QUEUE_FENCES, which mirrors lift_station.py `ground`); the
+ * lane-side maze wall and that lane fence are one straight run.
+ */
+const { maze, entryWallX, penTopY, hutRailX1, penHeadRail, laneFenceTopY } = STATION_QUEUE_FENCES;
+export const QUEUE_FENCES: ReadonlyArray<readonly [number, number, number, number]> = [
+  [maze.x0, maze.y0, maze.x0, maze.y1],
+  [entryWallX, maze.y0, maze.x1, maze.y0],
+  [maze.x1, maze.y0, maze.x1, laneFenceTopY],
+  [maze.x0, maze.y1, maze.x0, PRIORITY_LANE.gate.y0],
+  [maze.x0, PRIORITY_LANE.gate.y1, maze.x0, penTopY],
+  [maze.x0, penTopY, hutRailX1, penTopY],
+  [penHeadRail.x0, penTopY, penHeadRail.x1, penTopY],
+];
+const FENCE_THICKNESS_M = 0.12;
+const FENCE_HEIGHT_M = 1.05;
 
 /** Hub, template frame (lift_station.WHEEL_Y). */
 export const STATION_HUB_Y = -STATION_HUB_BACK_M;
@@ -218,6 +244,23 @@ export function addStationColliders(
         const isRoof = i === boxes.length - 1;
         builder.addBox(x, st.root.y + (isRoof ? roof.z0 : 0), z, w, h, l, st.faceYaw);
       });
+      // The queue's outer fences (BASE): the maze and the pen are entered by
+      // their portal and gates, not ridden through. The baffles inside stay
+      // soft — the crowd's own shuffle is not a collision problem.
+      if (!st.isTop) {
+        for (const [x0, y0, x1, y1] of QUEUE_FENCES) {
+          const [fx, fz] = at((x0 + x1) / 2, (y0 + y1) / 2);
+          builder.addBox(
+            fx,
+            st.root.y,
+            fz,
+            Math.abs(x1 - x0) + FENCE_THICKNESS_M,
+            FENCE_HEIGHT_M,
+            Math.abs(y1 - y0) + FENCE_THICKNESS_M,
+            st.faceYaw,
+          );
+        }
+      }
       const [hx, hz] = at(0, STATION_HUB_Y);
       builder.addPrism(hx, st.root.y, hz, pedestal.radius, pedestal.height, 8);
     }

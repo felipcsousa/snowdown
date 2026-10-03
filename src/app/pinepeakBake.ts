@@ -2,6 +2,7 @@ import {
   buildPinePeakMountain,
   type PinePeakMountain,
 } from '../simulation/mountain/pinepeak/pinepeakMountain';
+import { reviveTerrainPads } from '../simulation/mountain/pinepeak/pinepeakTerrain';
 import { terrainMeshHeightAt } from '../simulation/mountain/TerrainGrid';
 import {
   placePinePeakScenery,
@@ -12,7 +13,8 @@ import {
  * PinePeak bake (~3 s of CPU: terrain grid + scenery placement + obstacle
  * colliders), run in a Web Worker so it happens while the player is still on
  * the menu instead of freezing the start. Everything it produces is plain
- * data except `terrain.heightAt`, which is rebuilt on arrival from the grid.
+ * data except the terrain's functions (`heightAt` and the two pads), which
+ * are rebuilt on arrival from the transferred grids.
  */
 
 export interface PinePeakBaked {
@@ -26,17 +28,20 @@ export function bakePinePeakSync(): PinePeakBaked {
   return { mountain, scenery: placePinePeakScenery(mountain) };
 }
 
-/** Worker side: strip the one function so the result is cloneable. */
+/** Worker side: strip the functions so the result is cloneable (the gully
+ *  grids travel as data; everything is rebuilt on arrival). */
 export function toTransferable(baked: PinePeakBaked): unknown {
-  const { heightAt: _drop, ...terrain } = baked.mountain.terrain;
+  const { heightAt: _h, padBlend: _b, padGullyMask: _g, ...terrain } = baked.mountain.terrain;
   return { mountain: { ...baked.mountain, terrain }, scenery: baked.scenery };
 }
 
-/** Main side: restore `heightAt` over the transferred grid. */
+/** Main side: restore the functions over the transferred grids. */
 export function fromTransferable(data: unknown): PinePeakBaked {
   const baked = data as PinePeakBaked;
-  const grid = baked.mountain.terrain.grid;
-  baked.mountain.terrain.heightAt = (x, z) => terrainMeshHeightAt(grid, x, z);
+  const terrain = baked.mountain.terrain;
+  const grid = terrain.grid;
+  terrain.heightAt = (x, z) => terrainMeshHeightAt(grid, x, z);
+  reviveTerrainPads(terrain);
   return baked;
 }
 

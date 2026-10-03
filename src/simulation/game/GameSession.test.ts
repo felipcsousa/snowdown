@@ -83,12 +83,16 @@ describe('GameSession', () => {
     const first = session.onRunFinished(run(75));
     expect(first.medal).toBe('bronze');
     expect(first.newRecord).toBe(true);
+    expect(first.previousBestSec).toBeNull();
     expect(records.data.get('red')).toBe(75);
     const second = session.onRunFinished(run(58));
     expect(second.medal).toBe('gold');
     expect(second.bestSec).toBe(58);
+    // Read BEFORE the new record was saved — the record day-event's yardstick.
+    expect(second.previousBestSec).toBe(75);
     const third = session.onRunFinished(run(80));
     expect(third.newRecord).toBe(false);
+    expect(third.previousBestSec).toBe(58);
     expect(records.data.get('red')).toBe(58);
     expect(session.score).toBe(400 + 1500 + 400);
   });
@@ -206,5 +210,23 @@ describe('GameSession', () => {
       landing({ airtimeSec: 0, slideSec: 1.5, jibStyle: 'boardslide', quality: 0.5 }),
     );
     expect(board).toBeGreaterThan(1100);
+  });
+});
+
+describe('GameSession notebook feed', () => {
+  it('reports the trick points of the run apart from pickups and the medal bonus', () => {
+    const session = new GameSession(
+      PISTES,
+      [{ id: 1, position: { x: 0, y: 0, z: 0 }, air: false, pisteId: 'red' }],
+      memoryRecords(),
+    );
+    session.onTrickLanding(landing({ spinDeg: 360 }));
+    session.onRunStarted('start-red');
+    session.update(testPlayerState(), 1 / 60, true);
+    session.onTrickLanding(landing({ spinDeg: 360, featureId: 'kicker-a' }));
+    const result = session.onRunFinished(run(58));
+    expect(session.pickups.map((token) => token.id)).toEqual([1]);
+    expect(result.trickScore).toBeGreaterThan(0);
+    expect(result.runScore).toBeGreaterThan(result.trickScore + 1500);
   });
 });

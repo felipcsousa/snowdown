@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { roofSnow } from './roofSnow';
 import { villageCollisionGeometry } from './pinepeakVillage';
+import { VILLAGE_MODEL_SIZE } from './villageCollisionTemplates';
 import { RapierPhysicsAdapter } from '../../../physics/RapierPhysicsAdapter';
 import { FIXED_DT, GRAVITY } from '../../../simulation/config';
 
@@ -33,13 +34,14 @@ it('varies the snow depth, softens the crest and rolls the eave perimeter', () =
 });
 
 describe('main lodge entrance', () => {
-  it('has one canopy and a recessed leaf, with clear space over the door', async () => {
+  it('stands as a wall behind its porch, clear of where the day ends', async () => {
+    const size = VILLAGE_MODEL_SIZE.LODGE;
     const spec = {
       x: 0,
       z: 0,
       yaw: 0,
-      width: 30,
-      depth: 16,
+      width: size.width,
+      depth: size.depth,
       floors: 3,
       wood: 0x7b4a2b,
       kind: 'lodge' as const,
@@ -47,7 +49,7 @@ describe('main lodge entrance', () => {
     const geometry = villageCollisionGeometry({
       spec,
       baseY: 0,
-      footprint: { x: 0, y: 0, z: 0, width: 30, depth: 16, yaw: 0, height: 11.2 },
+      footprint: { x: 0, y: 0, z: 0, yaw: 0, ...size },
     });
     const physics = new RapierPhysicsAdapter(GRAVITY);
     await physics.init();
@@ -55,18 +57,19 @@ describe('main lodge entrance', () => {
       const positions = geometry.getAttribute('position');
       physics.createTrimeshCollider({
         positions: positions.array as Float32Array,
-        indices: Uint32Array.from({ length: positions.count }, (_, i) => i),
+        indices: new Uint32Array(geometry.index!.array),
         querySurface: 'obstacle',
       });
       physics.step(FIXED_DT);
       const frontAt = (y: number, x = 0) =>
-        20 - physics.raycast({ x, y, z: 20 }, { x: 0, y: 0, z: -1 }, 30)!.distance;
-      // Leaf sits behind jambs; the previous low canopy projected far out at y=3.4.
-      expect(frontAt(2)).toBeLessThan(9.1);
-      expect(frontAt(3.4)).toBeLessThan(9.3);
-      expect(frontAt(4.95, -1.5)).toBeCloseTo(9.1, 2); // no balcony crossing the entrance
-      expect(frontAt(4.28)).toBeCloseTo(9.235, 2); // header sign
-      expect(frontAt(5.25)).toBeGreaterThan(9.5); // sole supported canopy
+        30 - physics.raycast({ x, y, z: 30 }, { x: 0, y: 0, z: -1 }, 40)!.distance;
+      // One straight face from the snow to past a rider's head, porch included…
+      expect(frontAt(0.5)).toBeCloseTo(frontAt(4), 2);
+      expect(frontAt(2, 10)).toBeCloseTo(frontAt(2), 2);
+      expect(frontAt(2)).toBeGreaterThan(size.depth / 2);
+      // …and short of the door mark, 16 m in front of the lodge's centre
+      // (placeLodgeDoor), by more than the mark's own reach.
+      expect(frontAt(2)).toBeLessThan(13);
     } finally {
       geometry.dispose();
       physics.dispose();

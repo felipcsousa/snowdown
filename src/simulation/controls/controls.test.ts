@@ -7,6 +7,7 @@ import {
   resolveControls,
 } from './ControlTypes';
 import { ControlIntentResolver } from './ControlIntentResolver';
+import { DEFAULT_TUNING, edgeGripFactor } from '../tuning/SnowboardTuning';
 import type { SnowboardControlIntent } from './ControlTypes';
 
 const DT = 1 / 60;
@@ -47,14 +48,52 @@ describe('ControlTypes — resolveControls puro', () => {
       mode: 'simple',
       assist: SIMPLE_ASSIST,
     });
-    expect(right.edgeTargetDeg).toBeCloseTo(30, 6); // 0.5 × 60°
+    // 0.5 × 46°: the assist's edge tops out where the bite is best.
+    expect(right.edgeTargetDeg).toBeCloseTo(23, 6);
     expect(right.steerYaw).toBeCloseTo(0.5, 6);
+    expect(right.yawGripLimit01).toBe(1);
 
     const braking = resolveControls(intent({ steering: 0.5, brake: 1 }), {
       mode: 'simple',
       assist: SIMPLE_ASSIST,
     });
     expect(braking.edgeTargetDeg).toBe(0); // frear solta o edge
+    expect(braking.yawGripLimit01).toBe(0); // e devolve a derrapada ao jogador
+  });
+
+  it('Simple: full stick never asks for an edge past its best bite', () => {
+    const full = resolveControls(intent({ steering: 1 }), {
+      mode: 'simple',
+      assist: SIMPLE_ASSIST,
+    });
+    expect(full.edgeTargetDeg).toBeCloseTo(DEFAULT_TUNING.excessiveEdgeStartDeg, 6);
+    expect(edgeGripFactor(full.edgeTargetDeg)).toBeCloseTo(1, 6);
+  });
+
+  it('Simple: left and right turns are mirror images', () => {
+    const turn = (steering: number) =>
+      resolveControls(intent({ steering }), { mode: 'simple', assist: SIMPLE_ASSIST });
+    const left = turn(-0.8);
+    const right = turn(0.8);
+    expect(left.edgeTargetDeg).toBeCloseTo(-right.edgeTargetDeg, 6);
+    expect(left.steerYaw).toBeCloseTo(-right.steerYaw, 6);
+    // Nose weight on both sides (it used to be the tail on right turns).
+    expect(left.frontBackWeight).toBeCloseTo(right.frontBackWeight, 6);
+    expect(right.frontBackWeight).toBeLessThan(0);
+  });
+
+  it('Simple: the brake eases the edge off instead of dropping it', () => {
+    const edgeAt = (brake: number): number =>
+      resolveControls(intent({ steering: 1, brake }), { mode: 'simple', assist: SIMPLE_ASSIST })
+        .edgeTargetDeg;
+    const curve = [0, 0.3, 0.45, 0.6, 0.75, 0.9, 1].map(edgeAt);
+    expect(curve[0]).toBeCloseTo(curve[1]!, 6);
+    for (let i = 1; i < curve.length; i++) expect(curve[i]!).toBeLessThanOrEqual(curve[i - 1]!);
+    // No step: neighbouring brake values never differ by a third of the edge.
+    for (let b = 0; b < 1; b += 0.05) {
+      expect(Math.abs(edgeAt(b + 0.05) - edgeAt(b))).toBeLessThan(curve[0]! / 3);
+    }
+    expect(curve[curve.length - 2]).toBe(0);
   });
 
   it('Pro: LT/RT mandam no edge; lean tem yaw reduzido; peso direto', () => {
@@ -67,6 +106,7 @@ describe('ControlTypes — resolveControls puro', () => {
     expect(resolved.frontBackWeight).toBeCloseTo(0.5, 6);
     expect(resolved.steerYaw).toBeCloseTo(ASSIST_LIMITS.proLeanYawFactor, 6); // lean ≠ steering
     expect(resolved.stabilization).toBeCloseTo(PRO_ASSIST.turnStabilization, 6);
+    expect(resolved.yawGripLimit01).toBe(0); // Pro is raw: nothing limits the lean
   });
 
   it('toe vence heel quando maiores: edge positivo', () => {

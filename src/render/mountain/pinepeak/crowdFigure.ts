@@ -7,6 +7,7 @@ import type { Rng } from '../../../simulation/Rng';
 import type { BoardSet } from './crowdBoards';
 import { cheers } from './crowdIdle';
 import { PROP_SCALE } from './pinepeakScale';
+import { installJacketRecolour } from '../../objects/jacketRecolour';
 
 /**
  * One member of the crowd: a skinned clone of the player's rider with its own
@@ -19,6 +20,9 @@ import { PROP_SCALE } from './pinepeakScale';
 export const JACKETS = [
   0x2f6fd6, 0x1f9e7a, 0xe8c12c, 0x8b3fc7, 0xece4d0, 0x2a2f38, 0xf07aa8, 0x3fb3e0,
 ];
+/** Ski-school red, worn only by the instructors (index past the palette). */
+const INSTRUCTOR_COLOR = 0xd21f2b;
+export const INSTRUCTOR_JACKET = JACKETS.length;
 /** The player is 1.8 m; the crowd is drawn at the uniform stylised scale. */
 const RIDER_HEIGHT_M = 1.8 * PROP_SCALE;
 /** Animate only inside this radius (m) of the camera. */
@@ -36,33 +40,22 @@ const FULL_RATE_RADIUS_M = 70;
 const UP = new THREE.Vector3(0, 1, 0);
 
 /**
- * Jacket recolour: replaces the texture's red jacket texels (clearly red,
- * saturated) with the target hue, keeping the painted shading (scaled by the
- * texel's own brightness). Everything else — pants, helmet, pack — untouched.
+ * Cache-key stem of the recolour program: the target colour is a uniform, so
+ * every jacket of a base material can share one compiled program. What does
+ * change the shader text is the texture's own jacket red, which
+ * `installJacketRecolour` appends to the key — one program per base red, not
+ * one per palette index.
  */
+const JACKET_PROGRAM = 'crowd-jacket';
+
+/** A clone of the rider's material wearing one of the crowd's jackets. */
 function jacketMaterial(
   base: THREE.MeshStandardMaterial,
   jacket: number,
-  key: number,
 ): THREE.MeshStandardMaterial {
   const m = base.clone();
   m.flatShading = true;
-  const target = new THREE.Color(jacket);
-  m.onBeforeCompile = (shader) => {
-    shader.uniforms.uJacket = { value: target };
-    shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform vec3 uJacket;\nvoid main() {')
-      .replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>
-        {
-          vec3 c = diffuseColor.rgb;
-          float red = step(c.g * 1.8, c.r) * step(c.b * 1.8, c.r) * smoothstep(0.08, 0.2, c.r);
-          diffuseColor.rgb = mix(c, clamp(uJacket * (c.r / 0.45), 0.0, 1.0), red);
-        }`,
-      );
-  };
-  m.customProgramCacheKey = () => `crowd-jacket-${key}`;
+  installJacketRecolour(m, new THREE.Color(jacket), JACKET_PROGRAM);
   return m;
 }
 
@@ -78,7 +71,7 @@ const POSE_SAMPLES = 12;
  * mesh shared by all clones is safe: the frustum copies it out before
  * transforming by matrixWorld, it never mutates it.
  */
-function poseEnvelopes(
+export function poseEnvelopes(
   probe: THREE.Object3D,
   clips: ReadonlyArray<THREE.AnimationClip>,
 ): THREE.Sphere[] {
@@ -244,16 +237,22 @@ export class Figure {
   constructor(
     template: THREE.Object3D,
     place: (body: THREE.Object3D) => void,
-    material: THREE.Material,
+    /** Worn by every mesh; null keeps the model's own materials. */
+    material: THREE.Material | null,
     envelopes: readonly THREE.Sphere[],
     loops: ReadonlyArray<THREE.AnimationClip>,
     gestures: ReadonlyArray<THREE.AnimationClip>,
     /** 0..1: desynchronises this figure's loops from its neighbours'. */
     seed: number,
     private readonly odd: boolean,
+    /** A template holding several characters: the meshes this one keeps. */
+    keep?: (meshName: string) => boolean,
+    /** Where the simplified mesh takes over (m) and gives back. */
+    private readonly detail: { far: number; near: number } = { far: LOD_FAR_M, near: LOD_NEAR_M },
   ) {
     this.body = cloneSkinned(template);
     place(this.body);
+    const dropped: THREE.Object3D[] = [];
     // SkeletonUtils.clone preserves traverse order, so the envelopes line up
     // with the probe's skinned meshes one by one.
     let skinned = 0;
@@ -265,15 +264,19 @@ export class Figure {
       else if (o.name === 'NeckTwist01') neck = o;
       else if (o.name === 'R_Hand') hand = o;
       if (!(o instanceof THREE.Mesh)) return;
-      o.material = material;
+      // The envelopes follow the template's traverse order, dropped or not.
+      const sphere = o instanceof THREE.SkinnedMesh ? envelopes[skinned++] : undefined;
+      if (keep && !keep(o.name)) {
+        dropped.push(o);
+        return;
+      }
+      if (material) o.material = material;
       o.castShadow = true;
       o.receiveShadow = false;
       this.meshes.push(o);
-      if (o instanceof THREE.SkinnedMesh) {
-        const sphere = envelopes[skinned++];
-        if (sphere) o.boundingSphere = sphere;
-      }
+      if (sphere && o instanceof THREE.SkinnedMesh) o.boundingSphere = sphere;
     });
+    for (const o of dropped) o.removeFromParent();
     this.head = head;
     this.neck = neck;
     this.hand = hand;
@@ -326,6 +329,13 @@ export class Figure {
     loop.action.time = t * loop.action.getClip().duration;
   }
 
+  /** A gesture is queued or playing: its layer wants a plain stance under it. */
+  get gesturing(): boolean {
+    if (this.cue >= 0) return true;
+    for (const action of this.gestures.values()) if (action.isRunning()) return true;
+    return false;
+  }
+
   /** Queues a one-shot gesture `delay` seconds from now. */
   gesture(name: string, delay = 0): void {
     if (!this.gestures.has(name)) return;
@@ -338,7 +348,9 @@ export class Figure {
    *  figure saw it, has not just cheered, and is the cheering kind today. */
   applaud(size: number, distM: number, rng: Rng): void {
     if (!this.root.visible || this.quiet < 4) return;
-    if (cheers(size, distM, rng.next())) this.gesture('cheer', rng.range(0.1, 0.8));
+    if (!cheers(size, distM, rng.next())) return;
+    // Some throw a fist up, some clap.
+    this.gesture(rng.next() < 0.5 ? 'cheer' : 'clap', rng.range(0.1, 0.8));
   }
 
   /** Full mesh up close, the shared simplified index beyond. All-or-nothing:
@@ -387,7 +399,8 @@ export class Figure {
       this.shadows = shadows;
       for (const mesh of this.meshes) mesh.castShadow = shadows;
     }
-    if (this.root.visible) this.setDetail(this.lod ? dist < LOD_NEAR_M : dist < LOD_FAR_M);
+    if (this.root.visible)
+      this.setDetail(this.lod ? dist < this.detail.near : dist < this.detail.far);
     return this.root.visible;
   }
 
@@ -462,7 +475,8 @@ export class CrowdRig {
   private readonly probe: THREE.Object3D;
   private readonly library: Map<string, THREE.AnimationClip>;
   private readonly envelopes: THREE.Sphere[];
-  private readonly gestures: THREE.AnimationClip[];
+  /** The gestures as additive upper-body layers (shared with the staff). */
+  readonly gestures: THREE.AnimationClip[];
   private readonly figures: Figure[] = [];
 
   /** `clips`: every loop any figure will play (the envelopes cover them). */
@@ -493,7 +507,7 @@ export class CrowdRig {
       if (!base && o instanceof THREE.SkinnedMesh) base = o.material as THREE.MeshStandardMaterial;
     });
     if (!base) throw new Error('pinepeakCrowd: template sem SkinnedMesh');
-    this.materials = JACKETS.map((c, i) => jacketMaterial(base!, c, i));
+    this.materials = [...JACKETS, INSTRUCTOR_COLOR].map((c) => jacketMaterial(base!, c));
     this.library = new Map((template.animations ?? []).map((c) => [c.name, c] as const));
     this.gestures = this.clips(gestures).map(gestureLayer);
     // Culling envelopes before anyone is cloned: the probe still stands in
@@ -502,7 +516,7 @@ export class CrowdRig {
   }
 
   /** The clips of that name the GLB actually carries (older exports lack some). */
-  private clips(names: readonly string[]): THREE.AnimationClip[] {
+  clips(names: readonly string[]): THREE.AnimationClip[] {
     return names.flatMap((n) => (this.library.has(n) ? [this.library.get(n)!] : []));
   }
 

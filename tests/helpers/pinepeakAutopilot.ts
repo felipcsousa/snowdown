@@ -48,6 +48,9 @@ const CRUISE_MS: Record<string, number> = {
   black: 21,
 };
 
+/** Speed the autopilot starts with (m/s): the push a lift exit gives. */
+const START_SPEED_MS = 6;
+
 export interface RideTracePoint {
   /** Seconds since the start. */
   t: number;
@@ -109,6 +112,14 @@ export async function ride(
       line[3]!.x - start.x,
       -(line[3]!.z - start.z),
     );
+    // Rolling start, as a rider coming off the lift or across the plaza has
+    // (the tops of the summit runs are nearly flat for their first 35 m).
+    const startYaw = sim.state.player.yaw;
+    physics.setLinvel(sim.playerBody, {
+      x: Math.sin(startYaw) * START_SPEED_MS,
+      y: 0,
+      z: -Math.cos(startYaw) * START_SPEED_MS,
+    });
     let falls = 0;
     let minTerrainClearance = Infinity;
     let maxBoardPenetration = 0;
@@ -125,7 +136,10 @@ export async function ride(
           nearest = i;
         }
       }
-      const target = line[Math.min(line.length - 1, nearest + 2)]!;
+      // Pure pursuit two samples ahead; when it has drifted off the line it
+      // aims closer, so it comes back before the next gate post instead of
+      // tracking the bend from a few metres outside.
+      const target = line[Math.min(line.length - 1, nearest + (best > 2.5 ? 1 : 2))]!;
       const desired = Math.atan2(target.x - p.position.x, -(target.z - p.position.z));
       // Upcoming bend (heading change over the next ~60 m) caps the speed.
       const a0 = line[Math.min(line.length - 1, nearest)]!;

@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FALL_ANIM_SEC,
+  RECOVER_ANIM_SEC,
   RIDER_CLIPS,
   clipBlendRate,
+  fallClips,
   riderAnimTargets,
   bodyPoseWeight,
   clipPlaybackRate,
   type RiderAnimInput,
 } from './riderAnimation';
+import { DEFAULT_TUNING } from '../../simulation/tuning/SnowboardTuning';
 
 const base: RiderAnimInput = {
   seated: false,
@@ -25,6 +29,14 @@ const base: RiderAnimInput = {
 };
 
 const sum = (w: Record<string, number>): number => Object.values(w).reduce((a, b) => a + b, 0);
+
+describe('constants vs the simulation clock', () => {
+  it('the fall clip completes before the sim’s fall settles', () => {
+    // FALL_ANIM_SEC ≤ fallDownSec: the pose reads settled while the tumble
+    // finishes (the clip holds its last sample for the remainder).
+    expect(FALL_ANIM_SEC).toBeLessThanOrEqual(DEFAULT_TUNING.fallDownSec);
+  });
+});
 
 describe('riderAnimTargets', () => {
   it('walking eases continuously out of standing at low speed', () => {
@@ -47,12 +59,30 @@ describe('riderAnimTargets', () => {
     expect(down.weights.walk_carry).toBe(0);
   });
 
-  it('getting up blends into the shake before recovery ends', () => {
+  it('getting up runs to its end and nothing follows it', () => {
     const end = riderAnimTargets({ ...base, condition: 'RECOVERING', conditionSec: 1.15 });
-    expect(end.weights.recover).toBeGreaterThan(0);
-    expect(end.weights.shake).toBeGreaterThan(0);
-    expect(end.weights.recover + end.weights.shake).toBeCloseTo(1);
-    expect(end.progress.shake).toBe(0);
+    expect(end.weights.recover).toBe(1);
+    expect(end.progress.recover).toBeCloseTo(1.15 / RECOVER_ANIM_SEC);
+    const past = riderAnimTargets({ ...base, condition: 'RECOVERING', conditionSec: 5 });
+    expect(past.progress.recover).toBe(1);
+  });
+
+  it('each kind of fall has its own way down and its own way up', () => {
+    const clipsOf = (over: Partial<typeof base>): [string, string] => {
+      const one = (condition: 'FALLEN' | 'RECOVERING'): string => {
+        const w = riderAnimTargets({ ...base, ...over, condition, conditionSec: 0.3 }).weights;
+        const on = RIDER_CLIPS.filter((clip) => w[clip] > 0);
+        expect(on).toHaveLength(1);
+        return on[0]!;
+      };
+      return [one('FALLEN'), one('RECOVERING')];
+    };
+    expect(clipsOf({ fallSide: 'heel', fallKind: 'slam' })).toEqual(['fall', 'recover']);
+    expect(clipsOf({ fallSide: 'heel', fallKind: 'sit' })).toEqual(['fall_sit', 'recover_sit']);
+    // Forward over the toes there is no sitting down: knees and hands.
+    expect(clipsOf({ fallSide: 'toe', fallKind: 'sit' })).toEqual(['fall_toe', 'recover_toe']);
+    expect(clipsOf({ fallSide: 'toe', fallKind: 'slam' })).toEqual(['fall_toe', 'recover_toe']);
+    expect(fallClips(undefined, undefined)).toEqual({ fall: 'fall', recover: 'recover' });
   });
 
   it('releases a held grab to prepare for nearby snow on descent', () => {
@@ -193,12 +223,10 @@ describe('riderAnimTargets', () => {
     expect(w.tuck).toBeCloseTo(0.8);
   });
 
-  it('getting up is followed by shaking the snow off', () => {
+  it('getting up follows the recovery clock', () => {
     const up = riderAnimTargets({ ...base, condition: 'RECOVERING', conditionSec: 0.6 });
     expect(up.weights.recover).toBe(1);
-    const shake = riderAnimTargets({ ...base, condition: 'RECOVERING', conditionSec: 1.8 });
-    expect(shake.weights.shake).toBe(1);
-    expect(shake.progress.shake).toBeCloseTo(0.5);
+    expect(up.progress.recover).toBeCloseTo(0.5);
   });
 
   it('on foot: walks with the board, or stands holding it', () => {
@@ -245,7 +273,15 @@ describe('riderAnimTargets', () => {
 
 describe('clipBlendRate', () => {
   it('one-shots hold their pose during fade-out and walking ignores loop noise', () => {
-    for (const clip of ['fall', 'fall_toe', 'recover', 'recover_toe', 'shake', 'skate'] as const) {
+    for (const clip of [
+      'fall',
+      'fall_toe',
+      'fall_sit',
+      'recover',
+      'recover_toe',
+      'recover_sit',
+      'skate',
+    ] as const) {
       expect(clipPlaybackRate(clip, 1.4, 1.06)).toBe(0);
     }
     expect(clipPlaybackRate('walk_carry', 1.4, 1.06)).toBe(1.4);

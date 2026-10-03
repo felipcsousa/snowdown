@@ -4,6 +4,7 @@ import type { WorldFocus } from '../../Renderer';
 import { BoardSet } from './crowdBoards';
 import { Passengers, type ChairFeed } from './crowdChairs';
 import { CrowdRig, Sight, type Stage } from './crowdFigure';
+import { StaffRig } from './crowdStaff';
 import { RIDER_CLIPS, buildRiders } from './crowdRiders';
 import { WALKER_CLIPS, buildWalkers } from './crowdWalkers';
 import type { LiftDepartures } from './pinepeakLiftDepartures';
@@ -40,6 +41,8 @@ export interface CrowdPlan {
 export interface CrowdVisuals {
   group: THREE.Group;
   update(camera: THREE.Camera, focus: WorldFocus): void;
+  /** The staff's own models arrived: the instructors and the guide wear them. */
+  setStaff(template: THREE.Object3D): void;
   /** Swaps the placeholder slabs for the Blender deck (same poses/colours). */
   setBoardModel(board: THREE.Object3D): void;
   /** A trick was landed at (x, z): whoever saw it may throw their arms up. */
@@ -48,7 +51,7 @@ export interface CrowdVisuals {
 }
 
 /** One-shot gestures layered over whatever a figure is doing. */
-const GESTURES = ['wave', 'cheer'];
+const GESTURES = ['wave', 'cheer', 'clap'];
 /** Longest frame the crowd catches up on (s): a stalled tab does not teleport it. */
 const MAX_STEP_SEC = 0.1;
 
@@ -94,6 +97,11 @@ export function buildCrowd(
       walkers.update(dt, focus);
       passengers.draw(riders.lines, stage.sight, dt);
       stage.boards.flush();
+    },
+    setStaff(template) {
+      const staff = new StaffRig(template, stage.rig, [...WALKER_CLIPS, ...GESTURES]);
+      disposables.push(staff);
+      walkers.setStaff(staff);
     },
     setBoardModel(board) {
       stage.boards.setModel(board);

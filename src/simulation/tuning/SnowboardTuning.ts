@@ -1,10 +1,12 @@
 import { GRAVITY_ACCEL } from '../physics/snowboardMath';
+import { smoothstep01 } from '../math';
 
 /**
  * Centralized snowboard tuning (ADR-012). Every mechanical constant and every
  * response curve of the snowboard model lives here — no magic numbers in
  * systems. Rates are per-second (frame-rate independent); accel figures in
- * m/s²; angles in degrees.
+ * m/s²; angles in degrees. Curve primitives (smoothstep01, clamp01) come
+ * from ../math — the one home for shared scalar math.
  */
 
 /** Surface condition: multiplies available grip and sets kinetic scrub. */
@@ -21,13 +23,6 @@ export const SURFACES: Record<SnowSurface['name'], SnowSurface> = {
   ice: { name: 'ice', gripMultiplier: 0.42, kineticFriction: 0.22 },
   powder: { name: 'powder', gripMultiplier: 0.68, kineticFriction: 0.5 },
 };
-
-/** Length-free smoothstep on [a, b] — the only curve primitive we need. */
-export function smoothstep01(x: number, a: number, b: number): number {
-  if (b <= a) return x >= b ? 1 : 0;
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-}
 
 export interface SnowboardTuning {
   surface: SnowSurface;
@@ -173,6 +168,19 @@ export interface SnowboardTuning {
   /** Extra yaw authority per unit tail weight (loose stance pivots more). */
   tailAuthorityBonus: number;
 
+  // --- grip-limited yaw (Simple assist) ---
+  /** Share of the edge's grip a grip-limited turn may spend on rotation (the
+   *  rest keeps killing the residual slide). */
+  assistGripShare: number;
+  /** Slip (deg) the assist lets the board lead the travel by: a hint of
+   *  slide, short of where the edge starts letting go. */
+  assistSlipTargetDeg: number;
+  /** 1/s — how fast the board may open up to that slip. */
+  assistSlipGain: number;
+  /** The yaw limit fades in between these speeds (m/s): a slow board pivots. */
+  assistLimitFromMs: number;
+  assistLimitFullMs: number;
+
   // --- grip modifiers ---
   /** Extra edge-load grip per unit nose weight (nose bites more). */
   nosePressureBonus: number;
@@ -214,7 +222,9 @@ export const DEFAULT_TUNING: SnowboardTuning = {
   excessiveEdgeRemainder: 0.55,
   slipBreakDeg: 8,
   slipFullReleaseDeg: 45,
-  slipRemainder: 0.2,
+  // 0.3 × 13 m/s² ≈ what kinetic friction gives a sliding board (0.38 g): a
+  // released edge never holds less than plain sliding snow would.
+  slipRemainder: 0.3,
   gripSpeedFullAt: 4,
   gripHighSpeedStart: 22,
   gripHighSpeedEnd: 45,
@@ -255,8 +265,9 @@ export const DEFAULT_TUNING: SnowboardTuning = {
   fallSkidRatioMin: 0.85,
   fallSkidMinSec: 0.25,
   fallDownSec: 0.9,
-  // P16: get up (≈1.2 s) + shake the snow off (≈1.2 s), held in place.
-  fallRecoverSec: 2.4,
+  // Getting up, held in place (≈1.2 s). No ceremony after it: the fall
+  // itself is the cost, and the rider is back on the board.
+  fallRecoverSec: 1.2,
   // P14: a crash costs real speed — the impact eats 45% at once and the
   // sliding body brakes at μ 0.3 while down (was 0.12, barely felt).
   // Swept against the medal autopilot: harder settings strand the Pine
@@ -276,11 +287,19 @@ export const DEFAULT_TUNING: SnowboardTuning = {
   slipStabilityDampDeg: 30,
   tailAuthorityBonus: 0.15,
 
+  assistGripShare: 0.9,
+  assistSlipTargetDeg: 6,
+  assistSlipGain: 4,
+  assistLimitFromMs: 3,
+  assistLimitFullMs: 8,
+
   nosePressureBonus: 0.08,
   brakeGripRelease: 0.45,
 
   tailScrubBonus: 0.25,
-  slipScrubSaturationFactor: 2,
+  // Full scrub by ~56° of slip: with the edge released at 45°, the board is
+  // either gripping or scrubbing — no dead band where it does neither.
+  slipScrubSaturationFactor: 1.25,
 
   popBufferMs: 180,
   skateBufferMs: 200,

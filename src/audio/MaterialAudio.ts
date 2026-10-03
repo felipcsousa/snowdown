@@ -1,4 +1,4 @@
-import type { RideAudioInput } from './rideAudioMix';
+import { boardOnSnow, type RideAudioInput } from './rideAudioMix';
 
 /** Optional material recordings/texture boundary. The shipped assets are authored procedural textures. */
 export class MaterialAudio {
@@ -43,10 +43,9 @@ export class MaterialAudio {
     );
   }
   update(input: RideAudioInput, enabled: boolean): void {
-    const level =
-      enabled && input.riding && input.grounded && !input.onJib
-        ? Math.min(1, input.speedMs / 18)
-        : 0;
+    // Same gate as the mix's `board` layer (boardOnSnow): the recordings and
+    // the procedural layers must agree on when the board speaks.
+    const level = enabled && boardOnSnow(input) ? Math.min(1, input.speedMs / 18) : 0;
     for (const [name, layer] of this.layers) {
       const weight = input.surface[name as keyof typeof input.surface] ?? 0;
       layer.gain.gain.setTargetAtTime(

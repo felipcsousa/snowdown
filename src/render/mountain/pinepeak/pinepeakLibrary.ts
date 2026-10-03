@@ -1,9 +1,11 @@
+import { cutPenFence, gatePortalGeometry } from './stationGate';
 import { collectTemplateParts, meshTemplate, type MeshTemplate } from './meshTemplates';
 export { meshTemplate, type MeshTemplate } from './meshTemplates';
 import { SnowgunAssets } from './snowgunAssets';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { TemplatePart } from './pinepeakVillage';
+import type { TemplatePart, VillageModels } from './pinepeakVillage';
+import { VILLAGE_MODEL_SIZE, type VillageModel } from './villageCollisionTemplates';
 import type { BuildingType } from './pinepeakVillageTypes';
 import type { ParkLibrary } from './parkLibrary';
 import { AMBIENT_KINDS, type AmbientKind } from './pinepeakAmbientProps';
@@ -66,6 +68,9 @@ export interface StationTemplate {
   /** The LOAD/UNLOAD board (null with an older library GLB, which merges it
    *  into the body — that board is then mirrored along with everything else). */
   sign: StationSign | null;
+  /** The player's side gate into the pen (BASE only; see stationGate.ts):
+   *  extra pieces in the body's own material groups. */
+  gate: StationSign | null;
 }
 
 /**
@@ -88,12 +93,18 @@ export interface StationVariants {
 export type AmbientPropTemplates = Partial<Record<AmbientKind, THREE.BufferGeometry>>;
 
 export interface PinePeakLibrary {
-  /** Near-LOD conifer variants (vertex-coloured, share the forest material). */
+  /** Near-LOD conifer variants (vertex-coloured, share the forest material),
+   *  from the least to the most snow-laden. */
   pines: THREE.BufferGeometry[];
+  /** The young tree of the piste sides (null: the procedural sapling). */
+  pineSapling: THREE.BufferGeometry | null;
+  /** Their lighter twins, one per variant (null: the forest decimates its own). */
+  pineLite: THREE.BufferGeometry[] | null;
   snowguns: SnowgunAssets;
   pineFar: THREE.BufferGeometry;
-  /** Mid-distance conifer (null with an older library GLB). */
-  pineMid: THREE.BufferGeometry | null;
+  /** Mid-distance conifers: one per variant, or a single one for all of
+   *  them (empty with an older library GLB). */
+  pineMid: THREE.BufferGeometry[];
   chair: MeshTemplate;
   towerHead: MeshTemplate;
   terminal: MeshTemplate;
@@ -104,6 +115,9 @@ export interface PinePeakLibrary {
   snowcat: MeshTemplate | null;
   /** Village building types (repainted per building by material name). */
   buildings: Map<BuildingType, TemplatePart[]>;
+  /** The generated buildings on their atlas (null without buildings.glb:
+   *  the library's own types stand in). */
+  villageModels: VillageModels | null;
   /** Snowboard rack (null with an older library GLB). */
   boardRack: BoardRackTemplate | null;
   /** Mountain-language props (P21); null when the park GLB is absent. */
@@ -111,6 +125,25 @@ export interface PinePeakLibrary {
   /** AI-generated ambient props (null when ambient-props.glb is absent). */
   ambient: AmbientPropTemplates | null;
   dispose(): void;
+}
+
+/** The generated buildings: every BLD_<MODEL> mesh of buildings.glb, and the
+ *  atlas they all share. Null when the file holds none. */
+function extractVillageModels(root: THREE.Object3D): VillageModels | null {
+  const geometries = new Map<VillageModel, THREE.BufferGeometry>();
+  let material: THREE.MeshStandardMaterial | null = null;
+  for (const model of Object.keys(VILLAGE_MODEL_SIZE) as VillageModel[]) {
+    const mesh = root.getObjectByName(`BLD_${model}`);
+    if (!(mesh instanceof THREE.Mesh)) continue;
+    const g = mesh.geometry as THREE.BufferGeometry;
+    for (const key of Object.keys(g.attributes)) {
+      if (key !== 'position' && key !== 'uv') g.deleteAttribute(key);
+    }
+    geometries.set(model, g);
+    material ??= mesh.material as THREE.MeshStandardMaterial;
+  }
+  if (!material?.map || geometries.size === 0) return null;
+  return { geometries, map: material.map, glow: material.emissiveMap };
 }
 
 /** Vertex-coloured, non-indexed, UV-less: mergeable with the procedural pines. */
@@ -128,6 +161,33 @@ function vertexColorGeometry(root: THREE.Object3D, name: string): THREE.BufferGe
   return merged;
 }
 
+/** The conifers of pines.glb, from the least to the most snow-laden. */
+const PINE_NAMES = ['PINE_FIR', 'PINE_SPRUCE'];
+
+/** The generated conifers stand on a little mound of snow; sunk this far
+ *  (m) it beds into a slope instead of sitting on it like a plinth. */
+const PINE_SINK_M = 0.35;
+function seated(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  geometry.translate(0, -PINE_SINK_M, 0);
+  return geometry;
+}
+
+/** A GLB's vertex colours (RGBA, often normalised bytes) as float RGB: what
+ *  the procedural geometry carries, so the two merge and decimate alike. */
+function rgbColours(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const color = geometry.getAttribute('color');
+  if (color && color.itemSize !== 3) {
+    const rgb = new Float32Array(color.count * 3);
+    for (let i = 0; i < color.count; i++) {
+      rgb[i * 3] = color.getX(i);
+      rgb[i * 3 + 1] = color.getY(i);
+      rgb[i * 3 + 2] = color.getZ(i);
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
+  }
+  return geometry;
+}
+
 /**
  * The ambient props' flat colours as float RGB, so every kind merges with the
  * others (the GLB stores them as normalised bytes). Faces own their vertices:
@@ -138,18 +198,7 @@ export function extractAmbientProps(root: THREE.Object3D): AmbientPropTemplates 
   for (const kind of AMBIENT_KINDS) {
     const name = `AMB_${kind.toUpperCase()}`;
     if (!root.getObjectByName(name)) continue;
-    const geometry = vertexColorGeometry(root, name);
-    const color = geometry.getAttribute('color');
-    if (color && color.itemSize !== 3) {
-      const rgb = new Float32Array(color.count * 3);
-      for (let i = 0; i < color.count; i++) {
-        rgb[i * 3] = color.getX(i);
-        rgb[i * 3 + 1] = color.getY(i);
-        rgb[i * 3 + 2] = color.getZ(i);
-      }
-      geometry.setAttribute('color', new THREE.BufferAttribute(rgb, 3));
-    }
-    out[kind] = geometry;
+    out[kind] = rgbColours(vertexColorGeometry(root, name));
   }
   return out;
 }
@@ -158,10 +207,32 @@ export function extractPinePeakLibrary(
   root: THREE.Object3D,
   park: ParkLibrary | null = null,
   ambientRoot: THREE.Object3D | null = null,
+  /** pines.glb (tools/blender/build_pines.py): the forest's conifers with
+   *  their own distance versions; without it the library's pines stand in. */
+  pinesRoot: THREE.Object3D | null = null,
+  /** buildings.glb (tools/blender/build_buildings.py). */
+  buildingsRoot: THREE.Object3D | null = null,
 ): PinePeakLibrary {
-  const pines = [vertexColorGeometry(root, 'PINE_A'), vertexColorGeometry(root, 'PINE_B')];
-  const pineFar = vertexColorGeometry(root, 'PINE_FAR');
-  const pineMid = root.getObjectByName('PINE_MID') ? vertexColorGeometry(root, 'PINE_MID') : null;
+  const fresh = pinesRoot && PINE_NAMES.every((name) => pinesRoot.getObjectByName(name));
+  const pines = fresh
+    ? PINE_NAMES.map((name) => seated(rgbColours(vertexColorGeometry(pinesRoot, name))))
+    : [vertexColorGeometry(root, 'PINE_A'), vertexColorGeometry(root, 'PINE_B')];
+  const versions = (suffix: string): THREE.BufferGeometry[] | null =>
+    fresh && PINE_NAMES.every((name) => pinesRoot.getObjectByName(name + suffix))
+      ? PINE_NAMES.map((name) => seated(rgbColours(vertexColorGeometry(pinesRoot, name + suffix))))
+      : null;
+  const pineLite = versions('_LITE');
+  const pineSapling =
+    fresh && pinesRoot.getObjectByName('PINE_SAPLING')
+      ? rgbColours(vertexColorGeometry(pinesRoot, 'PINE_SAPLING'))
+      : null;
+  const pineFar =
+    fresh && pinesRoot.getObjectByName('PINE_FAR')
+      ? rgbColours(vertexColorGeometry(pinesRoot, 'PINE_FAR'))
+      : vertexColorGeometry(root, 'PINE_FAR');
+  const pineMid =
+    versions('_MID') ??
+    (root.getObjectByName('PINE_MID') ? [vertexColorGeometry(root, 'PINE_MID')] : []);
   const chair = meshTemplate(root, 'LIFT_CHAIR');
   const towerHead = meshTemplate(root, 'LIFT_TOWER_HEAD');
   const terminal = meshTemplate(root, 'LIFT_TERMINAL');
@@ -195,6 +266,10 @@ export function extractPinePeakLibrary(
   };
   const stationOf = (prefix: string): StationTemplate | null => {
     if (!root.getObjectByName(`${prefix}_shell`)) return null;
+    // The base station's pen opens on its outer side for the player's lane:
+    // the fence run is cut out of the model before it is merged.
+    const ground = root.getObjectByName(`${prefix}_ground`);
+    const gateCut = prefix === 'LIFT_STATION_BASE' && ground ? cutPenFence(ground) > 0 : false;
     const body = meshTemplate(
       root,
       `${prefix}_shell`,
@@ -220,7 +295,24 @@ export function extractPinePeakLibrary(
         sign.geometries.push(g);
       }
     }
-    return { body, wheel: meshTemplate(root, `${prefix}_wheel`), sign };
+    let gate: StationSign | null = null;
+    if (gateCut) {
+      const portal = gatePortalGeometry();
+      gate = { slots: [], geometries: [] };
+      for (const [name, geometry] of [
+        ['LIFT_STEEL', portal.steel],
+        ['LIFT_ORANGE', portal.board],
+      ] as const) {
+        const slot = body.materials.findIndex((m) => m.name === name);
+        if (slot < 0) {
+          geometry.dispose();
+          continue;
+        }
+        gate.slots.push(slot);
+        gate.geometries.push(geometry);
+      }
+    }
+    return { body, wheel: meshTemplate(root, `${prefix}_wheel`), sign, gate };
   };
   const stationBase = stationOf('LIFT_STATION_BASE');
   const stationTop = stationOf('LIFT_STATION_TOP');
@@ -257,9 +349,12 @@ export function extractPinePeakLibrary(
       }),
     );
   }
+  const villageModels = buildingsRoot ? extractVillageModels(buildingsRoot) : null;
   const snowguns = new SnowgunAssets();
   return {
     pines,
+    pineLite,
+    pineSapling,
     snowguns,
     pineFar,
     pineMid,
@@ -270,6 +365,7 @@ export function extractPinePeakLibrary(
     station,
     snowcat,
     buildings,
+    villageModels,
     boardRack,
     park,
     ambient,
@@ -277,8 +373,8 @@ export function extractPinePeakLibrary(
       park?.dispose();
       for (const g of Object.values(ambient ?? {})) g.dispose();
       for (const parts of buildings.values()) for (const p of parts) p.geometry.dispose();
-      for (const g of [...pines, pineFar]) g.dispose();
-      pineMid?.dispose();
+      for (const g of [...pines, ...(pineLite ?? []), ...pineMid, pineFar]) g.dispose();
+      pineSapling?.dispose();
       const templates = [chair, towerHead, terminal, bullwheel];
       if (station) {
         // base/top may be the same shared template: dispose each once.
@@ -286,6 +382,7 @@ export function extractPinePeakLibrary(
           templates.push(st.body, st.wheel);
           // the sign shares the body's materials, so only its geometry is ours
           for (const g of st.sign?.geometries ?? []) g.dispose();
+          for (const g of st.gate?.geometries ?? []) g.dispose();
         }
       }
       if (snowcat) templates.push(snowcat);

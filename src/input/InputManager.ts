@@ -1,10 +1,10 @@
 import { isActionsActive, type InputSource, type RawActions } from './InputSource';
 import { zeroActions } from './InputSource';
 import { INPUT_TUNING } from './InputTuning';
+import { clamp01 } from '../simulation/math';
 import {
   createInputSnapshot,
   clampAxis,
-  clamp01,
   type InputSnapshot,
 } from '../simulation/state/InputSnapshot';
 
@@ -104,7 +104,7 @@ export class InputManager {
   private sampleOwner(dtSec: number): RawActions {
     const merged = zeroActions();
     if (this.owner) {
-      const actions = this.owner.sample();
+      const actions = this.owner.sample(dtSec);
       if (isActionsActive(actions)) {
         this.ownerIdleSec = 0;
         return actions;
@@ -114,7 +114,7 @@ export class InputManager {
       this.owner = null; // hold expired — ownership is up for grabs below
     }
     for (const source of this.sources) {
-      const actions = source.sample();
+      const actions = source.sample(dtSec);
       if (isActionsActive(actions)) {
         this.owner = source;
         this.ownerIdleSec = 0;

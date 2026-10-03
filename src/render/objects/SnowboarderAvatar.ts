@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BoardSurfaceClearance, type BoardSurfaceProbe } from './boardSurfaceClearance';
+import { PLAYER_JACKET_COLOR, HERO_JACKET_RED, installJacketRecolour } from './jacketRecolour';
 import type { Vec3 } from '../../simulation/state/Vec3';
 import { cross } from '../../simulation/physics/snowboardMath';
 import { disposeObject3D } from '../disposeObject3D';
@@ -45,7 +46,8 @@ const CARRY_EDGE_M = 0.15;
 /** Nose raised and tail lowered, like a relaxed grip beside the hip. */
 const CARRY_PITCH_RAD = 0.35;
 /** R_Hand is the wrist joint; the grip sits on the glove's outside surface. */
-const CARRY_GRIP_OUTSET_M = 0.04;
+// (Far enough out to clear the cargo pockets of the player's rider too.)
+const CARRY_GRIP_OUTSET_M = 0.065;
 const CARRY_AXIS = new THREE.Vector3(0, 0, 1);
 const CARRY_PITCH_AXIS = new THREE.Vector3(1, 0, 0);
 const CARRY_PITCH_Q = new THREE.Quaternion().setFromAxisAngle(CARRY_PITCH_AXIS, CARRY_PITCH_RAD);
@@ -74,6 +76,8 @@ const BOARD_HALF_LEN = 0.775;
 /** Boot centre along the ankle→toe-base direction (heel behind the ankle,
  *  toe tip past the toe base): 0.73 lands mid-boot on the Tripo rig. */
 const BOOT_CENTER_T = 0.73;
+/** Height of the rider's middle over the board (m): what a tumble turns about. */
+const TUMBLE_PIVOT_M = 0.6;
 
 /**
  * T-pose → stance warp (model space, height = 1): vertices beyond the shoulder
@@ -131,6 +135,10 @@ export class SnowboarderAvatar {
   /** Uniform scale of the skinned rider (goofy mirrors its chest axis). */
   private skinnedScale = 1;
   private stance: Stance = 'regular';
+  /** Notebook jacket: target colour and how much of it shows (0 = the
+   *  model's own orange). Shared by every rider material's recolour. */
+  private readonly jacketColor = new THREE.Color(PLAYER_JACKET_COLOR);
+  private readonly jacketMix = { value: 0 };
   /** Rig-space shift that centres both boots on the deck (measured once on
    *  the first animated frame — the bbox centre is skewed by the backpack). */
   private footOffset: THREE.Vector3 | null = null;
@@ -292,8 +300,17 @@ export class SnowboarderAvatar {
    * brake, tuck, skate, air, grab, fall, recover, seated). No CPU warps — the
    * skeleton drives the pose. Planted/scaled exactly like attachModel; every
    * clip plays in one AnimationMixer and setAnimState drives the blend.
+   *
+   * `crowd` is the template the world's crowds are cloned from and owns the
+   * clips; `hero`, when given, is a denser mesh on the same skeleton for the
+   * player alone — it borrows the clips and gets the hero jacket's own base
+   * red in the recolour (the knowledge of which constant fits which GLB
+   * lives here, not with the callers).
    */
-  attachSkinnedModel(gltfScene: THREE.Object3D): void {
+  attachSkinnedModel(crowd: THREE.Object3D, hero?: THREE.Object3D | null): void {
+    if (hero) hero.animations = crowd.animations;
+    const gltfScene = hero ?? crowd;
+    const jacketRed = hero ? HERO_JACKET_RED : undefined;
     gltfScene.updateWorldMatrix(true, true);
     const box = new THREE.Box3().setFromObject(gltfScene);
     const size = new THREE.Vector3();
@@ -309,6 +326,13 @@ export class SnowboarderAvatar {
         if (material instanceof THREE.MeshStandardMaterial) {
           material.flatShading = true;
           material.roughness = Math.min(material.roughness, 0.72);
+          installJacketRecolour(
+            material,
+            this.jacketColor,
+            'player-jacket',
+            this.jacketMix,
+            jacketRed,
+          );
           material.needsUpdate = true;
         }
       }
@@ -355,6 +379,13 @@ export class SnowboarderAvatar {
     if (this.clipActions.size === 0) {
       console.warn('SnowboarderAvatar: rider GLB ships no riding clips; bind pose only');
     }
+  }
+
+  /** Jacket colour (sRGB); null wears the model's own. Skinned rider only —
+   *  the fallback bodies keep their look. */
+  setJacket(color: number | null): void {
+    this.jacketMix.value = color === null ? 0 : 1;
+    if (color !== null) this.jacketColor.setHex(color);
   }
 
   /** Front foot: goofy mirrors the rider across its chest axis (right foot
@@ -789,6 +820,18 @@ export class SnowboarderAvatar {
     // binds them — its pose comes from the clips + the body layer).
     this.morphs.update(leanRad, speed, edgePressure, grounded, controlAuthority, drive);
     this.sprayAnchor.position.x = -Math.sign(leanRad) * 0.16;
+  }
+
+  /** Over the board's long axis, about the rider's middle rather than the
+   *  snow: the body goes round in the air above the board's track instead
+   *  of swinging through the ground. */
+  applyTumbleRoll(rollRad: number): void {
+    const rider = this.object;
+    // Positive = over the toe rail: the rider's local +X, so a negative
+    // turn about the board's forward axis (+Z).
+    rider.translateY(TUMBLE_PIVOT_M);
+    rider.rotateZ(-rollRad);
+    rider.translateY(-TUMBLE_PIVOT_M);
   }
 
   /** Clears the deck after banking/animation, without moving the physics body. */

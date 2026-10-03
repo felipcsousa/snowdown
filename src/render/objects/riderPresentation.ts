@@ -1,7 +1,9 @@
 import type { PlayerState } from '../../simulation/state/PlayerState';
 import { travelAlong } from '../../simulation/physics/snowboardMath';
 import { popCharge01 } from '../../simulation/systems/popPolicy';
-import { RECOVER_ANIM_SEC, SHAKE_ANIM_SEC, type RiderAnimInput } from './riderAnimation';
+import type { RiderAnimInput } from './riderAnimation';
+import { NO_FALL, fallRotations, fallStyleFor, type FallStyle } from './fallStyle';
+import { DEFAULT_TUNING } from '../../simulation/tuning/SnowboardTuning';
 
 /**
  * Stateful rider presentation over one rendered frame (the frame-glue twin
@@ -30,6 +32,10 @@ export interface RiderFrameRotations {
   pitchRad: number;
   /** Boardslide: the board swings across the jib box. */
   slideYawRad: number;
+  /** A fall: the body spinning flat on the snow as it slides (about up)… */
+  fallSpinRad: number;
+  /** …and tumbling over the board's long axis, about the rider's middle. */
+  fallRollRad: number;
 }
 
 /** Spray and board-track drivers for the frame. */
@@ -38,8 +44,9 @@ export interface RiderFrameFeedback {
   sprayStrength: number;
   /** Fraction of the spray thrown as a tall curtain (loaded carve). */
   sprayCurtain: number;
-  /** Snow puffs while the rider shakes the snow off (RECOVERING window). */
-  shakePuffs: boolean;
+  /** Snow thrown up by a body sliding / tumbling on it, already scaled for
+   *  the spray system (0 = none). */
+  tumblePuffStrength: number;
   /** The board leaves a track this frame (on the ground, riding, not seated). */
   trailContact: boolean;
   /** Track-width driver: 1 while a body slides, else the brake amount. */
@@ -61,8 +68,8 @@ export class RiderPresentation {
   private switchBlend = 0;
   /** 0..1 boardslide yaw blend (jib boxes). */
   private slideBlend = 0;
-  /** Which edge put the rider down (sampled on the fall tick). */
-  private fallSide: 'toe' | 'heel' = 'heel';
+  /** How the fall in progress looks (decided on the fall tick). */
+  private fall: FallStyle = NO_FALL;
   /** 0..1 landing absorption pulse (decays after touchdown). */
   private landingPulse = 0;
 
@@ -99,8 +106,21 @@ export class RiderPresentation {
     // Which edge put the rider down (sampled on the fall tick) and a landing
     // absorption pulse sized by the touchdown's vertical speed.
     if (curr.condition === 'FALLEN' && prev.condition !== 'FALLEN') {
-      this.fallSide = prev.board.edgeAngleDeg > 5 ? 'toe' : 'heel';
+      this.fall = fallStyleFor(
+        Math.hypot(prev.velocity.x, prev.velocity.z),
+        prev.board.edgeAngleDeg,
+        prev.board.slipAngleDeg,
+      );
     }
+    const fallen = curr.condition === 'FALLEN';
+    const tumble =
+      fallen || curr.condition === 'RECOVERING'
+        ? fallRotations(
+            this.fall,
+            fallen ? curr.conditionSec / DEFAULT_TUNING.fallDownSec : 1,
+            fallen ? 0 : curr.conditionSec,
+          )
+        : null;
     if (curr.grounded && !prev.grounded && prev.airtimeSec > 0.2) {
       this.landingPulse = Math.max(this.landingPulse, Math.min(1, Math.abs(prev.velocity.y) / 7));
     }
@@ -122,7 +142,8 @@ export class RiderPresentation {
       tuck: input.tuck,
       skatePulse: input.skatePulse,
       steer: input.steer,
-      fallSide: this.fallSide,
+      fallSide: this.fall.side,
+      fallKind: this.fall.kind,
       landing: this.landingPulse,
       onFoot: curr.onFoot,
       skid: curr.board.skidRatio,
@@ -144,22 +165,28 @@ export class RiderPresentation {
     const carve = Math.min(1, Math.abs(curr.board.edgeAngleDeg) / 50);
     const slide = Math.min(1, Math.max(curr.board.skidRatio, input.brake));
     const speedK = Math.min(1, Math.max(0, (speedMs - 4) / 10));
+    // A body sliding on the snow throws it up from where it lies: a light
+    // puff even at a crawl, building with the slide's speed.
+    const tumblePuffs = fallen && curr.grounded ? Math.min(1, hv / 8) : 0;
     const feedback: RiderFrameFeedback = {
       sprayStrength:
         curr.grounded && !curr.onFoot ? speedK * (0.12 + 0.5 * carve + 0.6 * slide) : 0,
       sprayCurtain: curr.grounded
         ? speedK * Math.pow(carve, 1.3) * (0.5 + 0.5 * curr.board.edgePressure) * (1 - slide)
         : 0,
-      shakePuffs:
-        curr.condition === 'RECOVERING' &&
-        curr.conditionSec > RECOVER_ANIM_SEC &&
-        curr.conditionSec < RECOVER_ANIM_SEC + SHAKE_ANIM_SEC * 0.9,
+      tumblePuffStrength: tumblePuffs > 0 ? 0.25 + 0.55 * tumblePuffs : 0,
       trailContact: curr.grounded && !seated && !curr.onFoot,
       trailBrake: curr.condition === 'FALLEN' ? 1 : input.brake,
     };
 
     return {
-      rot: { yawRad, pitchRad, slideYawRad },
+      rot: {
+        yawRad,
+        pitchRad,
+        slideYawRad,
+        fallSpinRad: tumble?.spinRad ?? 0,
+        fallRollRad: tumble?.rollRad ?? 0,
+      },
       switchBlend: this.switchBlend,
       anim,
       feedback,

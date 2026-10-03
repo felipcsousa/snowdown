@@ -34,11 +34,29 @@ class RiderPoseTests(unittest.TestCase):
             for actual, expected in zip(start[key], end[key]):
                 self.assertAlmostEqual(actual, expected, places=8)
 
-    def test_shake_returns_to_the_riding_pose(self):
-        final = poses["clip_shake"](1.0)
-        for key in ("hip", "spine", "head"):
-            for actual, expected in zip(final[key], poses["STANCE"][key]):
-                self.assertAlmostEqual(actual, expected, places=8)
+    def test_gestures_start_and_end_on_the_standing_pose(self):
+        # The runtime layers them additively over frame 0.
+        for clip in ("clip_wave", "clip_cheer", "clip_clap"):
+            start, end = poses[clip](0.0), poses[clip](1.0)
+            for key in ("hip", "spine", "head", "shoulderL", "shoulderR"):
+                for actual, expected in zip(start[key], poses["STAND"].get(key, poses["NEUTRAL"][key])):
+                    self.assertAlmostEqual(actual, expected, places=8)
+                for actual, expected in zip(end[key], start[key]):
+                    self.assertAlmostEqual(actual, expected, places=8)
+            for side in "LR":
+                self.assertAlmostEqual(start.get(f"hand{side}W", 0.0), 0.0, places=8)
+                self.assertAlmostEqual(end.get(f"hand{side}W", 0.0), 0.0, places=8)
+
+    def test_idles_loop_without_a_seam(self):
+        for clip in ("clip_stand", "clip_chat_a", "clip_chat_b", "clip_warm", "clip_spot",
+                     "clip_queue_idle", "clip_teach_beckon", "clip_teach_demo", "clip_teach_point"):
+            start, end = poses[clip](0.0), poses[clip](1.0)
+            self.assertEqual(set(start), set(end))
+            for key, value in start.items():
+                a = value if isinstance(value, tuple) else (value,)
+                b = end[key] if isinstance(end[key], tuple) else (end[key],)
+                for actual, expected in zip(a, b):
+                    self.assertAlmostEqual(actual, expected, places=6, msg=f"{clip} {key}")
 
 
 result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(RiderPoseTests))

@@ -93,7 +93,8 @@ export class RideAudio {
     const now = g.ctx.currentTime;
     g.master.gain.setTargetAtTime(this.volumes.master, now, 0.04);
     g.fx.gain.setTargetAtTime(this.paused ? 0 : this.volumes.effects, now, 0.05);
-    g.ride.gain.setTargetAtTime(this.paused ? 0 : this.volumes.effects, now, 0.08);
+    // Not g.ride: its gain has ONE writer, update() (which owns the pause
+    // mute for the ride bus too).
     g.world.gain.setTargetAtTime(this.volumes.ambience * (this.paused ? 0.2 : 1), now, 0.1);
     g.ui.gain.setTargetAtTime(this.volumes.ui, now, 0.03);
   }
@@ -171,14 +172,15 @@ export class RideAudio {
 
   /**
    * Per frame: ramps every layer toward the mix and runs the rhythmic
-   * one-shots (footsteps, chair creak, tower clatter).
+   * one-shots (footsteps, chair creak, tower clatter). The ride bus's gain
+   * has this method as its single writer (pause = mute).
    */
-  update(enabled: boolean, input: RideAudioInput, dtSec: number, liftTowerDistM = Infinity): void {
+  update(input: RideAudioInput, dtSec: number, liftTowerDistM = Infinity): void {
     const g = this.graph;
     if (!g) return;
     const now = g.ctx.currentTime;
-    g.ride.gain.setTargetAtTime(enabled && !this.paused ? this.volumes.effects : 0, now, 0.1);
-    this.materials?.update(input, enabled && !this.paused);
+    g.ride.gain.setTargetAtTime(this.paused ? 0 : this.volumes.effects, now, 0.1);
+    this.materials?.update(input, !this.paused);
     this.surface = input.surface;
     const m = rideAudioMix(input);
     this.last = m;
@@ -221,7 +223,6 @@ export class RideAudio {
     set(g.crowd.gain.gain, m.crowdGain, T_WORLD);
     set(g.liftHum.gain, m.liftHumGain, 0.8);
 
-    if (!enabled) return;
     const dt = Math.min(0.1, Math.max(0, dtSec));
     // Footsteps at the walking cadence.
     if (m.stepRate > 0) {
@@ -262,9 +263,9 @@ export class RideAudio {
    * board slapping flat, the bindings rattling, the jacket. Big ones duck the
    * continuous layers and add a low boom tail.
    */
-  landing(enabled: boolean, strength01: number, sketchy = false): void {
+  landing(strength01: number, sketchy = false): void {
     const g = this.graph;
-    if (!enabled || !g) return;
+    if (!g) return;
     const s = Math.min(1, Math.max(0, strength01));
     this.materials?.landing(s);
     const now = g.ctx.currentTime;
@@ -330,9 +331,9 @@ export class RideAudio {
   }
 
   /** Crash: a tumble of body hits, then the rider sliding to a stop. */
-  fall(enabled: boolean): void {
+  fall(): void {
     const g = this.graph;
-    if (!enabled || !g) return;
+    if (!g) return;
     const now = g.ctx.currentTime;
     const soft = this.surface.powder;
     for (const [dt, gv, hz] of [
@@ -358,9 +359,9 @@ export class RideAudio {
   }
 
   /** Pop: the tail snapping off the snow — a knock, a click, a puff. */
-  pop(enabled: boolean): void {
+  pop(): void {
     const g = this.graph;
-    if (!enabled || !g) return;
+    if (!g) return;
     const now = g.ctx.currentTime;
     this.thump(g, now, 0.28, 190, 90, 0.035);
     this.noiseBurst(g, now, 0.12, 1900, 4, 0.012, 'bandpass');
@@ -376,9 +377,9 @@ export class RideAudio {
   }
 
   /** Edge-to-edge under load: bindings creak and the new edge bites. */
-  edgeChange(enabled: boolean, intensity01: number): void {
+  edgeChange(intensity01: number): void {
     const g = this.graph;
-    if (!enabled || !g || intensity01 <= 0) return;
+    if (!g || intensity01 <= 0) return;
     const s = Math.min(1, intensity01);
     const now = g.ctx.currentTime;
     this.creak(0.035 * s, now);
@@ -395,18 +396,18 @@ export class RideAudio {
   }
 
   /** Onto a jib box: the base smacks the plastic top. */
-  jibOn(enabled: boolean): void {
+  jibOn(): void {
     const g = this.graph;
-    if (!enabled || !g) return;
+    if (!g) return;
     const now = g.ctx.currentTime;
     this.thump(g, now, 0.22, 170, 90, 0.04);
     this.noiseBurst(g, now, 0.14, 2400, 2.5, 0.025, 'bandpass');
   }
 
   /** Needles brushing clothing, followed by a softer branch settling. */
-  foliage(enabled: boolean, strength: number): void {
+  foliage(strength: number): void {
     const g = this.graph;
-    if (!enabled || !g) return;
+    if (!g) return;
     const now = g.ctx.currentTime;
     const s = Math.max(0, Math.min(1, strength));
     this.noiseBurst(g, now, 0.12 * s, 3400, 0.65, 0.075, 'bandpass', 0.018);
@@ -414,16 +415,16 @@ export class RideAudio {
   }
 
   /** Skate push: a short crunch. */
-  crunch(enabled: boolean): void {
+  crunch(): void {
     const g = this.graph;
-    if (!enabled || !g) return;
+    if (!g) return;
     this.noiseBurst(g, g.ctx.currentTime, 0.18, 1800, 0.8, 0.06, 'bandpass');
   }
 
   /** Chair clunk when the lift picks you up or lets you off. */
-  liftClunk(enabled: boolean): void {
+  liftClunk(): void {
     const g = this.graph;
-    if (!enabled || !g) return;
+    if (!g) return;
     const now = g.ctx.currentTime;
     this.thump(g, now, 0.3, 140, 70, 0.08);
     this.noiseBurst(g, now + 0.005, 0.12, 900, 3, 0.03, 'bandpass');
@@ -434,9 +435,9 @@ export class RideAudio {
    * Crowd reaction to a landed trick nearby: a swell of voices (and a
    * whistle for the big ones). `strength01` = trick size × proximity.
    */
-  cheer(enabled: boolean, strength01: number): void {
+  cheer(strength01: number): void {
     const g = this.graph;
-    if (!enabled || !g || strength01 < 0.05) return;
+    if (!g || strength01 < 0.05) return;
     const s = Math.min(1, strength01);
     const now = g.ctx.currentTime;
     for (const [hz, q] of [

@@ -15,6 +15,7 @@ import {
   VILLAGE_CAFE_WEST,
   VILLAGE_FIRE,
   baseCafeCentre,
+  yawToward,
 } from './pinepeakNodes';
 
 /**
@@ -32,7 +33,8 @@ import {
  * props, so what you see is what you hit.
  *
  * Templates face glTF +Z (Blender −Y), so `yaw: 0` points a prop's front at
- * +Z (uphill, project-wide); `facing()` turns it toward a point instead.
+ * +Z (uphill, project-wide); `yawToward()` (pinepeakNodes) turns it toward a
+ * point instead.
  */
 
 export const AMBIENT_KINDS = [
@@ -90,11 +92,6 @@ export const AMBIENT_BOX: Partial<Record<AmbientKind, { w: number; d: number; h:
   skibench: { w: 1.6, d: 1.0, h: 0.9 },
 };
 
-/** Yaw that turns a prop's front toward a point. */
-export function facing(x: number, z: number, toX: number, toZ: number): number {
-  return Math.atan2(toX - x, toZ - z);
-}
-
 function s(
   zone: string,
   kind: AmbientKind,
@@ -128,7 +125,7 @@ function terrace(zone: string, c: XZ, f: NodeFrame, cafes: 4 | 5): AmbientSpot[]
   const out: AmbientSpot[] = [];
   const put = (kind: AmbientKind, r: number, u: number, turn = 0, scale?: number): void => {
     const p = offsetIn(c, f, r, u);
-    out.push(s(zone, kind, p.x, p.z, facing(p.x, p.z, c.x, c.z) + turn, scale));
+    out.push(s(zone, kind, p.x, p.z, yawToward(p.x, p.z, c.x, c.z) + turn, scale));
   };
   put('cafe', -4.9, 1.4, 0.3);
   put('cafe', 0.2, 4.2, -0.2);
@@ -149,11 +146,18 @@ function firePit(zone: string, c: XZ): AmbientSpot[] {
     const a = (deg * Math.PI) / 180;
     const x = c.x + Math.cos(a) * 5.4;
     const z = c.z + Math.sin(a) * 5.4;
-    out.push(s(zone, 'skibench', x, z, facing(x, z, c.x, c.z) + Math.PI / 2));
+    out.push(s(zone, 'skibench', x, z, yawToward(x, z, c.x, c.z) + Math.PI / 2));
   }
-  out.push(s(zone, 'snowman', c.x + 9.2, c.z + 5.4, facing(c.x + 9.2, c.z + 5.4, c.x, c.z)));
+  out.push(s(zone, 'snowman', c.x + 9.2, c.z + 5.4, yawToward(c.x + 9.2, c.z + 5.4, c.x, c.z)));
   out.push(
-    s(zone, 'snowman', c.x + 11.2, c.z + 4.2, facing(c.x + 11.2, c.z + 4.2, c.x, c.z) + 0.3, 0.7),
+    s(
+      zone,
+      'snowman',
+      c.x + 11.2,
+      c.z + 4.2,
+      yawToward(c.x + 11.2, c.z + 4.2, c.x, c.z) + 0.3,
+      0.7,
+    ),
   );
   return out;
 }
@@ -180,7 +184,7 @@ export const AMBIENT_SPOTS: readonly AmbientSpot[] = [
   s('pine-top', 'toboggan', -505.5, 633, 2.4),
   s('ridge-top', 'toboggan', 391, 658, 0.3),
   // --- Easter egg: an igloo in a clearing off the Lake Route.
-  s('igloo', 'igloo', -726, -448, 0.8),
+  s('igloo', 'igloo', -732, -452, 0.8),
   // --- Foxes on open snow at the tree line, 14 m off a piste edge with a clear
   // line of sight from it (tests/pinepeakAmbientProps asserts the distances).
   s('fox', 'fox', 593.2, -4.1, 2.0),

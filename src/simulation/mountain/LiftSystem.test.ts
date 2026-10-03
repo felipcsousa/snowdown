@@ -227,3 +227,106 @@ describe('LiftSystem', () => {
     expect(system.chairCount('lift-test')).toBeGreaterThanOrEqual(4);
   });
 });
+
+describe('LiftSystem side exits', () => {
+  const left = { position: { x: -5, y: 130, z: -52 }, yawDeg: -90, label: 'Left Run' };
+  const right = { position: { x: 30, y: 130, z: -52 }, yawDeg: 90, label: 'Right Run' };
+  const withChoices = {
+    ...definition,
+    lifts: definition.lifts.map((lift) => ({
+      ...lift,
+      exitChoices: { left, right },
+      // The side-exit top is a plaza: every exit keeps the dismount push.
+      plazaTop: true,
+    })),
+  };
+  const exit = definition.spawnPoints.find((spawn) => spawn.id === 'lift-exit')!;
+
+  /** Boards, skips to the top and gets off holding `steer(ticksSinceStandingUp)`. */
+  function getOff(steer: (sinceTicks: number) => number): PlayerState {
+    const physics = new StubPhysicsWorld();
+    const handle = physics.createBody({
+      bodyType: 'dynamic',
+      shape: { kind: 'capsule', halfHeight: 0.5, radius: 0.3 },
+      position: { x: 0, y: 62, z: 0 },
+      lockRotations: true,
+    });
+    const system = new LiftSystem(withChoices, physics, handle);
+    const player = playerAtBoarding();
+    let tick = 0;
+    system.update(tick++, FIXED_DT, player, { ...NO_INPUT, interactPressed: true });
+    for (let i = 0; i < 72; i++) system.update(tick++, FIXED_DT, player, NO_INPUT);
+    system.update(tick++, FIXED_DT, player, { ...NO_INPUT, liftSkipToTop: true });
+    let since = 0;
+    for (let i = 0; i < 600 && system.transport.status !== 'RIDING'; i++) {
+      const off = system.transport.status === 'DISEMBARKING';
+      system.update(tick++, FIXED_DT, player, { ...NO_INPUT, steer: steer(off ? since++ : 0) });
+    }
+    expect(system.transport.status).toBe('RIDING');
+    return player;
+  }
+
+  const speedOf = (p: PlayerState): number => Math.hypot(p.velocity.x, p.velocity.z);
+
+  it('not leaning leaves by the exit spawn, with the plaza push', () => {
+    const player = getOff(() => 0);
+    expect(player.position.x).toBeCloseTo(exit.position.x, 3);
+    expect(player.position.z).toBeCloseTo(exit.position.z, 3);
+    expect(Math.cos(player.yaw - (exit.yawDeg * Math.PI) / 180)).toBeCloseTo(1, 6);
+    expect(speedOf(player)).toBeCloseTo(6, 6);
+  });
+
+  it('leaning left or right releases at that side’s own point and heading', () => {
+    for (const [steer, choice] of [
+      [-1, left],
+      [1, right],
+    ] as const) {
+      const player = getOff(() => steer);
+      expect(player.position.x).toBeCloseTo(choice.position.x, 3);
+      expect(player.position.z).toBeCloseTo(choice.position.z, 3);
+      expect(player.velocity.x).toBeCloseTo(steer * 6, 6);
+      expect(player.velocity.z).toBeCloseTo(0, 6);
+    }
+  });
+
+  it('a timid lean picks nothing; letting go keeps the side picked', () => {
+    expect(getOff(() => 0.2).position.x).toBeCloseTo(exit.position.x, 3);
+    expect(getOff((since) => (since < 5 ? 1 : 0)).position.x).toBeCloseTo(right.position.x, 3);
+  });
+
+  it('a change of mind just after standing up is honoured, a late one is not', () => {
+    expect(getOff((since) => (since < 20 ? -1 : 1)).position.x).toBeCloseTo(right.position.x, 3);
+    expect(getOff((since) => (since < 70 ? 0 : 1)).position.x).toBeCloseTo(exit.position.x, 3);
+  });
+
+  it('the slide never jumps, even when re-planned mid-way', () => {
+    const physics = new StubPhysicsWorld();
+    const handle = physics.createBody({
+      bodyType: 'dynamic',
+      shape: { kind: 'capsule', halfHeight: 0.5, radius: 0.3 },
+      position: { x: 0, y: 62, z: 0 },
+      lockRotations: true,
+    });
+    const system = new LiftSystem(withChoices, physics, handle);
+    const player = playerAtBoarding();
+    let tick = 0;
+    system.update(tick++, FIXED_DT, player, { ...NO_INPUT, interactPressed: true });
+    for (let i = 0; i < 72; i++) system.update(tick++, FIXED_DT, player, NO_INPUT);
+    system.update(tick++, FIXED_DT, player, { ...NO_INPUT, liftSkipToTop: true });
+    let since = 0;
+    let maxStep = 0;
+    for (let i = 0; i < 600 && system.transport.status !== 'RIDING'; i++) {
+      const off = system.transport.status === 'DISEMBARKING';
+      const before = { ...player.position };
+      system.update(tick++, FIXED_DT, player, { ...NO_INPUT, steer: off && since++ > 25 ? 1 : 0 });
+      if (off) {
+        maxStep = Math.max(
+          maxStep,
+          Math.hypot(player.position.x - before.x, player.position.z - before.z),
+        );
+      }
+    }
+    expect(player.position.x).toBeCloseTo(right.position.x, 3);
+    expect(maxStep).toBeLessThan(0.5);
+  });
+});

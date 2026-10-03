@@ -30,6 +30,12 @@ import { SnowSpray } from './objects/SnowSpray';
 import { SnowTrail } from './objects/SnowTrail';
 import { ContactShadow } from './objects/ContactShadow';
 import { RiderPresentation } from './objects/riderPresentation';
+import {
+  boardingSkatePulse,
+  riderFrame,
+  riderSeated,
+  type RiderDriveInput,
+} from './objects/riderFrame';
 import { PostFX, supportsPostFX } from './PostFX';
 import { installValleyMist } from './valleyMist';
 import type { Stance } from './stance';
@@ -62,14 +68,6 @@ export interface WorldFocus extends FoliageRider {
   lift: { id: string; status: 'boarding' | 'riding'; chair: number; progress: number } | null;
 }
 
-/** The rider's own place on a chair: one end of it (m off its middle, toward
- *  the chair's right), so whoever boards with them takes the other end. */
-export const PLAYER_SEAT_SIDE_M = 0.52;
-/** Boarding: the rider skates to the loading line, then sits as the chair
- *  comes in; getting off they stay seated for the first of the slide. */
-const BOARD_SIT_FROM = 0.84;
-const BOARD_SKATE_UNTIL = 0.6;
-const UNLOAD_SEATED_UNTIL = 0.15;
 /** Contact-shadow ground probe: straight down, this far (m). */
 const GROUND_PROBE_DOWN: Vec3 = { x: 0, y: -1, z: 0 };
 const GROUND_PROBE_MAX_M = 40;
@@ -100,6 +98,11 @@ export interface WorldVisuals {
   /** The skinned rider is ready (its GLB scene, clips on `.animations`):
    *  worlds may populate crowds from it. Called once, whichever lands first. */
   setCharacter?(template: THREE.Object3D): void;
+  /** The staff's models are ready (one skinned mesh per person, on the
+   *  rider's skeleton): the instructors and the guide may wear them. */
+  setStaff?(template: THREE.Object3D): void;
+  /** The heliski helicopter's model is ready (it parks on the helipad). */
+  setHelicopter?(template: THREE.Object3D): void;
   /** The Blender snowboard deck is ready (crowd boards may use it). */
   setBoardModel?(board: THREE.Object3D): void;
   /** Personal bests per piste (start boards show them). */
@@ -107,19 +110,8 @@ export interface WorldVisuals {
   dispose(): void;
 }
 
-/** Presentation-only bank; board frame itself follows the ground normal. */
-// r39: 0.62 -> 0.72 rad and full bank at 50° (was 60°) — the reference rider
-// carves with ~30° of body lean at mid edge angles; the sim's carve pulses
-// peak ~35°, which must read aggressive, not upright.
-const MAX_BANK_RAD = 0.72;
-
 /** Adaptive resolution floor (fraction of the native pixel ratio). */
 const MIN_RES_SCALE = 0.55;
-
-/** Positive edge loads the +X rail: local Z rotation must be negative. */
-function bankingFromEdge(edgeAngleDeg: number, grounded: boolean): number {
-  return -THREE.MathUtils.clamp(edgeAngleDeg / 50, -1, 1) * MAX_BANK_RAD * (grounded ? 1 : 0.4);
-}
 
 /**
  * Render adapter — the only module of the render layer. Owns the THREE.Scene
@@ -147,10 +139,10 @@ export class Renderer {
     chair: -1,
     progress: 0,
   };
-  private readonly seatForward: Vec3 = { x: 0, y: 0, z: -1 };
+  /** Seat-right scratch: refreshed from the player's yaw every seated frame
+   *  and kept otherwise — the frame plan's seat offset builds from it,
+   *  deliberately stale through the stand-up decay (see riderFrame.ts). */
   private readonly seatRight: Vec3 = { x: 1, y: 0, z: 0 };
-  private readonly seatUp: Vec3 = { x: 0, y: 1, z: 0 };
-  private readonly seatAt: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly resizeObserver: ResizeObserver;
   private containerSize = { width: 1, height: 1 };
   private readonly drawingSize = new THREE.Vector2();
@@ -190,6 +182,9 @@ export class Renderer {
   private readonly trail = new SnowTrail();
   /** Skinned rider scene, kept for world crowds (setCharacter). */
   private characterTemplate: THREE.Object3D | null = null;
+  private helicopterTemplate: THREE.Object3D | null = null;
+  /** Staff characters, kept for world crowds (setStaff). */
+  private staffTemplate: THREE.Object3D | null = null;
   /** Blender deck, kept for world crowds (setBoardModel). */
   private boardTemplate: THREE.Object3D | null = null;
   private readonly trailSample = {
@@ -286,50 +281,25 @@ export class Renderer {
     alpha: number,
     frameDeltaSec: number,
     visuals?: FrameVisuals,
-    input?: { brake: number; skate: number; tuck?: number; steer?: number; fore?: number },
+    input?: RiderDriveInput,
   ): void {
     lerpVec3(previous.player.position, current.player.position, alpha, this.interpolated);
     this.adaptResolution(frameDeltaSec);
 
     const player = current.player;
     // On the chair the board frame is stale (no snowboard physics): pose the
-    // rider from the chair heading and sit them down.
+    // rider from the chair heading and sit them down. The sim publishes what
+    // the transport phase means (phaseKind) — seated on the chair, skating in,
+    // standing off it — so no rendering-side thresholds to keep in step.
     const transport = current.transport;
-    const seated =
-      transport.status === 'ON_LIFT' ||
-      (transport.status === 'LIFT_BOARDING' && transport.phase > BOARD_SIT_FROM) ||
-      (transport.status === 'DISEMBARKING' && transport.phase < UNLOAD_SEATED_UNTIL);
+    const seated = riderSeated(transport);
     if (seated) {
-      const yaw = player.yaw;
-      this.seatForward.x = Math.sin(yaw);
-      this.seatForward.z = -Math.cos(yaw);
-      this.seatRight.x = Math.cos(yaw);
-      this.seatRight.z = Math.sin(yaw);
+      this.seatRight.x = Math.cos(player.yaw);
+      this.seatRight.z = Math.sin(player.yaw);
     }
     this.avatar.setSeated(seated);
-    const side = PLAYER_SEAT_SIDE_M * this.avatar.seatBlend;
-    this.seatAt.x = this.interpolated.x + this.seatRight.x * side;
-    this.seatAt.y = this.interpolated.y;
-    this.seatAt.z = this.interpolated.z + this.seatRight.z * side;
     // Two pushes with the back foot on the way to the loading line.
-    const boardingSkate =
-      transport.status === 'LIFT_BOARDING' && transport.phase < BOARD_SKATE_UNTIL
-        ? 1 - (((transport.phase / BOARD_SKATE_UNTIL) * 2) % 1)
-        : 0;
-    this.avatar.setPose(
-      side > 0 ? this.seatAt : this.interpolated,
-      seated ? this.seatRight : player.boardLateral,
-      seated ? this.seatUp : player.boardUp,
-      seated ? this.seatForward : player.boardForward,
-      // P8: a fallen rider loses banking — the board flattens onto the snow
-      // (controlAuthority is 0 while FALLEN, ramps back in RECOVERING).
-      bankingFromEdge(player.board.edgeAngleDeg * player.controlAuthority, player.grounded),
-      player.board.edgePressure,
-      Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z),
-      player.grounded,
-      player.controlAuthority,
-      input,
-    );
+    const boardingSkate = boardingSkatePulse(transport);
     // Rider presentation over the interpolated state: trick rotations,
     // switch/boardslide blends, animation input and the feedback scalars
     // (the state machine lives in riderPresentation.ts).
@@ -346,13 +316,40 @@ export class Renderer {
       },
       frameDeltaSec,
     );
-    if (pres.rot.yawRad !== 0) this.avatar.object.rotateY(pres.rot.yawRad);
-    if (pres.rot.pitchRad !== 0) this.avatar.object.rotateX(pres.rot.pitchRad);
-    if (pres.rot.slideYawRad > 0) this.avatar.object.rotateY(pres.rot.slideYawRad);
-    this.avatar.setAnimState(pres.anim);
-    this.avatar.setOnFoot(player.onFoot);
+    // The whole rider block as a value (riderFrame.ts — pure): applied
+    // verbatim below, in the plan's documented order.
+    const plan = riderFrame({
+      previous: previous.player,
+      current: player,
+      transport,
+      alpha,
+      input,
+      pres,
+      seatBlend: this.avatar.seatBlend,
+      seatRight: this.seatRight,
+    });
+    this.avatar.setPose(
+      plan.pose.position,
+      plan.pose.lateral,
+      plan.pose.up,
+      plan.pose.forward,
+      plan.pose.leanRad,
+      plan.pose.edgePressure,
+      plan.pose.speed,
+      plan.pose.grounded,
+      plan.pose.controlAuthority,
+      plan.pose.drive,
+    );
+    const rot = plan.rot;
+    if (rot.yawRad !== 0) this.avatar.object.rotateY(rot.yawRad);
+    if (rot.pitchRad !== 0) this.avatar.object.rotateX(rot.pitchRad);
+    if (rot.slideYawRad > 0) this.avatar.object.rotateY(rot.slideYawRad);
+    if (rot.fallSpinRad !== 0) this.avatar.object.rotateY(rot.fallSpinRad);
+    if (rot.fallRollRad !== 0) this.avatar.applyTumbleRoll(rot.fallRollRad);
+    this.avatar.setAnimState(plan.anim);
+    this.avatar.setOnFoot(plan.onFoot);
     this.avatar.updateSkinned(frameDeltaSec);
-    if (player.grounded && !player.onFoot && !seated && this.groundClearanceProbe) {
+    if (plan.clearBoard && this.groundClearanceProbe) {
       this.avatar.clearBoardSurface(this.groundClearanceProbe);
     }
     this.updateSun(this.interpolated);
@@ -382,7 +379,7 @@ export class Renderer {
 
     // Carve spray: powder kicked from the board tail while edging at speed;
     // while shaking the snow off, small puffs thrown from the body instead.
-    const fb = pres.feedback;
+    const fb = plan.feedback;
     const speed = Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z);
     if (fb.sprayStrength > 0.02) {
       this.avatar.getSprayOrigin(this.sprayOrigin);
@@ -399,13 +396,14 @@ export class Renderer {
         curtain: fb.sprayCurtain,
         outward: this.sprayOutward,
       });
-    } else if (fb.shakePuffs) {
+    } else if (fb.tumblePuffStrength > 0) {
+      // A body sliding on the snow throws it up from where it lies.
       this.sprayOrigin.set(this.interpolated.x, this.interpolated.y + 0.1, this.interpolated.z);
-      this.sprayVelocity.set(0, 0, 0);
+      this.sprayVelocity.set(player.velocity.x, 0, player.velocity.z);
       this.spray.update(frameDeltaSec, {
         origin: this.sprayOrigin,
         velocity: this.sprayVelocity,
-        strength: 0.35,
+        strength: fb.tumblePuffStrength,
       });
     } else {
       this.spray.update(frameDeltaSec, null);
@@ -488,13 +486,29 @@ export class Renderer {
 
   /**
    * Time of day on top of the mountain's lighting profile: the preset tints
-   * and re-aims the sun, recolours sky/fog/fill and scales exposure. The
-   * shared SUN_UNIFORM carries the direction to the snow glints.
+   * and re-aims the sun, recolours sky/fog/fill, scales exposure and rebakes
+   * the sky's environment map from the same light. The shared SUN_UNIFORM
+   * carries the direction to the snow glints.
    */
   setTimeOfDay(tod: TimeOfDay): void {
+    this.applyTimeOfDay(tod);
+    this.bakeEnvironment(tod);
+  }
+
+  /**
+   * Rebakes the sky's environment map for this light — costly, so it is done
+   * once per step (DayLight's cuts and mid-ride bakes), never per frame of a
+   * blend. Recolouring alone goes through `applyTimeOfDay` (private).
+   */
+  bakeEnvironment(tod: TimeOfDay): void {
+    this.sky?.bakeColors(tod.zenith, tod.mid, tod.horizon, tod.sunDir);
+  }
+
+  /** Recolours the world for `tod`, leaving the environment map as it is. */
+  private applyTimeOfDay(tod: TimeOfDay): void {
     this.tod = tod;
     const profile = this.lightingProfile;
-    this.sky?.setColors(tod.zenith, tod.mid, tod.horizon, tod.sunDir);
+    this.sky?.setColors(tod.zenith, tod.mid, tod.horizon, tod.sunDir, false);
     SUN_UNIFORM.value.copy(tod.sunDir);
     applySunTint(tod);
     this.sunOffset.copy(tod.sunDir).multiplyScalar(profile.sunDistanceM);
@@ -535,14 +549,31 @@ export class Renderer {
   setCharacterModel(
     model: THREE.Object3D,
     opts?: { preStanced?: boolean; skinned?: boolean },
+    /** A denser mesh on the same skeleton, for the player alone: `model`
+     *  stays the crowd's template and lends it the clips. */
+    hero?: THREE.Object3D | null,
   ): void {
     if (opts?.skinned) {
-      this.avatar.attachSkinnedModel(model);
+      // The avatar borrows the clips for the hero and knows which jacket red
+      // each GLB's texture carries (see SnowboarderAvatar.attachSkinnedModel).
+      this.avatar.attachSkinnedModel(model, hero);
       this.characterTemplate = model;
       this.world?.setCharacter?.(model);
     } else {
       this.avatar.attachModel(model, opts);
     }
+  }
+
+  /** The heliski helicopter (see WorldVisuals.setHelicopter). */
+  setHelicopterModel(model: THREE.Object3D): void {
+    this.helicopterTemplate = model;
+    this.world?.setHelicopter?.(model);
+  }
+
+  /** The instructors' and the guide's own models (see WorldVisuals.setStaff). */
+  setStaffModel(model: THREE.Object3D): void {
+    this.staffTemplate = model;
+    this.world?.setStaff?.(model);
   }
 
   /** Blender snowboard for the rider (deck + binding templates). */
@@ -557,14 +588,19 @@ export class Renderer {
     return this.camera.headingYaw;
   }
 
+  /** The day's weather in the air (the light is DayLight's part). */
+  setSnowfall(density: number, fallMs: number): void {
+    this.snowfall?.setWeather(density, fallMs);
+  }
+
+  /** Jacket earned in the notebook (sRGB; null = the rider's own). */
+  setJacket(color: number | null): void {
+    this.avatar.setJacket(color);
+  }
+
   /** Front foot (regular / goofy) — presentation only. */
   setStance(stance: Stance): void {
     this.avatar.setStance(stance);
-  }
-
-  /** Advances the skinned rider's animation mixer (no-op for the rigid rider). */
-  updateSkinned(frameDeltaSec: number): void {
-    this.avatar.updateSkinned(frameDeltaSec);
   }
 
   /**
@@ -579,6 +615,8 @@ export class Renderer {
     this.world = world;
     this.scene.add(world.root);
     if (this.characterTemplate) world.setCharacter?.(this.characterTemplate);
+    if (this.staffTemplate) world.setStaff?.(this.staffTemplate);
+    if (this.helicopterTemplate) world.setHelicopter?.(this.helicopterTemplate);
     if (this.boardTemplate) world.setBoardModel?.(this.boardTemplate);
     this.signsGroup = buildSigns(definition.signs, groundY);
     this.scene.add(this.signsGroup);

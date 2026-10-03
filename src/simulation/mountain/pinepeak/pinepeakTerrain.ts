@@ -27,7 +27,18 @@ import {
   type AnchorId,
   type XZ,
 } from './pinepeakLayout';
-import type { PisteDifficulty } from '../MountainDefinition';
+import {
+  BERM_SPEED_MS,
+  FLOW_FLOOR_OF_MEAN,
+  FLOW_GRADE_DEG,
+  LAUNCH_SAFE_SPEED_MS,
+  MAX_GRADE_DEG,
+  MIN_GRADE,
+  START_KICK_GRADE,
+  START_KICK_M,
+  SUMMIT_KICK_GRADE,
+  SUMMIT_KICK_M,
+} from '../../tuning/pisteFlow';
 
 /**
  * PinePeak terrain bake (pure, deterministic): ONE analytic height function
@@ -79,6 +90,16 @@ export interface PinePeakTerrain {
   pisteProfiles: PisteProfile[];
   /** Bilinear height over the baked core (clamped at the border). */
   heightAt(x: number, z: number): number;
+  /** How much of the surface at (x, z) is pad blend: 1 on a fixedY pad,
+   *  fading through its falloff ring to 0 on natural terrain (see padBlend). */
+  padBlend(x: number, z: number): number;
+  /** 1 where the baked surface is steeper than the analytic terrain ever was
+   *  — a gully some stamp carved, not rock (see padGullyMaskAt). */
+  padGullyMask(x: number, z: number): number;
+  /** The grids `padGullyMask` reads — carried on the struct as plain data so
+   *  the worker path can rebuild that function after the structured clone
+   *  (`live` is the same buffer as `grid.heights`; see reviveTerrainPads). */
+  gullyGrids: GullyGrids;
 }
 
 /** Piste travel frame at sample `i`: the sample, the downhill direction and
@@ -257,35 +278,6 @@ function smoothArray(values: Float64Array, radius: number, passes: number): void
 
 const SAMPLE_STEP_M = 4;
 const SHOULDER_M = 46;
-/** Minimum groomed fall-line drop (m per m) — no flats that trap a rider. */
-const MIN_GRADE = 0.045;
-/** Summit roll-off: minimum grade over the first metres of summit runs. */
-const SUMMIT_KICK_GRADE = Math.tan((11 * Math.PI) / 180);
-const SUMMIT_KICK_M = 90;
-/** Every other start gate rolls off a shorter cut ramp. */
-const START_KICK_GRADE = Math.tan((9 * Math.PI) / 180);
-const START_KICK_M = 50;
-/**
- * Flow floor per difficulty (deg): below ~4–6° a board bleeds speed and a
- * run turns into a push (P14 flow audit — tools/pinepeak/flow.ts). Capped
- * per piste at FLOW_FLOOR_OF_MEAN × its mean grade so both pads stay pinned.
- */
-const FLOW_GRADE_DEG: Record<PisteDifficulty, number> = {
-  green: 4,
-  orange: 4.5,
-  blue: 5,
-  red: 6,
-  black: 6,
-};
-const FLOW_FLOOR_OF_MEAN = 0.75;
-/** Steepest groomed pitch per difficulty (deg) — the challenge ladder. */
-const MAX_GRADE_DEG: Record<PisteDifficulty, number> = {
-  green: 15,
-  orange: 18,
-  blue: 21,
-  red: 30,
-  black: 36,
-};
 
 interface Corridor {
   pisteIndex: number; // −1 = connector
@@ -296,8 +288,6 @@ interface Corridor {
   bank?: Float64Array;
 }
 
-/** Berm design speed (m/s): banks sized so a carve at this speed sits in them. */
-const BERM_SPEED_MS = 14;
 /** Steepest berm cross-slope (tan ≈ 11°). */
 const BERM_MAX_SLOPE = 0.2;
 
@@ -347,8 +337,9 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
   // Snapshot of the analytic terrain, before any stamp moves it: padGullyMask
   // reads the slope excess (stamped − natural) off these two grids. `live` is
   // the same buffer the stamps below mutate, so it always reflects the final
-  // surface.
-  gullyGrids = {
+  // surface. Owned by THIS bake (returned as the padGullyMask field) — never
+  // a module global, so a second bake in the same process stays correct.
+  const gullies = {
     live: h,
     natural: h.slice(),
     cols,
@@ -764,6 +755,9 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
     anchorY,
     pisteProfiles,
     heightAt: (x, z) => terrainMeshHeightAt(grid, x, z),
+    padBlend,
+    padGullyMask: (x, z) => padGullyMaskAt(gullies, x, z),
+    gullyGrids: gullies,
   };
 }
 
@@ -875,11 +869,10 @@ function groomedProfile(
 
 /**
  * Groomed crests never launch a rider: the convex (steepening) curvature of
- * the fall line is capped so a rider at LAUNCH_SAFE_SPEED stays in contact
- * (v²·κ < g). Crest points are cut down onto the capped arc; compressions
- * (concave) are left alone — they only load the legs.
+ * the fall line is capped so a rider at LAUNCH_SAFE_SPEED_MS (pisteFlow)
+ * stays in contact (v²·κ < g). Crest points are cut down onto the capped
+ * arc; compressions (concave) are left alone — they only load the legs.
  */
-const LAUNCH_SAFE_SPEED_MS = 24;
 const MAX_CONVEX_CURVATURE = (9.81 / (LAUNCH_SAFE_SPEED_MS * LAUNCH_SAFE_SPEED_MS)) * 0.8;
 
 function limitConvexCurvature(profile: Float64Array, samples: readonly XZ[]): void {
@@ -929,9 +922,9 @@ function stampDisc(
  * through its falloff ring to 0 on natural terrain — the same weights
  * stampDisc stamps the heights with. Steep faces inside this mask are the
  * platforms' artificial gullies, not rock (the render side paints rock only
- * where this is 0).
+ * where this is 0). Exposed as the baked terrain's `padBlend` field.
  */
-export function padBlend(x: number, z: number): number {
+function padBlend(x: number, z: number): number {
   let blend = 0;
   for (const anchor of ANCHORS) {
     if (anchor.fixedY === null) continue;
@@ -942,7 +935,9 @@ export function padBlend(x: number, z: number): number {
   return blend;
 }
 
-let gullyGrids: {
+/** The live (stamped) grid next to the pre-stamp analytic snapshot a bake
+ *  keeps for padGullyMaskAt — owned per bake, never a module global. */
+export interface GullyGrids {
   live: Float32Array;
   natural: Float32Array;
   cols: number;
@@ -950,7 +945,7 @@ let gullyGrids: {
   cellSize: number;
   originX: number;
   originZ: number;
-} | null = null;
+}
 
 const slopeDegAt = (
   heights: Float32Array,
@@ -973,14 +968,22 @@ const slopeDegAt = (
  * to 0 where today's slope is the natural one and rock tint is legitimate.
  * Reads the excess in degrees between the baked grid and the pre-stamp
  * snapshot taken in bakePinePeakTerrain (same stencil as the render mesh).
+ * Exposed as the baked terrain's `padGullyMask` field.
  */
-export function padGullyMask(x: number, z: number): number {
-  if (!gullyGrids) return 0;
-  const { live, natural, cols, rows, cellSize, originX, originZ } = gullyGrids;
+function padGullyMaskAt(gullies: GullyGrids, x: number, z: number): number {
+  const { live, natural, cols, rows, cellSize, originX, originZ } = gullies;
   const c = Math.round((x - originX) / cellSize);
   const r = Math.round((z - originZ) / cellSize);
   if (c < 1 || r < 1 || c >= cols - 1 || r >= rows - 1) return 0;
   const excess =
     slopeDegAt(live, cols, rows, cellSize, c, r) - slopeDegAt(natural, cols, rows, cellSize, c, r);
   return smoothstep(4, 10, excess);
+}
+
+/** Rebuilds the pad functions over a transferred struct — the worker path
+ *  clones the bake as plain data and restores the closures on arrival (the
+ *  same trick the bake worker uses for `heightAt`). */
+export function reviveTerrainPads(terrain: PinePeakTerrain): void {
+  terrain.padBlend = padBlend;
+  terrain.padGullyMask = (x, z) => padGullyMaskAt(terrain.gullyGrids, x, z);
 }

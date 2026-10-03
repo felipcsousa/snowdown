@@ -1,14 +1,21 @@
 import * as THREE from 'three';
 import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
+import { clamp01, smoothstep01 } from '../../../simulation/math';
 import type { XZ } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import type { WorldFocus } from '../../Renderer';
 import { BOARDS, boardUnderFeet } from './crowdBoards';
-import { ChairLine, seatMatrix, type ChairFeed, type Seat } from './crowdChairs';
+import { ChairLine, seatMatrix, type ChairAtLoad, type ChairFeed, type Seat } from './crowdChairs';
+import { wrapAngle } from './crowdMotion';
 import { JACKETS, type Figure, type Stage } from './crowdFigure';
 import { attention, regard } from './crowdIdle';
 import type { TrackSample } from './crowdTrack';
-import type { LiftDepartures } from './pinepeakLiftDepartures';
-import { fallStage, type LiftTraffic, type RiderMode } from './pinepeakLiftTraffic';
+import type { DepartEnv, LiftDepartures } from './pinepeakLiftDepartures';
+import {
+  fallStage,
+  type LiftTraffic,
+  type RiderMode,
+  type TrafficEnv,
+} from './pinepeakLiftTraffic';
 
 /**
  * The crowd's riders, posed from what pinepeakLiftTraffic (pistes, queue,
@@ -39,7 +46,8 @@ const RIDER_LOOPS = [
   'fall_toe',
   'recover',
   'recover_toe',
-  'shake',
+  'fall_sit',
+  'recover_sit',
 ] as const;
 export const RIDER_CLIPS: readonly string[] = RIDER_LOOPS;
 
@@ -57,6 +65,9 @@ const GATE_HOLD_M = 3.4;
 /** The chair crossing the loading point this late in the player's boarding
  *  hold is the one they sit on (LiftSystem times it to the end of the hold). */
 const SHARE_FROM_PROGRESS = 0.8;
+/** Only this early in the boarding hold does the front of the line get
+ *  invited over to ride along. */
+const INVITE_TO_PROGRESS = 0.5;
 /** Lean into a carved turn at full edge (rad). */
 const CARVE_BANK = 0.34;
 /** A strapped rider's head already looks down the board, this far left (rad). */
@@ -65,16 +76,9 @@ const STANCE_LOOK = 0.4;
 const UP = new THREE.Vector3(0, 1, 0);
 const AXIS_X = new THREE.Vector3(1, 0, 0);
 
-const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
-const smooth01 = (v: number): number => {
-  const t = clamp01(v);
-  return t * t * (3 - 2 * t);
-};
-const wrapAngle = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
-
 /** What posing a rider takes, whoever drives them. The stunts are the piste
  *  traffic's; a rider leaving the top station has none. */
-interface RiderPose {
+export interface RiderPose {
   x: number;
   z: number;
   dirX: number;
@@ -89,7 +93,105 @@ interface RiderPose {
   grab?: boolean;
   fallT?: number;
   fallToe?: boolean;
+  fallSit?: boolean;
   fallLie?: number;
+}
+
+/** Which clips a rider plays for what they are doing (pure, so it can be
+ *  tested): the loops to blend in and at what weight, one clip held at a
+ *  normalised time instead of playing, and the blend rate for `animate`. */
+export interface RiderAims {
+  aims: readonly { clip: string; weight: number }[];
+  /** Clip held at `scrubT` (0..1), or null when everything plays. */
+  scrubClip: string | null;
+  scrubT: number;
+  blend: number;
+}
+
+/**
+ * The clip plan for a rider's pose. `queueClip` is what their crowd plays
+ * while waiting (an old export without `queue_idle` falls back to `ride`).
+ */
+export function riderAims(pose: RiderPose, carve: number, queueClip: string): RiderAims {
+  switch (pose.mode) {
+    case 'wait':
+      return { aims: [{ clip: queueClip, weight: 1 }], scrubClip: null, scrubT: 0, blend: 9 };
+    case 'skate':
+      return {
+        aims: [{ clip: 'skate', weight: 1 }],
+        scrubClip: 'skate',
+        scrubT: pose.push,
+        blend: 9,
+      };
+    case 'fall': {
+      // Down in the snow and up again: clip times follow the fall's own
+      // clock. Which fall it is — pitched forward, sat down, slammed back —
+      // was settled when the rider went down.
+      const { stage: part, progress } = fallStage(pose.fallT ?? 0, pose.fallLie ?? 1);
+      const clip = `${part === 'recover' ? 'recover' : 'fall'}${
+        pose.fallToe ? '_toe' : pose.fallSit ? '_sit' : ''
+      }`;
+      return {
+        aims: [{ clip, weight: 1 }],
+        scrubClip: clip,
+        scrubT: progress,
+        blend: part === 'fall' ? 16 : 7,
+      };
+    }
+    case 'air':
+      return {
+        aims: [{ clip: pose.grab ? 'grab' : 'air', weight: 1 }],
+        scrubClip: null,
+        scrubT: 0,
+        blend: 11,
+      };
+    case 'ride':
+    case 'coast': {
+      // Regular stance: a left turn is on the heel edge, a right one on the toes.
+      const edge = Math.abs(carve);
+      const brake = (pose.brake ?? 0) * (1 - edge);
+      // Coasting slow on the flat, the rider stands up out of the crouch.
+      const tall = (1 - edge - brake) * smoothstep01((6.5 - pose.speed) / 3, 0, 1);
+      return {
+        aims: [
+          { clip: 'ride', weight: Math.max(0, 1 - edge - brake - tall) },
+          { clip: carve > 0 ? 'carve_heel' : 'carve_toe', weight: edge },
+          { clip: 'brake', weight: brake },
+          // (An old export without `queue_idle` stands tall in `ride` itself.)
+          { clip: queueClip, weight: queueClip === 'ride' ? 1 - edge - brake : tall },
+        ],
+        scrubClip: null,
+        scrubT: 0,
+        blend: 7,
+      };
+    }
+  }
+}
+
+/** The player's own ride, as the crowd sees it. */
+export type PlayerLift = NonNullable<WorldFocus['lift']>;
+
+/**
+ * What a lane makes of the player boarding nearby (pure, so it can be
+ * tested): do they take a rider from the loading line onto the chair about
+ * to leave (`share`), and — having just started — does the front of the line
+ * get invited over (`invite`)?
+ */
+export function playerShare(
+  ride: PlayerLift | null,
+  layoutLiftId: string,
+  atLoad: ChairAtLoad | null,
+): { share: boolean; invite: boolean } {
+  const mine = ride !== null && ride.id === layoutLiftId ? ride : null;
+  return {
+    share:
+      mine !== null &&
+      atLoad !== null &&
+      (mine.status === 'boarding'
+        ? mine.progress > SHARE_FROM_PROGRESS
+        : mine.chair === atLoad.chair),
+    invite: mine?.status === 'boarding' && mine.progress < INVITE_TO_PROGRESS,
+  };
 }
 
 /** A rider and the figure that shows them. */
@@ -118,11 +220,15 @@ interface Lane {
   views: RiderView[];
   /** Top of each route: where riders drop in. */
   spawns: XZ[];
+  /** The step env, built once; only its flags change per frame. */
+  env: TrafficEnv;
 }
 
 interface Top {
   sim: LiftDepartures;
   views: RiderView[];
+  /** The step env, built once. */
+  env: DepartEnv;
 }
 
 export function buildRiders(
@@ -161,26 +267,44 @@ export function buildRiders(
     };
   };
 
-  const lanes: Lane[] = traffic.map((sim, i) => ({
-    traffic: sim,
-    line: new ChairLine(rng),
-    views: sim.riders.map((rider) =>
-      makeView(
-        Math.floor(hash01(rider.id, i, 41) * JACKETS.length),
-        Math.floor(hash01(rider.id, i, 101) * BOARDS.length),
+  const lanes: Lane[] = traffic.map((sim, i) => {
+    const lane: Lane = {
+      traffic: sim,
+      line: new ChairLine(rng),
+      views: sim.riders.map((rider) =>
+        makeView(
+          Math.floor(hash01(rider.id, i, 41) * JACKETS.length),
+          Math.floor(hash01(rider.id, i, 101) * BOARDS.length),
+        ),
       ),
-    ),
-    spawns: sim.layout.routes.map((route) => {
-      const p = route.track.sample(0, { x: 0, z: 0, tx: 0, tz: 1 });
-      return { x: p.x, z: p.z };
-    }),
-  }));
+      spawns: sim.layout.routes.map((route) => {
+        const p = route.track.sample(0, { x: 0, z: 0, tx: 0, tz: 1 });
+        return { x: p.x, z: p.z };
+      }),
+      // Stand-in, replaced at once below: canSpawn closes over its own lane.
+      env: { chairAtLoad: false, hold: false, canSpawn: () => false },
+    };
+    // The spawn test reads the lane it belongs to: built once, per lane.
+    lane.env.canSpawn = (route: number, s: number): boolean => {
+      if (s === 0) {
+        const top = lane.spawns[route]!;
+        return sight.hidden(top.x, top.z, SPAWN_CLEAR_M, SPAWN_BEHIND_M);
+      }
+      // Joining part-way down: only where it cannot be seen happening.
+      const p = lane.traffic.layout.routes[route]!.track.sample(s, sample);
+      return sight.hidden(p.x, p.z, JOIN_CLEAR_M, JOIN_BEHIND_M);
+    };
+    return lane;
+  });
   // Whoever is already at a top when the session starts has a look too.
   const tops: Top[] = departures.map((sim) => ({
     sim,
     views: sim.riders.map((rider) =>
       makeView(rider.tag % JACKETS.length, rider.tag % BOARDS.length),
     ),
+    env: {
+      unseen: (x: number, z: number) => sight.hidden(x, z, SPAWN_CLEAR_M, SPAWN_BEHIND_M),
+    },
   }));
 
   /** Board under the boots of a strapped rider, in the figure's frame:
@@ -232,9 +356,7 @@ export function buildRiders(
   }
 
   function updateTop(top: Top, dt: number, focus: WorldFocus): void {
-    const done = top.sim.step(dt, {
-      unseen: (x, z) => sight.hidden(x, z, SPAWN_CLEAR_M, SPAWN_BEHIND_M),
-    });
+    const done = top.sim.step(dt, top.env);
     for (const rider of done) {
       // The way down ends on a piste: its traffic takes the rider from here.
       const join = top.sim.layout.ways[rider.way]!.join;
@@ -267,30 +389,17 @@ export function buildRiders(
     // The player takes one end of their chair; whoever stood ready on the
     // loading line takes the other. Everyone else waits for the next one.
     const ride = focus.lift?.id === layout.liftId ? focus.lift : null;
-    const share =
-      ride !== null &&
-      atLoad !== null &&
-      (ride.status === 'boarding'
-        ? ride.progress > SHARE_FROM_PROGRESS
-        : ride.chair === atLoad.chair);
-    const boarded = traffic.step(dt, {
-      chairAtLoad: atLoad !== null,
-      hold:
-        ride?.status === 'boarding' ||
-        Math.hypot(player.x - layout.load.x, player.z - layout.load.z) < GATE_HOLD_M,
-      share,
-      invite: ride?.status === 'boarding' && ride.progress < 0.5,
-      canSpawn: (route, s) => {
-        if (s === 0) {
-          const top = lane.spawns[route]!;
-          return sight.hidden(top.x, top.z, SPAWN_CLEAR_M, SPAWN_BEHIND_M);
-        }
-        // Joining part-way down: only where it cannot be seen happening.
-        const p = layout.routes[route]!.track.sample(s, sample);
-        return sight.hidden(p.x, p.z, JOIN_CLEAR_M, JOIN_BEHIND_M);
-      },
-      player,
-    });
+    const decide = playerShare(ride, layout.liftId, atLoad);
+    const share = decide.share;
+    const env = lane.env;
+    env.chairAtLoad = atLoad !== null;
+    env.hold =
+      ride?.status === 'boarding' ||
+      Math.hypot(player.x - layout.load.x, player.z - layout.load.z) < GATE_HOLD_M;
+    env.share = share;
+    env.invite = decide.invite;
+    env.player = player;
+    const boarded = traffic.step(dt, env);
     const chair = atLoad?.chair ?? null;
     if (
       chair !== null &&
@@ -330,44 +439,10 @@ export function buildRiders(
   /** Which clips a rider plays for what they are doing; returns the blend rate. */
   function aimClips(figure: Figure, pose: RiderPose, carve: number): number {
     figure.rest();
-    switch (pose.mode) {
-      case 'wait':
-        figure.aim(queueClip, 1);
-        return 9;
-      case 'skate':
-        figure.aim('skate', 1);
-        figure.scrub('skate', pose.push);
-        return 9;
-      case 'fall': {
-        // Down in the snow, up again, the snow shaken off: clip times follow
-        // the fall's own clock.
-        const { stage: part, progress } = fallStage(pose.fallT ?? 0, pose.fallLie ?? 1);
-        const clip =
-          part === 'shake'
-            ? 'shake'
-            : `${part === 'recover' ? 'recover' : 'fall'}${pose.fallToe ? '_toe' : ''}`;
-        figure.aim(clip, 1);
-        figure.scrub(clip, progress);
-        return part === 'fall' ? 16 : 7;
-      }
-      case 'air':
-        figure.aim(pose.grab ? 'grab' : 'air', 1);
-        return 11;
-      case 'ride':
-      case 'coast': {
-        // Regular stance: a left turn is on the heel edge, a right one on the toes.
-        const edge = Math.abs(carve);
-        const brake = (pose.brake ?? 0) * (1 - edge);
-        // Coasting slow on the flat, the rider stands up out of the crouch.
-        const tall = (1 - edge - brake) * smooth01((6.5 - pose.speed) / 3);
-        figure.aim('ride', Math.max(0, 1 - edge - brake - tall));
-        figure.aim(carve > 0 ? 'carve_heel' : 'carve_toe', edge);
-        figure.aim('brake', brake);
-        // (An old export without `queue_idle` stands tall in `ride` itself.)
-        figure.aim(queueClip, queueClip === 'ride' ? 1 - edge - brake : tall);
-        return 7;
-      }
-    }
+    const plan = riderAims(pose, carve, queueClip);
+    for (const { clip, weight } of plan.aims) figure.aim(clip, weight);
+    if (plan.scrubClip !== null) figure.scrub(plan.scrubClip, plan.scrubT);
+    return plan.blend;
   }
 
   /** Places a rider on the snow and picks the clips for what they are doing. */
@@ -428,7 +503,7 @@ export function buildRiders(
       return;
     }
     seatMatrix(feed, sit.chair, sit.side, m).decompose(v, q, v2);
-    const k = smooth01(sit.t / (SIT_SEC * 0.7));
+    const k = smoothstep01(sit.t / (SIT_SEC * 0.7), 0, 1);
     figure.root.position.lerpVectors(sit.from, v, k);
     figure.root.quaternion.copy(sit.turn).slerp(q, k);
     figure.rest();

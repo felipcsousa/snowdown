@@ -23,7 +23,9 @@ export class GamepadInput implements InputSource {
     private readonly deadzone: number = INPUT_TUNING.deadzone,
   ) {}
 
-  sample(): RawActions {
+  /** `dtSec` is ignored: the pad reports instantaneous stick/button state,
+   *  there is nothing to ramp. */
+  sample(_dtSec?: number): RawActions {
     const pads = this.navigatorRef.getGamepads();
     for (let index = 0; index < pads.length; index++) {
       const pad = pads[index];

@@ -9,6 +9,8 @@ import type { BodyLayer } from './riderBodyDynamics';
 import { SnowboarderAvatar } from './SnowboarderAvatar';
 
 let template: THREE.Object3D;
+/** The crowd's rider (which carries the clips) and the player's own mesh. */
+const templates: Record<string, THREE.Object3D> = {};
 let clips: THREE.AnimationClip[];
 let boardTemplate: THREE.Object3D;
 
@@ -23,8 +25,17 @@ beforeAll(async () => {
     bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
     '',
   );
-  template = gltf.scene;
+  templates['explorer-rigged'] = gltf.scene;
   clips = gltf.animations;
+  const heroBytes = await readFile(
+    new URL('../../../public/assets/characters/rider-hero.glb', import.meta.url),
+  );
+  templates['rider-hero'] = (
+    await loader.parseAsync(
+      heroBytes.buffer.slice(heroBytes.byteOffset, heroBytes.byteOffset + heroBytes.byteLength),
+      '',
+    )
+  ).scene;
   const boardBytes = await readFile(
     new URL('../../../public/assets/characters/snowboard.glb', import.meta.url),
   );
@@ -55,7 +66,19 @@ const offsets: BodyLayer = {
   boardTwist: 0,
 };
 
-describe('distributed rider rig', () => {
+describe.each(['explorer-rigged', 'rider-hero'])('distributed rider rig (%s)', (which) => {
+  beforeAll(() => {
+    template = templates[which]!;
+  });
+
+  it('is skinned to the skeleton the clips were authored on', () => {
+    const bones = (root: THREE.Object3D): string[] =>
+      (root.getObjectByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh).skeleton.bones
+        .map((bone) => bone.name)
+        .sort();
+    expect(bones(template)).toEqual(bones(templates['explorer-rigged']!));
+  });
+
   it.each(['regular', 'goofy'] as const)(
     'carries the board outside the pants throughout a %s stride',
     (stance) => {

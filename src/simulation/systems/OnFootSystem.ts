@@ -54,6 +54,18 @@ export class OnFootSystem {
   }
 
   /**
+   * Puts the rider back on the board and drops any strap-hold progress: a
+   * warp (Simulation.warpTo, the "back to the start" retry) hands the body
+   * over mid-hold, and the hold must not carry across the mountain — the
+   * leftover progress would unstrap the rider again one tick after spawning.
+   */
+  reset(player: PlayerState): void {
+    this.strapHoldSec = 0;
+    this.strapLatched = false;
+    player.onFoot = false;
+  }
+
+  /**
    * Walking kinematics for one tick, third-person style: WASD is a
    * direction relative to the camera (`viewYaw`; the rider's own facing
    * when absent) — W away from the camera, S toward it, A/D across. The

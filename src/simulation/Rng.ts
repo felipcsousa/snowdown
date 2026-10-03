@@ -28,3 +28,22 @@ export class Rng {
     return Math.floor(this.range(min, max + 1));
   }
 }
+
+/**
+ * The one home for day-derived randomness: a stream per consumer, each mixing
+ * the vacation's seed with the day number so a given day always draws the
+ * same rolls (reloading never rerolls the weather or the event of the day).
+ */
+export type DayRngStream = 'weather' | 'events';
+
+/** Per-stream mix constants: each stream reproduces its original recipe. */
+const DAY_STREAM: Record<DayRngStream, { mul: number; xor: number }> = {
+  weather: { mul: 0x9e3779b1, xor: 0 },
+  events: { mul: 0x85ebca6b, xor: 0x51ed27 },
+};
+
+/** The draw of `stream` for `day` of a vacation (same inputs, same rolls). */
+export function dayRng(seed: number, day: number, stream: DayRngStream): Rng {
+  const { mul, xor } = DAY_STREAM[stream];
+  return new Rng((seed ^ Math.imul(day, mul) ^ xor) >>> 0);
+}

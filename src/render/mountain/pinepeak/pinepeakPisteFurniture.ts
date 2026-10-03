@@ -3,7 +3,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { PisteProfile } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import { wrapPi } from '../../../simulation/math';
 import type { MountainDefinition } from '../../../simulation/mountain/MountainDefinition';
-import { PISTES, VILLAGE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import { VILLAGE, VILLAGE_ARCH_Z } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
+import { byId } from '../../../simulation/mountain/pinepeak/pisteCatalog';
 import { difficultyColor, difficultyCss } from '../../difficultyPalette';
 import {
   NET_HEIGHT_M,
@@ -104,7 +105,7 @@ export function placePistePoles(
 ) {
   const poles: Array<{ x: number; y: number; z: number; yaw: number; color: THREE.Color }> = [];
   for (const profile of profiles) {
-    const layout = PISTES.find((p) => p.id === profile.id)!;
+    const layout = byId(profile.id)!;
     const color = difficultyColor(layout.difficulty);
     const frames = edgeFrames(profile);
     const offset = profile.halfWidth + 1.2;
@@ -260,7 +261,7 @@ export function buildPisteFurniture(
     );
   }
   const fx = VILLAGE.x;
-  const fz = VILLAGE.z + VILLAGE.radius * 0.72;
+  const fz = VILLAGE_ARCH_Z;
   addArch(
     gates,
     disposables,

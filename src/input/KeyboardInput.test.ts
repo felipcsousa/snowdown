@@ -39,8 +39,8 @@ describe('KeyboardInput — latch de borda (tap entre samples nunca se perde)', 
     const { input, target } = makeInput();
     target.press('Space');
     target.release('Space'); // soltou antes do próximo sample
-    expect(input.sample().jump).toBe(true); // borda consumida aqui
-    expect(input.sample().jump).toBe(false); // uma vez só
+    expect(input.sample(1 / 60).jump).toBe(true); // borda consumida aqui
+    expect(input.sample(1 / 60).jump).toBe(false); // uma vez só
   });
 
   it('latch é por ação (jump/skate/interact independentes)', () => {
@@ -49,11 +49,11 @@ describe('KeyboardInput — latch de borda (tap entre samples nunca se perde)', 
     target.release('KeyV');
     target.press('KeyF');
     target.release('KeyF');
-    const first = input.sample();
+    const first = input.sample(1 / 60);
     expect(first.skate).toBe(true);
     expect(first.interact).toBe(true);
     expect(first.jump).toBe(false);
-    const second = input.sample();
+    const second = input.sample(1 / 60);
     expect(second.skate).toBe(false);
     expect(second.interact).toBe(false);
   });
@@ -67,10 +67,10 @@ describe('KeyboardInput — latch de borda (tap entre samples nunca se perde)', 
     target.release('KeyG');
     target.press('KeyH');
     target.release('KeyH');
-    const first = input.sample();
+    const first = input.sample(1 / 60);
     expect(first.liftSpeedToggle).toBe(true);
     expect(first.liftSkipToTop).toBe(true);
-    const second = input.sample();
+    const second = input.sample(1 / 60);
     expect(second.liftSpeedToggle).toBe(false); // uma vez só
     expect(second.liftSkipToTop).toBe(false);
   });
@@ -78,18 +78,18 @@ describe('KeyboardInput — latch de borda (tap entre samples nunca se perde)', 
   it('keydown com e.repeat (auto-repeat do SO) não relança a borda', () => {
     const { input, target } = makeInput();
     target.press('Space');
-    expect(input.sample().jump).toBe(true); // press real
+    expect(input.sample(1 / 60).jump).toBe(true); // press real
     target.release('Space');
     target.press('Space', true); // auto-repeat: não é borda
     target.release('Space');
-    expect(input.sample().jump).toBe(false);
+    expect(input.sample(1 / 60).jump).toBe(false);
   });
 
   it('tecla segurada reporta press contínuo sem depender do latch', () => {
     const { input, target } = makeInput();
     target.press('Space');
-    expect(input.sample().jump).toBe(true);
-    expect(input.sample().jump).toBe(true); // ainda segurando
+    expect(input.sample(1 / 60).jump).toBe(true);
+    expect(input.sample(1 / 60).jump).toBe(true); // ainda segurando
   });
 });
 
@@ -157,7 +157,7 @@ describe('KeyboardInput — menu boundaries', () => {
     input.sample(1);
     target.press('Space');
     input.reset();
-    const resumed = input.sample();
+    const resumed = input.sample(1 / 60);
     expect(resumed.moveRight).toBe(0);
     expect(resumed.jump).toBe(false);
     target.press('KeyD');

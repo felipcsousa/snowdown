@@ -10,18 +10,11 @@ import { isTouchDevice } from '../render/quality';
 import { RapierPhysicsAdapter } from '../physics/RapierPhysicsAdapter';
 import { Renderer } from '../render/Renderer';
 import { RideAudio } from '../audio/RideAudio';
-import type { Vec3 } from '../simulation/state/Vec3';
-import { travelAlong } from '../simulation/physics/snowboardMath';
-import {
-  EdgeChangeDetector,
-  crowdProximity,
-  detectPop,
-  iceField,
-  nearestTowerDistance,
-  surfaceMix,
-  type CrowdSpot,
-} from '../audio/rideAudioMix';
-import { nextTimeOfDay } from '../render/timeOfDay';
+import { iceField } from '../audio/rideAudioMix';
+import { RideDirector } from '../audio/rideDirector';
+import { nextTimeOfDay, timeOfDayPinned } from '../render/timeOfDay';
+import { DayLight } from '../render/DayLight';
+import { weatherLook } from '../render/weatherLook';
 import { loadStance } from '../render/stance';
 import { bakePinePeak } from './pinepeakBake';
 import { SpeedLines } from '../render/feedback/SpeedLines';
@@ -47,7 +40,6 @@ import { Simulation } from '../simulation/Simulation';
 import { SimulationClock } from '../simulation/SimulationClock';
 import { TelemetryRecorder } from '../simulation/telemetry/TelemetryRecorder';
 import { desiredDirection, type InputSnapshot } from '../simulation/state/InputSnapshot';
-import type { Group as ThreeGroup } from 'three';
 import {
   regionById,
   type MountainDefinition,
@@ -57,22 +49,9 @@ import { difficultyCss } from '../render/difficultyPalette';
 import { buildDebugRows, buildHudData, type HudViewContext } from '../ui/hudViewModel';
 import { buildPinePeakBundle, type PinePeakBundle } from './pinepeakBundle';
 import { GameController } from './gameController';
+import { loadGameCharacters, loadPinePeakLibrary } from './gameAssets';
 import { MountainSession } from '../simulation/session/MountainSession';
 import { ASSIST_BY_MODE, type ControlMode } from '../simulation/controls/ControlTypes';
-import { AssetManager } from '../assets/AssetManager';
-import {
-  ambientPropsManifest,
-  pinepeakLibraryManifest,
-  parkLibraryManifest,
-  snowboardManifest,
-  type AssetEntry,
-} from '../assets/AssetManifest';
-import {
-  extractPinePeakLibrary,
-  type PinePeakLibrary,
-} from '../render/mountain/pinepeak/pinepeakLibrary';
-import { extractParkLibrary } from '../render/mountain/pinepeak/parkLibrary';
-import { characterAssetManager, loadCharacterByPriority } from '../assets/characterFallback';
 import { createSingleFlightLoader } from '../assets/singleFlight';
 
 /** Boarding zones of ALL lifts (HUD prompt); empty when absent. */
@@ -82,23 +61,9 @@ function resolveBoardingZones(definition: MountainDefinition): RegionDefinition[
     .filter((region): region is RegionDefinition => region !== null);
 }
 
-/** An optional library GLB, extracted: null (with a warning) when the asset
- *  fails to load — the world keeps its procedural fallback. */
-async function optionalLibrary<T>(
-  manifest: readonly AssetEntry[],
-  id: string,
-  extract: (group: ThreeGroup) => T,
-  warn: string,
-): Promise<T | null> {
-  try {
-    const assets = new AssetManager(manifest);
-    await assets.loadAll();
-    return extract(assets.get(id) as ThreeGroup);
-  } catch (error) {
-    console.warn(warn, error);
-    return null;
-  }
-}
+/** What modal (if any) owns the screen — and therefore the pause. See
+ *  GameApp.modal. */
+type Modal = 'pause' | 'map' | 'lodge' | 'guide' | 'result';
 
 /**
  * Wires all layers and runs the main loop:
@@ -128,6 +93,7 @@ export class GameApp {
   });
   private readonly session = new MountainSession();
   private resultOverlay: ResultOverlay | null = null;
+  private dayLight: DayLight | null = null;
 
   private physics: RapierPhysicsAdapter | null = null;
   private readonly clock = new SimulationClock({
@@ -155,11 +121,11 @@ export class GameApp {
     document.body.dataset.inputDevice = 'keyboard';
     if (!this.simulation || e.repeat) return;
     this.audio.ensureStarted();
-    if (e.code === 'Escape' && !this.game?.mapOpen && !this.presentationMenu?.visible) {
+    if (e.code === 'Escape' && (this.modal === null || this.modal === 'result')) {
       e.preventDefault();
       e.stopImmediatePropagation();
       this.openPause();
-    } else if (this.presentationMenu?.visible || this.game?.mapOpen) {
+    } else if (this.modal !== null && this.modal !== 'result') {
       // Menu-owned shortcuts must not reach gameplay or developer controls.
       if (
         e.code !== 'Escape' &&
@@ -172,13 +138,28 @@ export class GameApp {
         e.stopImmediatePropagation();
     }
   };
+  /** The one modal allowed on screen — GameApp's pause truth. 'map' stands
+   *  for any game-layer modal (trail map, lodge, heliski guide): the
+   *  controller reports all three over a single boolean channel
+   *  (onMapChange) that does not name them, and they pause identically. A
+   *  'result' never blocks: it inherits the pause it opens over. */
+  private modal: Modal | null = null;
+
+  /** Esc / gamepad Start / a hidden tab: pause wins over every modal. The
+   *  pause is applied once, here; the overlays that close underneath report
+   *  back and are absorbed (no unpause round-trip, no spurious cue). */
   private openPause(): void {
+    if (this.modal === 'pause') return;
+    this.openModal('pause');
     this.resultOverlay?.hide();
-    this.game?.closeMap();
-    this.setPaused(true);
+    this.game?.closeOverlays();
     this.presentationMenu?.show();
   }
+
+  /** The ONE writer of the paused truth — only modal transitions reach it:
+   *  clock/input reset, the audio gate and the body flag move together. */
   private setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
     this.paused = paused;
     this.clock.reset();
     this.input?.reset();
@@ -186,19 +167,81 @@ export class GameApp {
     this.inputBlockedUntilRelease = true;
     document.body.classList.toggle('game-paused', paused);
   }
-  private resume(): void {
-    this.resultOverlay?.hide();
-    this.presentationMenu?.hide();
-    this.game?.closeMap();
+
+  /** Opens (or moves within) the modal owner's state. Every pause-holding
+   *  kind turns the pause on exactly once; a result never blocks — it
+   *  inherits whatever pause it opens over (detailed-from-pause stays
+   *  frozen, the auto-shown one keeps the mountain riding). */
+  private openModal(kind: Modal): void {
+    this.modal = kind;
+    if (kind !== 'result') this.setPaused(true);
+  }
+
+  private closeModal(): void {
+    if (this.modal === null) return;
+    this.modal = null;
     this.setPaused(false);
+  }
+
+  /** The controller's modal channel (trail map, lodge and heliski guide all
+   *  ride onMapChange). The overlays report; here — and only here — the
+   *  pause is decided. Closes driven by this owner (openPause, resume)
+   *  arrive while modal is 'pause'/null and are absorbed. */
+  private onGameOverlayChange(open: boolean): void {
+    if (open) {
+      this.openModal('map');
+      this.audio.cue('confirm');
+    } else if (this.modal === 'map' || this.modal === 'lodge' || this.modal === 'guide') {
+      this.closeModal();
+      this.audio.cue('back');
+    }
+  }
+
+  /** The result card vanished by itself (auto-hide). Owner-driven hides
+   *  (openPause, resume) arrive under another modal and are absorbed. */
+  private onResultClosed(): void {
+    if (this.modal === 'result') this.closeModal();
+  }
+
+  private resume(): void {
+    if (this.modal === null) return;
+    this.closeModal();
+    this.presentationMenu?.hide();
+    this.resultOverlay?.hide();
+    this.game?.closeOverlays();
     this.audio.ensureStarted();
     this.audio.cue('back');
   }
 
-  private readonly edgeChanges = new EdgeChangeDetector();
-  /** Base areas the crowd murmur comes from (lift boarding, run finishes). */
-  private crowdSpots: CrowdSpot[] = [];
-  private liftPaths = new Map<string, Vec3[]>();
+  /** Today's weather on screen: snow in the air, the sky's cover in the light. */
+  private applyWeather(): void {
+    if (!this.game) return;
+    const look = weatherLook(this.game.weather);
+    this.renderer?.setSnowfall(look.snow, look.fallMs);
+    this.dayLight?.setOvercast(look.overcast);
+  }
+
+  private retryTarget(): ReturnType<GameController['retryTarget']> {
+    return this.simulation ? (this.game?.retryTarget(this.simulation.state) ?? null) : null;
+  }
+  /** Back to the start of the piste being raced (or the last one finished). */
+  private retryPiste(): void {
+    const target = this.retryTarget();
+    if (!target || !this.simulation?.warpTo(target.spawn)) return;
+    this.game?.onRetry();
+    // The warp is a cut: the hour it cost is simply there.
+    this.dayLight?.cutTo(this.game?.dayFraction ?? 0);
+    this.resultOverlay?.hide();
+    if (this.paused) this.resume();
+    this.audio.cue('start');
+  }
+
+  /**
+   * The per-frame soundscape decision (see src/audio/rideDirector.ts): world
+   * facts + event edges + the continuous mix. Null until the mountain
+   * definition is in (start); every use is guarded.
+   */
+  private rideDirector: RideDirector | null = null;
   private firstFrameMarked = false;
   private speedLines: SpeedLines | null = null;
   private input: InputManager | null = null;
@@ -217,36 +260,15 @@ export class GameApp {
   private runStarted = false;
   /** Terrain + scenery bake in a worker, started while the menu shows. */
   private readonly pinepeakBakeOnce = createSingleFlightLoader(() => bakePinePeak());
-  private readonly pinepeakLibraryOnce = createSingleFlightLoader(
-    async (): Promise<PinePeakLibrary> => {
-      // The main library and the two optional GLBs are independent fetches:
-      // load them in parallel (each optional one falls back on its own).
-      const [group, park, ambient] = await Promise.all([
-        (async () => {
-          const assets = new AssetManager(pinepeakLibraryManifest);
-          await assets.loadAll();
-          return assets.get('pinepeak-library') as ThreeGroup;
-        })(),
-        optionalLibrary(
-          parkLibraryManifest,
-          'park-library',
-          extractParkLibrary,
-          'GameApp: park library indisponível; sinalização procedural mantida',
-        ),
-        optionalLibrary(
-          ambientPropsManifest,
-          'ambient-props',
-          (loaded) => loaded,
-          'GameApp: props de ambiente indisponíveis; sem decoração extra',
-        ),
-      ]);
-      return extractPinePeakLibrary(group, park, ambient);
-    },
-  );
+  private readonly pinepeakLibraryOnce = createSingleFlightLoader(loadPinePeakLibrary);
   private readonly onRestartKey = (e: KeyboardEvent): void => {
     if (e.code === 'KeyT' && this.renderer) {
-      // Time of day: day → golden hour → morning (presentation only).
-      this.renderer.setTimeOfDay(nextTimeOfDay(this.renderer.timeOfDay.id));
+      // Time of day: day → golden hour → morning (presentation only). With a
+      // live DayLight the pin holds the look (the schedule resumes from the
+      // real hour at the next retarget); the fallback talks to the renderer.
+      const next = nextTimeOfDay(this.renderer.timeOfDay.id);
+      if (this.dayLight) this.dayLight.pin(next);
+      else this.renderer.setTimeOfDay(next);
       return;
     }
     if (e.code === 'KeyR' && this.runStarted) {
@@ -318,27 +340,7 @@ export class GameApp {
       console.error('PinePeak: falha ao preparar a montanha', error);
       this.runStarted = false;
       cancelAnimationFrame(this.rafHandle);
-      window.removeEventListener('touchstart', this.onFirstTouch);
-      this.presentationMenu?.dispose();
-      this.presentationMenu = null;
-      this.touchControls?.dispose();
-      this.touchControls = null;
-      this.touch = null;
-      this.resultOverlay?.dispose();
-      this.resultOverlay = null;
-      this.game?.dispose();
-      this.game = null;
-      this.input?.dispose();
-      this.input = null;
-      this.minimap?.dispose();
-      this.minimap = null;
-      this.speedLines?.dispose();
-      this.speedLines = null;
-      this.renderer?.dispose();
-      this.renderer = null;
-      this.physics?.dispose();
-      this.physics = null;
-      this.simulation = null;
+      this.teardownWorld();
       this.modeMenu?.showError();
       if (!this.modeMenu) throw error;
     }
@@ -350,11 +352,21 @@ export class GameApp {
     // consumes it as data.
     this.physics = new RapierPhysicsAdapter(GRAVITY);
     this.renderer = new Renderer(this.container);
-    this.renderer.setStance(loadStance());
-    this.resultOverlay = new ResultOverlay(this.container, () => {
-      if (this.paused) this.resume();
-      else this.audio.cue('back');
-    });
+    // One read, two consumers (renderer pose + FS/BS naming in the session).
+    const stance = loadStance();
+    this.renderer.setStance(stance);
+    this.resultOverlay = new ResultOverlay(
+      this.container,
+      () => {
+        if (this.paused) this.resume();
+        else {
+          this.closeModal();
+          this.audio.cue('back');
+        }
+      },
+      () => this.retryPiste(),
+      (open) => (open ? this.openModal('result') : this.onResultClosed()),
+    );
     this.presentationMenu = new PresentationMenu(this.container, this.preferences, {
       resume: () => this.resume(),
       map: () => {
@@ -362,10 +374,23 @@ export class GameApp {
         this.game?.toggleMap();
       },
       result: () => {
+        if (!this.resultOverlay?.hasLast) return; // keep the menu up: nothing to show
+        // The detailed result inherits the pause: opening it over the menu
+        // keeps the mountain frozen until it is dismissed.
+        this.openModal('result');
         this.presentationMenu?.hide();
-        this.resultOverlay?.showLast();
+        this.resultOverlay.showLast();
       },
       hasResult: () => this.resultOverlay?.hasLast ?? false,
+      retryName: () => this.retryTarget()?.name ?? null,
+      retry: () => this.retryPiste(),
+      notebook: () => this.game?.notebookView() ?? null,
+      equipJacket: (id) => this.game?.equipJacket(id),
+      lessonName: () => this.game?.lessonName ?? null,
+      endLesson: () => {
+        this.game?.endLesson();
+        this.resume();
+      },
       title: () => {
         location.hash = '';
         location.reload();
@@ -380,7 +405,7 @@ export class GameApp {
     // Character GLB loads in parallel with the mountain bundle; the priority
     // chain keeps the primitive fallback rider on total failure (avatar
     // contract is unaffected).
-    const characterLoad = this.loadCharacter();
+    const characterLoad = loadGameCharacters(this.renderer);
 
     const bundle: PinePeakBundle = buildPinePeakBundle({
       library: this.pinepeakLibraryOnce(),
@@ -390,21 +415,31 @@ export class GameApp {
     const definition = bundle.definition;
 
     this.boardingZones = resolveBoardingZones(definition);
-    this.crowdSpots = definition.regions
-      .filter((r) => r.kind !== 'run-start')
-      .map((r) => ({ x: r.position.x, z: r.position.z, radius: r.radius }));
-    this.liftPaths = new Map(definition.lifts.map((lift) => [lift.id, lift.path]));
+    this.rideDirector = new RideDirector({
+      audio: this.audio,
+      world: {
+        // Base areas the crowd murmur comes from (lift boarding, run finishes).
+        crowdSpots: definition.regions
+          .filter((r) => r.kind !== 'run-start')
+          .map((r) => ({ x: r.position.x, z: r.position.z, radius: r.radius })),
+        liftPaths: new Map(definition.lifts.map((lift) => [lift.id, lift.path])),
+        iceField,
+      },
+    });
     this.game = new GameController({
       container: this.container,
       renderer: this.renderer,
-      stance: loadStance(),
+      stance,
       definition,
       content: bundle.game,
-      onMapChange: (open) => {
-        this.setPaused(open);
-        this.audio.cue(open ? 'confirm' : 'back');
-      },
+      // The overlays report; the modal owner above decides the pause.
+      onMapChange: (open) => this.onGameOverlayChange(open),
       onFeedback: (tone) => this.audio.cue(tone === 'info' ? 'start' : tone),
+      // Waking up at the lodge is a cut: the morning light is simply there.
+      onDayChange: () => {
+        this.applyWeather();
+        this.dayLight?.cutTo(this.game?.dayFraction ?? 0);
+      },
     });
     this.minimapPistes = definition.pistes.map((piste) => ({
       id: piste.id,
@@ -434,6 +469,13 @@ export class GameApp {
     const liftSystem = this.simulation.mountainSystems!.liftSystem;
     stage('renderer-attach');
     bundle.attach(this.renderer, (liftId) => liftSystem.chairCount(liftId));
+
+    // The day's light follows the vacation clock — unless the URL pins one.
+    this.dayLight = timeOfDayPinned(window.location.hash)
+      ? null
+      : new DayLight(this.renderer, this.game.dayFraction, weatherLook(this.game.weather).overcast);
+    this.applyWeather();
+    this.game.announceDay();
 
     this.renderer.setCollisionProbe((origin, dir, maxDist) => {
       const hit = this.physics?.raycast(origin, dir, maxDist, this.simulation?.playerBody);
@@ -497,31 +539,6 @@ export class GameApp {
     this.rafHandle = requestAnimationFrame(this.frame);
   }
 
-  /** Character GLB via the priority chain (P12.1 D): prefers the rigged
-   *  model, fetches alternatives ONLY on failure, keeps the primitive avatar
-   *  when nothing loads. */
-  private async loadCharacter(): Promise<void> {
-    // Capture the renderer this load belongs to; dispose() during the await
-    // must not race the attach (nowhere to attach → nothing to do).
-    const renderer = this.renderer;
-    if (!renderer) return;
-    const attach = await loadCharacterByPriority(characterAssetManager());
-    if (attach) {
-      renderer.setCharacterModel(attach.model, attach);
-    }
-    // The Blender board swaps in after the rider (procedural board until then).
-    try {
-      const assets = new AssetManager(snowboardManifest);
-      await assets.loadAll();
-      const root = assets.get('snowboard') as ThreeGroup;
-      const board = root.getObjectByName('BOARD');
-      const binding = root.getObjectByName('BINDING');
-      if (board && binding) renderer.setBoardModel(board, binding);
-    } catch (error) {
-      console.warn('GameApp: prancha Blender não carregou; prancha procedural mantida', error);
-    }
-  }
-
   private mountTouch(touch: TouchInput): void {
     if (this.touchControls || this.disposed) return;
     document.body.dataset.inputDevice = 'touch';
@@ -536,32 +553,55 @@ export class GameApp {
     );
   }
 
+  /**
+   * The world every nullable piece lives in, dropped in reverse construction
+   * order. Shared by dispose() and by a failed beginRun (which keeps the
+   * mode menu alive to show the error); session-independent teardown stays
+   * at each call site.
+   */
+  private teardownWorld(): void {
+    window.removeEventListener('touchstart', this.onFirstTouch);
+    this.presentationMenu?.dispose();
+    this.presentationMenu = null;
+    this.touchControls?.dispose();
+    this.touchControls = null;
+    this.touch = null;
+    this.resultOverlay?.dispose();
+    this.resultOverlay = null;
+    this.game?.dispose();
+    this.game = null;
+    this.input?.dispose();
+    this.input = null;
+    this.minimap?.dispose();
+    this.minimap = null;
+    this.speedLines?.dispose();
+    this.speedLines = null;
+    this.renderer?.dispose();
+    this.renderer = null;
+    // The director holds only world facts + the shared audio — rebuilt by the
+    // next start(); dropping it keeps a failed beginRun from leaving one behind.
+    this.rideDirector = null;
+    this.physics?.dispose();
+    this.physics = null;
+    this.simulation = null;
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     cancelAnimationFrame(this.rafHandle);
     window.removeEventListener('keydown', this.onRestartKey);
     window.removeEventListener('keydown', this.onPresentationKey, true);
-    window.removeEventListener('touchstart', this.onFirstTouch);
     if (document.body.dataset.inputDevice === 'touch') {
       delete document.body.dataset.inputDevice;
     }
-    this.presentationMenu?.dispose();
-    this.touchControls?.dispose();
-    this.touchControls = null;
-    this.touch = null;
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.modeMenu?.dispose();
-    this.resultOverlay?.dispose();
+    this.teardownWorld();
     this.debugControls.dispose();
     this.audio.dispose();
-    this.speedLines?.dispose();
-    this.input?.dispose();
-    this.renderer?.dispose();
     this.hud.dispose();
-    this.game?.dispose();
     this.debugOverlay.dispose();
-    this.physics?.dispose();
   }
 
   private readonly frame = (nowMs: number): void => {
@@ -634,11 +674,21 @@ export class GameApp {
       runSystem.completed.length = 0;
       for (const ride of liftSystem.completedRides) {
         this.session.recordLift(ride.liftId);
+        this.game?.onLiftRide();
       }
       liftSystem.completedRides.length = 0;
       for (const liftId of liftSystem.liftIds()) {
         this.renderer.updateLiftChairs(liftId, liftSystem.chairPoses(liftId));
       }
+    }
+    if (this.dayLight && this.game) {
+      const transport = this.simulation.state.transport;
+      this.dayLight.update(
+        frameDeltaSec,
+        this.game.dayFraction,
+        transport.status === 'ON_LIFT' ? transport.rideProgress : null,
+        this.game.dayFractionAfterChair,
+      );
     }
     this.renderer.setMountainDebugView(this.debugControls.mountainViewEnabled);
     this.renderer.setOverviewCamera(this.debugControls.overviewEnabled);
@@ -688,8 +738,6 @@ export class GameApp {
     const player = this.simulation.state.player;
     const speedKmh = Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z) * 3.6;
     const impact = detectImpact(this.simulation.previousState.player, player);
-    // Player audio preferences are independent of developer wind controls.
-    const audioOn = true;
     if (impact) {
       // ONE dispatch per effect: addImpact drives the shake, addLandingDip the
       // dip — the old double addImpact double-counted both channels.
@@ -699,14 +747,30 @@ export class GameApp {
       if (this.debugControls.feedback.landingImpulse && !this.preferences.value.reducedMotion) {
         this.renderer.addLandingDip(impact.verticalSpeedMs);
       }
-      this.audio.landing(
-        audioOn,
-        (impact.verticalSpeedMs - 3) / 9,
-        player.landingGrade === 'sketchy',
-      );
+      this.audio.landing((impact.verticalSpeedMs - 3) / 9, player.landingGrade === 'sketchy');
       rumble(Math.min(1, impact.verticalSpeedMs / 10), 120);
     }
-    this.updateAudio(audioOn, frameDeltaSec);
+    // The director owns the ride soundscape decision (event edges + the
+    // continuous mix); the app keeps only the devices: the crowd's visual
+    // reaction beside each cheer, and the gamepad rumble for a fall.
+    const fallImpact = this.rideDirector?.frame(
+      this.simulation.previousState.player,
+      player,
+      {
+        status: this.simulation.state.transport.status,
+        prevStatus: this.simulation.previousState.transport.status,
+        liftId: this.simulation.state.transport.liftId,
+      },
+      frameDeltaSec,
+      {
+        input,
+        offPiste: this.simulation.state.piste.offPiste,
+        foliage: this.renderer.drainFoliageTouches(),
+        trickLandings: this.simulation.trickLandings,
+        onCrowdCheer: (size) => this.renderer?.cheerCrowd(size),
+      },
+    );
+    if (fallImpact != null) rumble(fallImpact, FALL_RUMBLE_MS);
     this.speedLines?.update(
       this.debugControls.feedback.speedLines && !this.preferences.value.reducedMotion,
       speedKmh,
@@ -733,86 +797,6 @@ export class GameApp {
       frameDeltaSec,
     );
   };
-
-  /**
-   * Ride soundscape for the frame: the continuous mix from the simulation
-   * (edge, skid, surface, speed, posture, place) plus the discrete moments —
-   * fall, pop, edge change, skate push, lift pick-up/drop-off, a crowd cheer
-   * for a clean trick landed near people.
-   */
-  private updateAudio(on: boolean, frameDeltaSec: number): void {
-    const sim = this.simulation;
-    if (!sim) return;
-    const state = sim.state;
-    const prev = sim.previousState;
-    const player = state.player;
-    if (player.condition === 'FALLEN' && prev.player.condition !== 'FALLEN') {
-      this.audio.fall(on);
-      rumble(1, 260);
-    }
-    if (detectPop(prev.player, player)) this.audio.pop(on);
-    for (const touch of this.renderer?.drainFoliageTouches() ?? [])
-      this.audio.foliage(on, touch.strength);
-    const edgeChange = this.edgeChanges.update(player);
-    if (edgeChange > 0) this.audio.edgeChange(on, edgeChange);
-    if (sim.input.skatePressed) this.audio.crunch(on);
-    if (player.jibSec > 0 && prev.player.jibSec === 0) this.audio.jibOn(on);
-    const onLift = state.transport.status === 'ON_LIFT';
-    if (onLift !== (prev.transport.status === 'ON_LIFT')) this.audio.liftClunk(on);
-
-    const crowd = crowdProximity(player.position.x, player.position.z, this.crowdSpots);
-    // Landings drained by the game layer after this: peek, don't consume.
-    for (const landing of sim.trickLandings) {
-      if (!landing.clean || landing.grade === 'sketchy') continue;
-      const size = Math.min(
-        1,
-        0.25 +
-          landing.spinDeg / 720 +
-          Math.abs(landing.flipDeg) / 360 +
-          landing.grabSec * 0.4 +
-          landing.slideSec * 0.3 +
-          (landing.perfect ? 0.2 : 0) +
-          landing.amplitudeM * 0.05,
-      );
-      this.audio.cheer(on, size * crowd);
-      this.renderer?.cheerCrowd(size);
-    }
-
-    const along = travelAlong(player.velocity, player.boardForward);
-    const liftPath = state.transport.liftId
-      ? this.liftPaths.get(state.transport.liftId)
-      : undefined;
-    this.audio.update(
-      on,
-      {
-        riding:
-          state.transport.status === 'RIDING' && player.condition === 'RIDING' && !player.onFoot,
-        grounded: player.grounded,
-        onLift,
-        onFoot: player.onFoot,
-        speedMs: Math.hypot(player.velocity.x, player.velocity.y, player.velocity.z),
-        edgeAngleDeg: player.board.edgeAngleDeg,
-        edgePressure: player.board.edgePressure,
-        skidRatio: player.board.skidRatio,
-        brake: sim.input.brake,
-        tuck: sim.input.tuck,
-        roughness: player.surfaceRoughness,
-        travelSign: along < -0.2 ? -1 : 1,
-        surface: surfaceMix(
-          state.piste.offPiste,
-          player.slopeAngleDeg,
-          iceField(player.position.x, player.position.z),
-        ),
-        crowd,
-        onJib: player.jibSec > 0,
-        jibWobble: Math.abs(player.jibBalance),
-      },
-      frameDeltaSec,
-      onLift && liftPath
-        ? nearestTowerDistance(player.position.x, player.position.z, liftPath)
-        : Infinity,
-    );
-  }
 
   /** Boarding zones of all lifts, resolved once at start (HUD prompt). */
   private boardingZones: RegionDefinition[] = [];
@@ -861,6 +845,10 @@ export class GameApp {
     };
   }
 }
+
+/** A fall rumbles at full strength (the director reports the impact); the
+ *  device-side half — how long — lives with the device call. */
+const FALL_RUMBLE_MS = 260;
 
 /** Gamepad haptics (Chromium `vibrationActuator`); silently absent elsewhere. */
 function rumble(strength01: number, durationMs: number): void {

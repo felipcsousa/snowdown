@@ -5,8 +5,7 @@
 O jogador começa no cume, escolhe uma linha, cruza a largada e tenta chegar
 ao portal associado no menor tempo possível. O resultado aparece sem parar
 o mundo. É possível continuar até a estação, embarcar com `F` e voltar ao
-topo. O mapa (`M`) mostra posição, pistas, lifts e recordes. Os melhores
-tempos ficam no armazenamento local do navegador quando disponível.
+topo. O mapa (`M`) mostra posição, pistas, lifts e recordes.
 
 | Pista           | Dificuldade | Chegada            |
 | --------------- | ----------- | ------------------ |
@@ -21,11 +20,68 @@ Cada pista tem metas de ouro, prata e bronze definidas em
 dos ticks da simulação. A sessão também registra distância, velocidade,
 tempo no ar, curvas, derrapagens e quedas.
 
+## Caderno de férias
+
+Cada pista tem quatro carimbos: medalha, linha limpa (sem quedas e pouco
+derrapando), estilo (pontos de manobra numa só descida) e flocos (todos os
+da pista, em quantas vezes for). O resultado da descida mostra os carimbos
+ganhos e quanto faltou para o próximo; o mapa mostra os de cada pista. Os
+carimbos somam um título e liberam jaquetas, escolhidas em Pausa → Caderno
+de férias. Recordes, carimbos, flocos e jaqueta ficam salvos no navegador.
+
+"Voltar à largada", no resultado e na pausa, recoloca o rider logo acima do
+portal da pista em curso ou da última terminada; a descida em curso é
+descartada. Não funciona durante a subida no teleférico. A direção completa
+está em [Férias em PinePeak](design/VACATION.md).
+
+## Aulas
+
+Os instrutores — personagens próprios, de uniforme vermelho e branco, rosto
+à mostra e um marcador flutuante — esperam
+logo acima dos portais: Lia na Lake Route (curvas ligadas, carve limpo,
+frenagem) e Teo na Village Descent (pop carregado, grab, pouso firme). Pare
+ao lado e aperte `F` (ou o botão de contexto no toque). Cada passo só é
+concluído fazendo o movimento; uma tentativa falha recebe uma frase sobre o
+erro observado. A aula continua enquanto você desce e sobe de lift;
+"Encerrar aula" fica no menu de pausa. Aulas concluídas ficam salvas no
+caderno e podem ser repetidas.
+
+Bento, na largada da Ridge Run, dá a aula avançada (carve em velocidade,
+curvas rápidas, giro de 360°). Na vila, ao lado do helicóptero estacionado no heliponto (lado leste da praça), o guia de
+heliski mostra o que falta para liberar a expedição: essa aula, uma medalha
+e uma linha limpa na Ridge Run. A liberação fica salva e vale uma jaqueta; a
+área de heliski em si ainda não existe.
+
+## O dia de férias
+
+O dia tem 7 cadeiras: cada subida de teleférico gasta uma, e a luz vai da
+manhã ao fim de tarde acompanhando a subida. Pausar, parar ou acelerar o
+lift não gasta nada. "Voltar à largada" gasta uma cadeira, exceto durante
+uma aula. Depois da última cadeira o dia fica em fim de tarde e os lifts
+continuam abertos. Na vila, pare em frente ao alojamento central e aperte
+`F`: ele mostra o resumo do dia, três sugestões para o caderno e "Dormir até
+amanhã", que começa o dia seguinte. O dia e as cadeiras ficam salvos.
+
+## Clima e evento do dia
+
+Cada dia tem um clima, fixo para aquele dia: céu limpo, nublado, nevando ou
+neve fresca (a manhã limpa depois de um dia de neve). O clima muda a luz e a
+neve no ar, nunca a física. Cada clima traz um evento: recorde numa pista
+(céu limpo), sessão de manobras (nublado), linha limpa (nevando) ou tempo
+andando fora de pista (neve fresca). O evento abre e fecha por cadeiras do
+dia, é opcional e vale um por dia; três eventos vencidos liberam uma
+jaqueta. O dia, o clima e o evento aparecem ao começar o dia, em Pausa →
+Caderno de férias e no alojamento, que também mostra a previsão de amanhã.
+
 ## Modos e movimento
 
 **Simple** transforma direção e sugestões de borda/peso em uma intenção de
-controle assistida. **Pro** dá controle direto de heel/toe edge (`Q`/`E`) e
-peso longitudinal (`W`/`S`). Os dois modos usam a mesma física. O modo é
+controle assistida: a prancha nunca gira mais rápido do que a borda consegue
+levar o rider, então mais direção é sempre mais curva, em qualquer
+velocidade. O freio devolve a derrapagem (prancha atravessada). **Pro** dá
+controle direto de heel/toe edge (`Q`/`E`) e peso longitudinal (`W`/`S`),
+sem esse limite: inclinar (`A`/`D`) mais do que a borda aguenta derrapa. Os
+dois modos usam a mesma física. O modo é
 escolhido antes de iniciar e permanece fixo até reiniciar (`R`).
 
 `A`/`D` dirigem no chão e giram o corpo no ar; `Espaço` carrega o pop e soltar
@@ -65,12 +121,26 @@ efeitos visuais reforçam velocidade e aterrissagens.
 
 ## Teleféricos e apresentação
 
-Pare na zona de embarque e aperte `F`: o rider desliza até a linha de carga,
-senta numa ponta da cadeira e quem estava pronto na fila sobe ao lado. No topo
-ele se levanta e desliza pela rampa de saída. Durante a subida, `G` acelera o lift
-e `H` pula até o topo. `T` alterna dia, fim de tarde e manhã. `#low` reduz
-a qualidade visual; `#golden` e `#morning` escolhem a luz inicial. Opções de
+A zona de embarque fica ao lado do labirinto da fila, marcada por um
+losango flutuante: pare ali e aperte `F`. O rider sobe por fora da grade,
+entra no cercado pelo portão lateral, cruza até a linha de carga e senta
+numa ponta da cadeira; quem estava pronto na fila sobe ao lado. As grades
+externas da fila são sólidas. No topo ele se levanta e sai pelo corredor de
+desembarque. No Summit Express, segurar esquerda ou direita ao levantar
+escolhe a saída: Pine Traverse à esquerda, Ridge Run à direita, Summit Line
+em frente. Durante a subida, `G` acelera o lift
+e `H` pula até o topo. `T` alterna dia, fim de tarde e manhã até a próxima
+cadeira (a luz segue o dia de férias). `#low` reduz a qualidade visual;
+`#golden` e `#morning` fixam a luz e desligam o relógio de luz. Opções de
 diagnóstico ficam em [desenvolvimento e assets](DEVELOPMENT.md).
+
+## Quedas
+
+A queda depende de como o rider vinha: devagar, ele senta atrás da prancha
+(borda de trás) ou vai aos joelhos (borda da frente); em velocidade média
+bate na neve e gira deslizando; acima de uns 55 km/h capota por cima da
+prancha, e duas vezes acima de uns 80 km/h. Depois se levanta em 1,2 s e
+volta a andar.
 
 ## Outros riders
 

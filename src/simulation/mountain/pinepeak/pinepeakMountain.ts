@@ -1,3 +1,11 @@
+import {
+  placeGuide,
+  placeHelipad,
+  type Helipad,
+  placeInstructors,
+  placeLodgeDoor,
+  type InstructorSpot,
+} from './pinepeakInstructors';
 import type {
   JibDefinition,
   LiftDefinition,
@@ -13,15 +21,19 @@ import { bakePinePeakTerrain, type PinePeakTerrain, type PisteProfile } from './
 import {
   ANCHORS,
   LIFTS,
-  LOADING_GATE,
-  PISTES,
   VILLAGE,
   SUMMIT_LAUNCH_POINTS,
-  liftLoadingPlan,
+  liftPriorityLane,
+  liftUnloadVia,
   liftUnloadPlan,
+  type LiftExitChoiceLayout,
   type LiftLayout,
   type XZ,
 } from './pinepeakLayout';
+import { byId, PISTE_CATALOG } from './pisteCatalog';
+
+// Compat re-export: the retry identity is minted in pisteCatalog now.
+export { retrySpawnId } from './pisteCatalog';
 import {
   placeKickers,
   placeJibs,
@@ -66,6 +78,14 @@ export interface PinePeakMountain {
   jibs: JibDefinition[];
   tokens: Token[];
   nets: SafetyNet[];
+  /** Where the instructors wait to teach. */
+  instructors: InstructorSpot[];
+  /** The lodge's door: where the rider ends the day. */
+  lodgeDoor: Vec3;
+  /** Where the heliski guide stands. */
+  guide: Vec3;
+  /** Where the heliski helicopter is parked (next to the guide). */
+  helipad: Helipad;
 }
 
 function yawToward(from: XZ, to: XZ): number {
@@ -73,10 +93,30 @@ function yawToward(from: XZ, to: XZ): number {
   return (Math.atan2(to.x - from.x, -(to.z - from.z)) * 180) / Math.PI;
 }
 
-function sampleAt(profile: PisteProfile, s: number): { x: number; y: number; z: number } {
+function sampleAt(profile: PisteProfile, s: number): PisteProfile['samples'][number] {
   const samples = profile.samples;
   for (const p of samples) if (p.s >= s) return p;
   return samples[samples.length - 1]!;
+}
+
+/** The lift's side exits, on the snow: release pose and where it leads. */
+function exitChoices(
+  layout: LiftLayout,
+  heightAt: (x: number, z: number) => number,
+): LiftDefinition['exitChoices'] {
+  const choices = layout.exit.choices;
+  if (!choices) return undefined;
+  const choice = (c: LiftExitChoiceLayout | undefined) => {
+    const name = byId(c?.pisteId ?? '')?.name;
+    if (!c || !name) return undefined;
+    return {
+      position: { x: c.release.x, y: heightAt(c.release.x, c.release.z) + 1.1, z: c.release.z },
+      yawDeg: yawToward(c.release, c.toward),
+      via: c.via,
+      label: name,
+    };
+  };
+  return { left: choice(choices.left), right: choice(choices.right) };
 }
 
 /** Cable polyline over the terrain: towers every ~110 m, chord clearance. */
@@ -164,9 +204,9 @@ export function buildPinePeakMountain(
     // the pad's falloff well outside radius + 14 (Ridge Run: 58 m out), and
     // a rider who crashed there was left short of the line on a flat.
     let radius = a.radius + 14;
-    for (const layout of PISTES) {
-      if (layout.to !== anchorId) continue;
-      const profile = terrain.pisteProfiles.find((p) => p.id === layout.id);
+    for (const piste of PISTE_CATALOG) {
+      if (piste.to !== anchorId) continue;
+      const profile = terrain.pisteProfiles.find((p) => p.id === piste.id);
       const end = profile?.samples[profile.samples.length - 1];
       if (end) radius = Math.max(radius, Math.hypot(end.x - a.x, end.z - a.z) + 6);
     }
@@ -187,17 +227,25 @@ export function buildPinePeakMountain(
   };
 
   // --- pistes + start gates ---
-  for (const layout of PISTES) {
-    const profile = profiles.get(layout.id)!;
+  for (const piste of PISTE_CATALOG) {
+    const profile = profiles.get(piste.id)!;
     // Start gate ~70 m in (clear of plazas/boarding pads that share the top).
-    const gate = sampleAt(profile, layout.from === 'summit' ? 60 : 75);
-    const startId = `start-${layout.id}`;
+    const gate = sampleAt(profile, piste.from === 'summit' ? 60 : 75);
+    const startId = piste.startRegionId;
     regions.push({
       id: startId,
       kind: 'run-start',
       position: { x: gate.x, y: gate.y, z: gate.z },
       radius: profile.halfWidth + 6,
-      finishRegionIds: finishesFor[layout.id]!,
+      finishRegionIds: finishesFor[piste.id]!,
+    });
+    // "Back to the start": just uphill of the gate, so the run still opens
+    // by crossing it (a retry never starts the timer from a standstill).
+    const retryAt = sampleAt(profile, Math.max(4, gate.s - (profile.halfWidth + 6) - 8));
+    spawnPoints.push({
+      id: piste.retrySpawnId,
+      position: { x: retryAt.x, y: heightAt(retryAt.x, retryAt.z) + 1.2, z: retryAt.z },
+      yawDeg: yawToward(retryAt, gate),
     });
     const centerline: Vec3[] = [];
     for (let i = 0; i < profile.samples.length; i += 3) {
@@ -207,11 +255,11 @@ export function buildPinePeakMountain(
     const last = profile.samples[profile.samples.length - 1]!;
     centerline.push({ x: last.x, y: heightAt(last.x, last.z), z: last.z });
     pistes.push({
-      id: layout.id,
-      name: layout.name,
-      difficulty: layout.difficulty,
+      id: piste.id,
+      name: piste.name,
+      difficulty: piste.difficulty,
       centerline,
-      width: layout.width,
+      width: piste.width,
       startRegionId: startId,
     });
     // Trail sign beside the top of each piste.
@@ -225,8 +273,8 @@ export function buildPinePeakMountain(
     signs.push({
       position: { x: sx, y: heightAt(sx, sz), z: sz },
       yawDeg: yawToward(first, next) + 180,
-      label: layout.name,
-      difficulty: layout.difficulty,
+      label: piste.name,
+      difficulty: piste.difficulty,
     });
   }
 
@@ -264,18 +312,14 @@ export function buildPinePeakMountain(
     });
     const boardingId = `board-${layout.id}`;
     const bottom = path[0]!;
-    const load = liftLoadingPlan(layout);
+    // The rider boards from the side gate's zone, beside the queue maze —
+    // never from inside the lane, which meant riding through the queue.
+    const lane = liftPriorityLane(layout);
     regions.push({
       id: boardingId,
       kind: 'lift-boarding',
-      position: { x: load.gate.x, y: heightAt(load.gate.x, load.gate.z), z: load.gate.z },
-      radius: Math.hypot(LOADING_GATE.length, LOADING_GATE.width) / 2,
-      box: {
-        dirX: load.along.x,
-        dirZ: load.along.z,
-        halfLength: LOADING_GATE.length / 2,
-        halfWidth: LOADING_GATE.width / 2,
-      },
+      position: { x: lane.zone.x, y: heightAt(lane.zone.x, lane.zone.z), z: lane.zone.z },
+      radius: lane.radius,
     });
     const top = path[path.length - 1]!;
     lifts.push({
@@ -290,6 +334,13 @@ export function buildPinePeakMountain(
       exitSpawnId: exitId,
       seatDropM: SEAT_DROP_M,
       returnSide: layout.returnSide,
+      exitChoices: exitChoices(layout, heightAt),
+      // A top with side exits is a plaza the rider has to cross whichever way
+      // they go: the dismount push is authored from that, never inferred at
+      // runtime from the (HUD/facing) exitChoices data.
+      plazaTop: layout.exit.choices !== undefined,
+      boardingVia: lane.via,
+      unloadVia: liftUnloadVia(layout),
     });
   }
 
@@ -300,6 +351,10 @@ export function buildPinePeakMountain(
     kickers,
     jibs,
     tokens: placeTokens(terrain, kickers),
+    instructors: placeInstructors(terrain),
+    lodgeDoor: placeLodgeDoor(terrain),
+    guide: placeGuide(terrain),
+    helipad: placeHelipad(terrain),
     nets: placeSafetyNets(terrain),
     definition: {
       id: 'pinepeak',

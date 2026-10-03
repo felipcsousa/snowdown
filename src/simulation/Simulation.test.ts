@@ -64,7 +64,7 @@ describe('Simulation', () => {
     sim.applyInput(input);
     for (let i = 0; i < 60; i++) sim.step();
     const p = sim.state.player;
-    expect(p.yaw).toBeGreaterThan(yaw0 + 0.3); // autoridade base 0.25 × 2.2 rad/s
+    expect(p.yaw).toBeGreaterThan(yaw0 + 0.3); // autoridade base 0.35 × 2.4 rad/s
     expect(Math.hypot(p.velocity.x, p.velocity.z)).toBeLessThan(0.5); // grip matou o lateral
   });
 

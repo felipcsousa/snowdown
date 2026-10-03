@@ -49,6 +49,9 @@ import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # sibling prop_build
+from prop_build import srgb_to_linear  # noqa: E402
+
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 GLB_OUT = os.path.join(REPO, "public", "assets", "pinepeak", "ambient-props.glb")
 
@@ -69,11 +72,6 @@ PROPS = {
     "AMB_IGLOO": dict(src="igloo", size=("z", 2.2), colors=6, yaw=0, tris=500),
     "AMB_SKIBENCH": dict(src="skibench", size=("long", 1.6), colors=8, yaw=0, tris=600),
 }
-
-
-def srgb_to_linear(c):
-    c = np.asarray(c, dtype=np.float64)
-    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
 # ---------------------------------------------------------------------------

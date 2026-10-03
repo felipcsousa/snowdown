@@ -1,6 +1,6 @@
 import type { MountainDefinition } from '../simulation/mountain/MountainDefinition';
 import type { Renderer } from '../render/Renderer';
-import type { PisteInfo, TokenInfo } from '../simulation/game/GameSession';
+import type { TokenInfo } from '../simulation/game/GameSession';
 import type { MinimapLandmark } from '../ui/Minimap';
 import type { TrailMapSource } from '../ui/TrailMapOverlay';
 import type { PhysicsWorld, TrimeshDesc } from '../physics/PhysicsWorld';
@@ -12,12 +12,19 @@ import {
   PINEPEAK_IDS,
   type PinePeakMountain,
 } from '../simulation/mountain/pinepeak/pinepeakMountain';
+import {
+  PISTE_CATALOG,
+  retrySpawnId,
+  type ResolvedPiste,
+} from '../simulation/mountain/pinepeak/pisteCatalog';
 import { buildPinePeakWorld } from '../render/mountain/pinepeak/pinepeakWorld';
 import { renderTrailMap } from '../render/mountain/pinepeak/pinepeakTrailMap';
 import { PINEPEAK_PRESENTATION } from '../render/presentation';
 import type { PinePeakLibrary } from '../render/mountain/pinepeak/pinepeakLibrary';
 import { bakePinePeakSync, type PinePeakBaked } from './pinepeakBake';
-import { LAKE, PISTES, SUMMIT_Y, VILLAGE } from '../simulation/mountain/pinepeak/pinepeakLayout';
+import type { Vec3 } from '../simulation/state/Vec3';
+import type { InstructorSpot } from '../simulation/mountain/pinepeak/pinepeakInstructors';
+import { LAKE, SUMMIT_Y, VILLAGE } from '../simulation/mountain/pinepeak/pinepeakLayout';
 
 /**
  * PinePeak data and world assembly consumed by GameApp. The bundle owns the
@@ -35,13 +42,25 @@ export interface PinePeakBundle {
   attach(renderer: Renderer, chairCountOf: (liftId: string) => number): void;
   /** Medal targets, pickups and map landmarks. */
   readonly game?: {
-    pistes: PisteInfo[];
+    /** The resolved piste rows (pisteCatalog): a superset of the game
+     *  layer's PisteInfo, plus the difficulty and retry id the HUD reads. */
+    pistes: readonly ResolvedPiste[];
     tokens: TokenInfo[];
     landmarks: MinimapLandmark[];
+    /** Where the instructors wait (lesson offers). */
+    instructors: InstructorSpot[];
+    /** The lodge's door (end of the day). */
+    lodgeDoor: Vec3;
+    /** Where the heliski guide stands. */
+    guide: Vec3;
     /** Trail-map altitude of world y = 0 and metres per world metre. */
     altitude: { baseM: number; scale: number };
     /** Per-piste length / average pitch for the trail-map legend. */
     pisteStats: Record<string, { lengthM: number; avgDeg: number }>;
+    /** Spawn id a rider is put back on to retry a piste (the catalog's
+     *  `retry-<pisteId>` convention, surfaced so the app never imports it
+     *  directly). */
+    retrySpawnId(pisteId: string): string;
     /** Lazily drawn trail map (M key). */
     trailMap(): TrailMapSource;
   };
@@ -94,13 +113,19 @@ export function buildPinePeakBundle(
     definition: mountain.definition,
     worldSetup: createPinePeakWorld(mountain, scenery.obstacles, scenery.rideable),
     game: {
-      pistes: PISTES.map((p) => ({
-        id: p.id,
-        name: p.name,
-        startRegionId: `start-${p.id}`,
-        medals: p.medals,
+      // Piste identity (the `start-` / `retry-` ids) is minted once, in the
+      // catalog; these rows ARE that resolution, shared verbatim.
+      pistes: PISTE_CATALOG,
+      tokens: mountain.tokens.map((t) => ({
+        id: t.id,
+        position: t.position,
+        air: t.air,
+        pisteId: t.pisteId,
       })),
-      tokens: mountain.tokens.map((t) => ({ id: t.id, position: t.position, air: t.air })),
+      instructors: mountain.instructors,
+      lodgeDoor: mountain.lodgeDoor,
+      guide: mountain.guide,
+      retrySpawnId,
       landmarks: [
         { kind: 'lake', x: LAKE.x, z: LAKE.z, rx: LAKE.rx, rz: LAKE.rz },
         { kind: 'village', x: VILLAGE.x, z: VILLAGE.z, rx: VILLAGE.radius, rz: VILLAGE.radius },

@@ -1,9 +1,12 @@
 import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
 import {
   VILLAGE,
+  VILLAGE_ARCH_Z,
   liftById,
   liftLoadingPlan,
   liftStationFrame,
+  STATION_QUEUE_FENCES,
+  UNLOAD_CHUTE,
   liftUnloadPlan,
   stationToWorld,
   type XZ,
@@ -47,6 +50,12 @@ export function baseOut(liftId: string): XZ {
   return liftLoadingPlan(liftById(liftId)).out;
 }
 
+/** A lift's two path ends (bottom, top): the rope's straight segment, where
+ *  its stations stand. (Was re-inlined at every lift-line clearance check.) */
+export function liftEndpoints<P>(lift: { readonly path: readonly P[] }): { a: P; b: P } {
+  return { a: lift.path[0]!, b: lift.path[lift.path.length - 1]! };
+}
+
 /** Yaw that turns a prop's front (glTF +Z) toward a point. */
 export function yawToward(x: number, z: number, toX: number, toZ: number): number {
   return Math.atan2(toX - x, toZ - z);
@@ -81,7 +90,11 @@ export function baseCafeCentre(liftId: string): XZ {
  *   terrace  talking in a loose group around the tables;
  *   watch    turned to the slope, a hand over the goggles, following riders down.
  */
-export type StanderRole = 'fire' | 'terrace' | 'watch';
+export type StanderRole = 'fire' | 'terrace' | 'watch' | 'teach' | 'guide';
+
+/** The resort's staff: characters of their own (assets/characters/staff.glb),
+ *  not the crowd's rider in another jacket. */
+export type StaffLook = 'lia' | 'teo' | 'bento' | 'guide';
 
 /** Someone standing in a node, board planted in the snow beside them. */
 export interface Stander {
@@ -90,6 +103,11 @@ export interface Stander {
   yaw: number;
   zone: NodeZone;
   role: StanderRole;
+  /** Fixed jacket (index into the crowd rig's materials); default: by place. */
+  jacket?: number;
+  /** A member of staff: drawn as that character once its model has loaded
+   *  (until then, the crowd's rider in the fixed jacket). */
+  staff?: StaffLook;
 }
 
 /** Someone walking between stops with their board in hand, pausing at each. */
@@ -221,7 +239,9 @@ export function nodeStrollers(): Stroller[] {
  * +y toward the line; tools/blender/lift_station.py): in at the entry portal,
  * up and down the five switchback channels, through the lane-side turnstile
  * and across the rubber pen to the wait spot beside the loading lane. The
- * first point lies outside the portal, where the approaches arrive.
+ * first point lies outside the portal, where the approaches arrive. The
+ * channel rows and turnstile gaps are the crowd path's own detail; where the
+ * path crosses the maze's geometry it reads STATION_QUEUE_FENCES.
  */
 export const QUEUE_MAZE: ReadonlyArray<readonly [number, number]> = [
   [-9.4, -9.6],
@@ -236,7 +256,7 @@ export const QUEUE_MAZE: ReadonlyArray<readonly [number, number]> = [
   [-9.55, -0.4],
   [-5.55, -0.4],
   [-5.55, 1.7],
-  [-5.775, 3.4],
+  [-5.775, STATION_QUEUE_FENCES.maze.y1],
   [-5.9, 5.4],
   [-5.6, 6.2],
   [-4.75, 6.2],
@@ -285,7 +305,8 @@ interface BaseSpec {
 /** Mouth and exit of the village finish chute (mountainLanguage: the corral
  *  runs 9 m either side of this line): arrivals ride through the arch. */
 const CHUTE_X = VILLAGE.x;
-const CHUTE_ARCH_Z = VILLAGE.z + VILLAGE.radius * 0.72;
+/** The finish arch's line — the layout's own anchor (mountainLanguage). */
+const CHUTE_ARCH_Z = VILLAGE_ARCH_Z;
 /** From the finish arch across the square to the back of the express station. */
 const SQUARE_TO_EXPRESS: XZ[] = [
   { x: 54, z: -848 },
@@ -679,18 +700,6 @@ export function nodeTraffic(
 // riders: getting off at the top
 // ---------------------------------------------------------------------------
 
-/**
- * Off the chair and out of a top station, template frame (lift_station.py,
- * TOP variant): from the unloading point along the arriving lane, out between
- * the chute rails (the +X column at y = 1.8 is left out for it) to the exit.
- */
-export const UNLOAD_CHUTE: ReadonlyArray<readonly [number, number]> = [
-  [2.6, 7.7],
-  [3.0, 5.0],
-  [5.4, 3.7],
-  [10.0, 3.0],
-  [11.5, 3.0],
-];
 /** Riders stop to strap in this far past the exit, a little off the line (m). */
 const STRAP_AHEAD_M = 9;
 const STRAP_ASIDE_M = 3;

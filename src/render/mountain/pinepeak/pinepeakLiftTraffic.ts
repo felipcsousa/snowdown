@@ -1,6 +1,8 @@
 import { Rng } from '../../../simulation/Rng';
+import { clamp01, smoothstep01 } from '../../../simulation/math';
 import type { XZ } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import { CrowdTrack, type TrackSample } from './crowdTrack';
+import { easeToward, leftOfTravel, pushCycle, stopSpeed, type Gait } from './crowdMotion';
 
 /**
  * The other riders of a lift base (presentation only — they never collide,
@@ -125,6 +127,8 @@ export interface TrafficRider {
   fallT: number;
   /** Caught the toe edge (pitched forward) rather than sat back. */
   fallToe: boolean;
+  /** Went down slowly on the heel side: sat down behind the board. */
+  fallSit: boolean;
   /** How long this rider stays down before getting up (s). */
   fallLie: number;
   /** Seconds into a hop (−1: on the snow) and how long it lasts. */
@@ -193,6 +197,9 @@ export interface BoardedRider {
   side: -1 | 0 | 1;
 }
 
+/** Queue order: nearest the gate first, id as the tiebreak. */
+const byToGo = (a: TrafficRider, b: TrafficRider): number => a.toGo - b.toGo || a.id - b.id;
+
 /** Riders per piste who start the session just below its top. */
 const TOP_STARTERS = 3;
 /** The first of them is this far below the top — on the open snow before the
@@ -214,9 +221,14 @@ const LOAD_MS = 1.0;
 const SKATE_RUN_M = 20;
 /** Approaches merge into one line this far before the maze entry. */
 const MERGE_ZONE_M = 14;
+/** The queue's own gait (m/s²): this module's tuning, gentler than the top
+ *  stations' chute but brisker than a stroll. */
 const ACCEL = 1.6;
 const DECEL = 3.2;
 const STOP_DECEL = 1.4;
+/** Skate cadence standing still, and its rise per m/s of speed (cycles/s). */
+const PUSH_RATE = 0.7;
+const PUSH_RATE_PER_MS = 0.25;
 /** Gentlest coast across the flat (m/s²): snow friction on a waxed base. */
 const COAST_DECEL = 0.45;
 /** Half the lane width a pair spreads to at the gate (m). */
@@ -234,6 +246,10 @@ const WEAVE_FADE_M = 50;
 const CALM_M = 70;
 /** Sideways room a rider keeps on the run-in, and none near the portal (m). */
 const RUN_IN_REACH_M = 2.5;
+/** Share of the population that starts standing in the queue. */
+const QUEUE_START_SHARE = 0.55;
+/** Share of the rest already out riding when the session opens. */
+const RIDING_START_SHARE = 0.8;
 
 /** Cruising speed (m/s), turn length (m) and swing share by skill. */
 const SKILL = [
@@ -248,24 +264,23 @@ const TRICK_RATE = [0, 1 / 34, 1 / 13];
 const TRICK_FAIL = [1, 0.3, 0.07];
 const DEFAULT_MIX: readonly [number, number, number] = [0.25, 0.5, 0.25];
 
-/** Going down (s), getting up (s), shaking the snow off (s): the clip lengths. */
+/** Going down (s) and getting up (s): the clip lengths. */
 export const FALL_SEC = 0.7;
 export const RECOVER_SEC = 1.2;
-export const SHAKE_SEC = 1.2;
+/** A heel-side fall slower than this is sat down rather than slammed (m/s). */
+const SIT_FALL_BELOW_MS = 7;
 
 /**
  * Where a fall is `t` seconds in, for a rider who lies `lie` seconds: which
- * clip plays and how far through it (0..1). Past the shake it is over.
+ * clip plays and how far through it (0..1). Once up, it is over.
  */
 export function fallStage(
   t: number,
   lie: number,
-): { stage: 'fall' | 'recover' | 'shake' | 'done'; progress: number } {
+): { stage: 'fall' | 'recover' | 'done'; progress: number } {
   if (t < FALL_SEC + lie) return { stage: 'fall', progress: Math.min(1, t / FALL_SEC) };
   const up = t - FALL_SEC - lie;
   if (up < RECOVER_SEC) return { stage: 'recover', progress: up / RECOVER_SEC };
-  if (up < RECOVER_SEC + SHAKE_SEC)
-    return { stage: 'shake', progress: (up - RECOVER_SEC) / SHAKE_SEC };
   return { stage: 'done', progress: 1 };
 }
 
@@ -279,11 +294,8 @@ const BERTH_M = 4.2;
 const DODGE_RATE = 2.2;
 const DODGE_MAX_MS = 4.5;
 
-const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
-const smooth01 = (v: number): number => {
-  const t = clamp01(v);
-  return t * t * (3 - 2 * t);
-};
+/** The queue's gait, as shared `crowdMotion` reads it. */
+const TRAFFIC_GAIT: Gait = { accel: ACCEL, decel: DECEL };
 
 /** Share of the skate cycle with the boot on the snow. */
 export const SKATE_PUSH_SHARE = 0.55;
@@ -317,13 +329,13 @@ function profileAt(profile: ArrayLike<number>, s: number): number {
 
 /** The corridor funnels to the run-in's width over the last metres of piste. */
 const funnel = (route: Pick<RouteTrack, 'rideEnd'>, s: number): number =>
-  smooth01((route.rideEnd - s) / 30);
+  smoothstep01((route.rideEnd - s) / 30, 0, 1);
 
 /** Sideways room `s` metres down a route (m): the piste corridor, then a
  *  narrow run-in, then nothing at all into the portal. */
 export function routeReach(route: RouteTrack, s: number): number {
   if (s >= route.rideEnd) {
-    return RUN_IN_REACH_M * smooth01((route.track.length - s - 12) / 10);
+    return RUN_IN_REACH_M * smoothstep01((route.track.length - s - 12) / 10, 0, 1);
   }
   const room = route.reach?.length ? profileAt(route.reach, s) : route.weaveM;
   return RUN_IN_REACH_M + (room - RUN_IN_REACH_M) * funnel(route, s);
@@ -343,6 +355,8 @@ export class LiftTraffic {
   private readonly order: Rider[] = [];
   private readonly boarded: BoardedRider[] = [];
   private readonly sample: TrackSample = { x: 0, z: 0, tx: 0, tz: 1 };
+  /** Scratch for leftOfTravel (see crowdMotion). */
+  private readonly left = { x: 0, z: 0 };
   private readonly totalWeight: number;
   /** Wait spot (the maze's end) and its distance to the loading point. */
   private readonly wait: XZ;
@@ -357,12 +371,12 @@ export class LiftTraffic {
     this.wait = { x: end.x, z: end.z };
     this.loadDist = Math.hypot(layout.load.x - end.x, layout.load.z - end.z);
     const queued = Math.min(
-      Math.round(layout.population * 0.55),
+      Math.round(layout.population * QUEUE_START_SHARE),
       QUEUE_AT_START,
       Math.floor((mazeLen - 1) / QUEUE_GAP_M),
     );
     // Most of the rest are already somewhere on the mountain.
-    const riding = Math.round((layout.population - queued) * 0.8);
+    const riding = Math.round((layout.population - queued) * RIDING_START_SHARE);
     const starters: number[] = [];
     for (let id = 0; id < layout.population; id++) {
       const rider: Rider = {
@@ -385,6 +399,7 @@ export class LiftTraffic {
         calm: 0,
         fallT: -1,
         fallToe: false,
+        fallSit: false,
         fallLie: 1.5,
         airT: -1,
         airDur: 0.7,
@@ -431,9 +446,10 @@ export class LiftTraffic {
     for (const rider of this.crew) this.place(rider);
   }
 
-  /** Riders standing in the maze right now, front first (placeholders, tests). */
+  /** Riders standing in the maze right now, front first — pinepeakWorld poses
+   *  them for the plaza colliders from this, and the tests read the line. */
   queue(): TrafficRider[] {
-    return this.riders.filter((r) => r.phase === 'maze').sort((a, b) => a.toGo - b.toGo);
+    return this.riders.filter((r) => r.phase === 'maze').sort(byToGo);
   }
 
   /**
@@ -478,7 +494,8 @@ export class LiftTraffic {
           r.phase = 'load';
           r.react = -1;
         }
-        this.sortLine();
+        // No re-sort here: the only reader of `order` before the rebuild below
+        // (the invite, next) skips whenever anybody moved to the load line.
       }
     }
 
@@ -487,7 +504,6 @@ export class LiftTraffic {
       if (front && front.phase === 'maze' && front.toGo <= 0.1 && front.speed === 0) {
         front.phase = 'load';
         front.react = -1;
-        this.sortLine();
       }
     }
 
@@ -496,6 +512,8 @@ export class LiftTraffic {
       r.timer -= dt;
       if (r.timer <= 0) this.trySpawn(r, env);
     }
+    // The one rebuild of the line per step: spawns and the step-ups above
+    // changed who is on it; everything below reads `order`.
     this.sortLine();
     this.pairUp();
 
@@ -523,7 +541,7 @@ export class LiftTraffic {
     const order = this.order;
     order.length = 0;
     for (const r of this.crew) if (r.phase === 'approach' || r.phase === 'maze') order.push(r);
-    order.sort((a, b) => a.toGo - b.toGo || a.id - b.id);
+    order.sort(byToGo);
   }
 
   /** The front rider picks whoever is right behind as a seat mate, or not. */
@@ -583,7 +601,7 @@ export class LiftTraffic {
   private swingAt(r: Rider, route: RouteTrack, s: number): number {
     return (
       Math.min(route.weaveM * r.weaveAmp, routeReach(route, Math.min(s, route.rideEnd - 0.01))) *
-      smooth01((route.rideEnd - s) / WEAVE_FADE_M) *
+      smoothstep01((route.rideEnd - s) / WEAVE_FADE_M, 0, 1) *
       (1 - r.calm)
     );
   }
@@ -606,8 +624,8 @@ export class LiftTraffic {
       const relX = player.x - p.x;
       const relZ = player.z - p.z;
       const along = relX * p.tx + relZ * p.tz;
-      // Left of travel in XZ (y up): (tz, −tx).
-      const side = relX * p.tz - relZ * p.tx - routeShift(route, s);
+      const left = leftOfTravel(p.tx, p.tz, this.left);
+      const side = relX * left.x + relZ * left.z - routeShift(route, s);
       const ahead = RADAR_AHEAD_M + r.speed * RADAR_AHEAD_SEC;
       if (along > -RADAR_BEHIND_M && along < ahead && Math.abs(side) < RADAR_SIDE_M + BERTH_M) {
         const reach = routeReach(route, s);
@@ -625,7 +643,7 @@ export class LiftTraffic {
         engaged = true;
         // Ease in with distance: a far-off player bends the line only a little.
         // The turns stop too: a straight line past them, then back to carving.
-        const urgency = Math.min(1, smooth01(1 - Math.max(0, along) / ahead) * 2.2);
+        const urgency = Math.min(1, smoothstep01(1 - Math.max(0, along) / ahead, 0, 1) * 2.2);
         calm = urgency;
         want = pass * urgency;
         // No berth to be had (a narrow run-in): slow right down behind them.
@@ -668,6 +686,7 @@ export class LiftTraffic {
     r.fallT = 0;
     r.airT = -1;
     r.fallToe = this.rng.next() < 0.45;
+    r.fallSit = !r.fallToe && r.speed < SIT_FALL_BELOW_MS;
     // Beginners take a moment before they try again.
     r.fallLie = r.skill === 0 ? this.rng.range(1.2, 3.2) : this.rng.range(0.4, 1.2);
   }
@@ -675,7 +694,7 @@ export class LiftTraffic {
   private advance(r: Rider, dt: number, stop: number, limit: number, canGlide: boolean): void {
     const room = r.toGo - stop;
     if (r.fallT >= 0) {
-      // Down: slides to a stop, gets up, shakes it off, drops back in.
+      // Down: slides to a stop, gets up, drops back in.
       r.fallT += dt;
       r.speed = Math.max(0, r.speed - 7 * dt);
       r.toGo -= Math.min(r.speed * dt, Math.max(0, room));
@@ -693,7 +712,7 @@ export class LiftTraffic {
       }
       return;
     }
-    let target = Math.min(limit, room > STOP_SLACK_M ? Math.sqrt(2 * STOP_DECEL * room) : 0);
+    let target = Math.min(limit, room > STOP_SLACK_M ? stopSpeed(room, STOP_DECEL) : 0);
     if (r.speed === 0) {
       // Stopped: wait for real room, then react a beat after whoever is ahead.
       if (room < START_GAP_M) {
@@ -705,8 +724,7 @@ export class LiftTraffic {
         if (r.react > 0) target = 0;
       }
     }
-    const dv = target - r.speed;
-    r.speed += dv > 0 ? Math.min(dv, ACCEL * dt) : Math.max(dv, -DECEL * dt);
+    r.speed = easeToward(r.speed, target, TRAFFIC_GAIT, dt);
     if (target === 0 && r.speed < 0.05) r.speed = 0;
     if (r.speed === 0) {
       r.push = 0;
@@ -715,7 +733,7 @@ export class LiftTraffic {
     let move = r.speed * dt;
     if (!(canGlide && r.speed > GLIDE_MIN_MS)) {
       // Skating surges with every push and glides in between.
-      r.push = (r.push + dt * (0.7 + (0.25 * r.speed) / SKATE_MS)) % 1;
+      r.push = pushCycle(r.push, PUSH_RATE + (PUSH_RATE_PER_MS * r.speed) / SKATE_MS, dt);
       move *= skateSurge(r.push);
     } else {
       r.weavePhase = (r.weavePhase + (TAU * move) / r.weaveLenM) % TAU;
@@ -746,7 +764,7 @@ export class LiftTraffic {
       r.x = fromX + moveX * u;
       r.z = fromZ + moveZ * u;
       const moveLen = Math.hypot(moveX, moveZ) || 1;
-      const k = smooth01(u * 1.5 - 0.25);
+      const k = smoothstep01(u * 1.5 - 0.25, 0, 1);
       const dx = (moveX / moveLen) * (1 - k) + layout.loadAhead.x * k;
       const dz = (moveZ / moveLen) * (1 - k) + layout.loadAhead.z * k;
       const len = Math.hypot(dx, dz) || 1;
@@ -757,7 +775,7 @@ export class LiftTraffic {
     }
     if (r.phase === 'maze') {
       layout.maze.sample(mazeLen - r.toGo, sample);
-      const gate = pair * smooth01((3 - r.toGo) / 2.5);
+      const gate = pair * smoothstep01((3 - r.toGo) / 2.5, 0, 1);
       r.x = sample.x + layout.loadAhead.x * gate;
       r.z = sample.z + layout.loadAhead.z * gate;
       r.dirX = sample.tx;
@@ -782,12 +800,11 @@ export class LiftTraffic {
         : 0) +
       (routeShift(route, s + 2) - routeShift(route, s - 2)) / 4;
     // Left of travel in XZ (y up): (tz, −tx).
-    const lx = sample.tz;
-    const lz = -sample.tx;
-    r.x = sample.x + lx * lat;
-    r.z = sample.z + lz * lat;
-    const dx = sample.tx + lx * slope;
-    const dz = sample.tz + lz * slope;
+    const left = leftOfTravel(sample.tx, sample.tz, this.left);
+    r.x = sample.x + left.x * lat;
+    r.z = sample.z + left.z * lat;
+    const dx = sample.tx + left.x * slope;
+    const dz = sample.tz + left.z * slope;
     const len = Math.hypot(dx, dz);
     r.dirX = dx / len;
     r.dirZ = dz / len;
@@ -799,7 +816,7 @@ export class LiftTraffic {
       const u = r.airT / r.airDur;
       r.mode = 'air';
       r.airY = 4 * r.airHeight * u * (1 - u);
-      r.spin = r.airTurns * TAU * smooth01(u);
+      r.spin = r.airTurns * TAU * smoothstep01(u, 0, 1);
       return;
     }
     const gliding = toEntry > SKATE_RUN_M && r.speed > GLIDE_MIN_MS;

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { smoothstep01 } from '../math';
 import {
   availableLateralGrip,
   classifyEdgeState,
   edgeGripFactor,
   pressureGripFactor,
   slipGripFactor,
-  smoothstep01,
   speedGripFactor,
   SURFACES,
   yawSpeedFactor,
@@ -85,28 +85,33 @@ describe('SnowboardTuning — curvas', () => {
   });
 });
 
-describe('SnowboardTuning — constantes relocadas dos sistemas (ADR-012)', () => {
-  it('autoridade de yaw: base de base plana + alcance da edge = 1', () => {
-    expect(DEFAULT_TUNING.flatBaseYawAuthority).toBeCloseTo(0.35, 6);
-    expect(DEFAULT_TUNING.edgeAuthorityRange).toBeCloseTo(0.65, 6);
+describe('SnowboardTuning — invariantes', () => {
+  it('autoridade de yaw: base plana + alcance da edge = autoridade cheia', () => {
+    // A física compõe a autoridade como flatBase + range × mordida: com a
+    // mordida completa as duas parcelas têm de somar exatamente 1 — nada
+    // retido — e a mordida completa é realmente cheia.
     expect(DEFAULT_TUNING.flatBaseYawAuthority + DEFAULT_TUNING.edgeAuthorityRange).toBeCloseTo(
       1,
       6,
     );
-    expect(DEFAULT_TUNING.tuckStabilizationTradeoff).toBeCloseTo(0.4, 6);
-    expect(DEFAULT_TUNING.slipStabilityDampDeg).toBeCloseTo(30, 6);
-    expect(DEFAULT_TUNING.tailAuthorityBonus).toBeCloseTo(0.15, 6);
+    expect(edgeGripFactor(DEFAULT_TUNING.edgeBiteFullDeg)).toBeCloseTo(1, 6);
   });
 
-  it('modificadores de grip e scrub preservam os valores históricos', () => {
-    expect(DEFAULT_TUNING.nosePressureBonus).toBeCloseTo(0.08, 6);
-    expect(DEFAULT_TUNING.brakeGripRelease).toBeCloseTo(0.45, 6);
-    expect(DEFAULT_TUNING.tailScrubBonus).toBeCloseTo(0.25, 6);
-    expect(DEFAULT_TUNING.slipScrubSaturationFactor).toBeCloseTo(2, 6);
+  it('edge liberada segura no mínimo o que a neve escorregada dá (μ·g)', () => {
+    expect(DEFAULT_TUNING.slipRemainder * DEFAULT_TUNING.baseLateralGrip).toBeGreaterThanOrEqual(
+      DEFAULT_TUNING.surface.kineticFriction * 9.81,
+    );
   });
 
-  it('janelas de buffer de pop/skate (tempo de simulação)', () => {
-    expect(DEFAULT_TUNING.popBufferMs).toBe(180);
-    expect(DEFAULT_TUNING.skateBufferMs).toBe(200);
+  it('monotonia: slip só solta grip; edge morde até o wash-out; yaw só relaxa em alta velocidade', () => {
+    for (let slip = 0; slip <= 90; slip += 3) {
+      expect(slipGripFactor(slip + 3)).toBeLessThanOrEqual(slipGripFactor(slip));
+    }
+    for (let deg = 0; deg + 3 <= DEFAULT_TUNING.excessiveEdgeStartDeg; deg += 3) {
+      expect(edgeGripFactor(deg + 3)).toBeGreaterThanOrEqual(edgeGripFactor(deg));
+    }
+    for (let speed = DEFAULT_TUNING.yawHighSpeedDropStart; speed <= 100; speed += 5) {
+      expect(yawSpeedFactor(speed + 5)).toBeLessThanOrEqual(yawSpeedFactor(speed));
+    }
   });
 });

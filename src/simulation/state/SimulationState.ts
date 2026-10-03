@@ -52,11 +52,22 @@ export function copySimulationState(dst: SimulationState, src: SimulationState):
   dst.piste.distanceFromCenterline = src.piste.distanceFromCenterline;
   dst.piste.insideKnownPiste = src.piste.insideKnownPiste;
   dst.piste.offPiste = src.piste.offPiste;
-  dst.transport.status = src.transport.status;
-  dst.transport.liftId = src.transport.liftId;
-  dst.transport.rideProgress = src.transport.rideProgress;
-  dst.transport.phase = src.transport.phase;
-  dst.transport.chair = src.transport.chair;
-  dst.transport.speedScale = src.transport.speedScale;
-  dst.transport.speedScaleTarget = src.transport.speedScaleTarget;
+  copyTransportState(dst.transport, src.transport);
+}
+
+/**
+ * Copies the transport block field by field — shared by the tick copy above
+ * and by the Simulation's readback of LiftSystem's scratch transport each
+ * step (one field list, two consumers, no drift).
+ */
+export function copyTransportState(dst: TransportState, src: TransportState): void {
+  dst.status = src.status;
+  dst.liftId = src.liftId;
+  dst.rideProgress = src.rideProgress;
+  dst.phase = src.phase;
+  dst.phaseKind = src.phaseKind;
+  dst.phaseT = src.phaseT;
+  dst.chair = src.chair;
+  dst.speedScale = src.speedScale;
+  dst.speedScaleTarget = src.speedScaleTarget;
 }

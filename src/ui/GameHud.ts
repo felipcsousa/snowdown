@@ -33,12 +33,13 @@ export interface GameHudModel {
   run: { name: string; badge: BadgeKind; time: string; targets: MedalTarget[] } | null;
   /** Free-ride context line (nearest piste / lift / village). */
   location: { name: string; badge: BadgeKind | null; hint: string };
-  /** Contextual line (keyboard wording; GameHud adapts it per device). */
+  /** Contextual line, worded for the input device by the model (this view
+   *  renders it verbatim — never string-matching). */
   prompt: string;
   /** Action the touch context button performs for `prompt`, if any. */
   promptAction: HudTouchAction | null;
   /** Chairlift ride progress (0..1) or null. */
-  lift: { name: string; progress: number } | null;
+  lift: { name: string; progress: number; exits: string } | null;
 }
 
 const MEDAL_ICON: Record<MedalTarget['medal'], string> = {
@@ -176,29 +177,17 @@ export class GameHud {
       this.hint.textContent = model.location.hint;
     }
 
-    const device = document.body.dataset.inputDevice;
-    // Touch: an offer the player can act on becomes the one context button
-    // (TouchControls reads data-touch-action on the prompt element); the
-    // wording follows the structured action, never string-matching.
-    let prompt = model.prompt;
-    if (device === 'gamepad') {
-      prompt = prompt.replace('Aperte F', 'Aperte Y').replace('Shift', 'B');
-    } else if (device === 'touch') {
-      if (model.promptAction === 'interact') {
-        prompt = prompt.replace('Aperte F para pegar o ', 'Pegar o ');
-      } else if (model.promptAction === 'liftSkip') {
-        prompt = 'Pular para o topo';
-      } else {
-        prompt = prompt.replace('Freie (Shift)', 'Puxe para trás');
-      }
-    }
-    this.prompt.textContent = prompt;
+    // The prompt arrives worded for the input device (the model's job); the
+    // touch controls read data-touch-action on this element.
+    this.prompt.textContent = model.prompt;
     this.prompt.dataset.touchAction = model.promptAction ?? '';
     this.prompt.style.display = model.prompt ? 'block' : 'none';
 
     if (model.lift) {
       this.liftBar.style.display = 'flex';
-      this.liftName.textContent = model.lift.name;
+      this.liftName.textContent = model.lift.exits
+        ? `${model.lift.name} · ${model.lift.exits}`
+        : model.lift.name;
       this.liftFill.style.width = `${Math.round(model.lift.progress * 100)}%`;
     } else {
       this.liftBar.style.display = 'none';

@@ -3,10 +3,11 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash01 } from '../../../simulation/mountain/pinepeak/noise';
 import { VILLAGE } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import { SUN_UNIFORM } from '../../timeOfDay';
-import { BUILDING_TYPES, type BuildingType } from './pinepeakVillageTypes';
+import { VILLAGE_MODEL_CHIMNEYS } from './villageCollisionTemplates';
 import {
-  chaletFloorH,
   plazaLampPositions,
+  villageModelOf,
+  villageModelScale,
   WINDOW_DAY_COLOR,
   WINDOW_DUSK_COLOR,
   type VillageBuilding,
@@ -28,24 +29,6 @@ import { buildAmbientProps, type AmbientPropVisuals } from './pinepeakAmbientPro
 // ---------------------------------------------------------------------------
 // chimney smoke
 // ---------------------------------------------------------------------------
-
-/**
- * Where each Blender building type's chimney tops out: template-frame x / y as
- * a fraction of the nominal width / depth (Blender −Y is the front) and the
- * height of the cap (village_buildings.chimney). Mirrors that script; a type
- * missing here simply has no smoke.
- */
-const CHIMNEYS: Record<BuildingType, ReadonlyArray<readonly [number, number, number]>> = {
-  CHALET: [[0.22, 0.2, 12.1]],
-  LCHALET: [[0.3, 0.2, 10.3]],
-  HOTEL: [
-    [-0.3, 0.18, 19.7],
-    [0.32, 0.18, 19.7],
-  ],
-  SHOP: [[0.18, 0.15, 7.4]],
-  AFRAME: [[0.18, 0.15, 8.9]],
-  STONEHOUSE: [[-0.2, 0.15, 12.1]],
-};
 
 /** Share of chimneys that are lit (a village where every stack smokes reads as a factory). */
 const SMOKING_SHARE = 0.65;
@@ -71,21 +54,12 @@ export function chimneyTops(village: readonly VillageBuilding[]): THREE.Vector3[
     const spec = b.spec;
     // Local (three) offsets from the building origin: x across, y up, z back.
     const local: THREE.Vector3[] = [];
-    if (spec.type) {
-      const n = BUILDING_TYPES[spec.type];
-      const sx = spec.width / n.width;
-      const sz = spec.depth / n.depth;
-      const sy = (sx + sz) / 2;
-      for (const [fx, fy, top] of CHIMNEYS[spec.type]) {
-        local.push(new THREE.Vector3(fx * n.width * sx, top * sy, -fy * n.depth * sz));
+    const model = villageModelOf(spec);
+    if (model) {
+      const scale = villageModelScale(spec, model);
+      for (const [x, y, z] of VILLAGE_MODEL_CHIMNEYS[model]) {
+        local.push(new THREE.Vector3(x, y, z).multiply(scale));
       }
-    } else if (spec.kind === 'lodge' || spec.kind === 'chapel') {
-      // Procedural chalet (buildChalet): stack beside the ridge, behind centre.
-      const wallH = spec.floors * chaletFloorH(spec);
-      const rise = spec.width * (spec.kind === 'lodge' ? 0.36 : 0.42);
-      local.push(
-        new THREE.Vector3(spec.width * 0.22, 1 + wallH + rise * 0.7 + 1.2, -spec.depth * 0.2),
-      );
     }
     local.forEach((offset, k) => {
       if (hash01(i, k, 211) > SMOKING_SHARE) return;
@@ -304,6 +278,9 @@ function buildStringLights(groundY: (x: number, z: number) => number): StringLig
  */
 const GLOW_DAY = 0.04;
 const GLOW_DUSK = 1.85;
+/** The generated buildings' panes are painted lit: by day they only need a
+ *  touch of their own light to stay warm in the shade. */
+const PAINTED_GLOW_DAY = 0.25;
 const ROUGH_DAY = 0.16; // smooth enough to hold a little sky reflection
 const ROUGH_DUSK = 0.45;
 
@@ -321,7 +298,11 @@ function duskFactor(): number {
 export interface Ambience {
   group: THREE.Group;
   /** Points the glow at the CURRENT village window material (it is rebuilt with the library). */
-  bindWindows(material: THREE.MeshStandardMaterial | null): void;
+  bindWindows(
+    material: THREE.MeshStandardMaterial | null,
+    /** The generated buildings' material (their panes are its emissive map). */
+    glow?: THREE.MeshStandardMaterial | null,
+  ): void;
   /** Mounts the GLB-backed ambient props (no-op without ambient-props.glb). */
   applyLibrary(library: PinePeakLibrary): void;
   update(camera: THREE.Camera): void;
@@ -341,13 +322,15 @@ export function buildAmbience(
 
   let props: AmbientPropVisuals | null = null;
   let windows: THREE.MeshStandardMaterial | null = null;
+  let painted: THREE.MeshStandardMaterial | null = null;
   let lastGlow = -1;
   const cam = new THREE.Vector3();
 
   return {
     group,
-    bindWindows(material) {
+    bindWindows(material, glow = null) {
       windows = material;
+      painted = glow;
       lastGlow = -1;
     },
     applyLibrary(library) {
@@ -373,6 +356,9 @@ export function buildAmbience(
           windows.emissiveIntensity = THREE.MathUtils.lerp(GLOW_DAY, GLOW_DUSK, dusk);
           windows.color.lerpColors(WINDOW_DAY_COLOR, WINDOW_DUSK_COLOR, dusk);
           windows.roughness = THREE.MathUtils.lerp(ROUGH_DAY, ROUGH_DUSK, dusk);
+          if (painted) {
+            painted.emissiveIntensity = THREE.MathUtils.lerp(PAINTED_GLOW_DAY, GLOW_DUSK, dusk);
+          }
           // The smoke catches the low sun's warmth too.
           (smoke.material.uniforms.uTint!.value as THREE.Color).setRGB(
             1,

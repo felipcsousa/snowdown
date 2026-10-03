@@ -6,6 +6,7 @@ import { createPinePeakWorld } from '../src/app/pinepeakBundle';
 import { world } from './helpers/pinepeakAutopilot';
 import { terrainMeshHeightAt } from '../src/simulation/mountain/TerrainGrid';
 import { villageCollisionGeometry } from '../src/render/mountain/pinepeak/pinepeakVillage';
+import { VILLAGE_MODEL_SIZE } from '../src/render/mountain/pinepeak/villageCollisionTemplates';
 
 const mountainWorld = world();
 
@@ -180,13 +181,14 @@ describe('PinePeak contact audit on shipping Rapier geometry', () => {
     expect(total).toBeLessThan(25000);
   });
 
-  it('keeps roof slopes and projecting A-frame decks instead of full-height footprint boxes', async () => {
+  it('keeps roof slopes above the walls instead of full-height footprint boxes', async () => {
+    const size = VILLAGE_MODEL_SIZE.AFRAME;
     const spec = {
       x: 0,
       z: 0,
       yaw: 0,
-      width: 9,
-      depth: 10,
+      width: size.width,
+      depth: size.depth,
       floors: 2,
       wood: 0x7b4a2b,
       type: 'AFRAME' as const,
@@ -194,7 +196,7 @@ describe('PinePeak contact audit on shipping Rapier geometry', () => {
     const geometry = villageCollisionGeometry({
       spec,
       baseY: 0,
-      footprint: { x: 0, y: 0, z: 0, yaw: 0, width: 9, depth: 10, height: 9.6 },
+      footprint: { x: 0, y: 0, z: 0, yaw: 0, ...size },
     });
     const physics = new RapierPhysicsAdapter(GRAVITY);
     await physics.init();
@@ -207,12 +209,14 @@ describe('PinePeak contact audit on shipping Rapier geometry', () => {
         querySurface: 'obstacle',
       });
       physics.step(FIXED_DT);
-      const deck = physics.raycast({ x: 0, y: 3, z: 7 }, DOWN, 4);
-      expect(deck).not.toBeNull();
-      expect(3 - deck!.distance).toBeCloseTo(1, 2);
+      // Straight walls as high as a rider reaches…
+      const wallAt = (y: number): number =>
+        20 - physics.raycast({ x: 20, y, z: 0 }, { x: -1, y: 0, z: 0 }, 40)!.distance;
+      expect(wallAt(0.5)).toBeCloseTo(wallAt(4), 2);
+      // …and above them the A of the roof, not a box as tall as its ridge.
       const center = physics.raycast({ x: 0, y: 15, z: 0 }, DOWN, 20)!;
       const side = physics.raycast({ x: 3.5, y: 15, z: 0 }, DOWN, 20)!;
-      expect(center.distance).toBeLessThan(side.distance - 4);
+      expect(center.distance).toBeLessThan(side.distance - 2);
       expect(physics.raycast({ x: 3.5, y: 8, z: 20 }, { x: 0, y: 0, z: -1 }, 40)).toBeNull();
     } finally {
       geometry.dispose();

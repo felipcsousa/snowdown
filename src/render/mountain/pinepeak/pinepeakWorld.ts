@@ -31,8 +31,18 @@ import {
   nodeTraffic,
   pisteHazards,
   solidHazards,
+  yawToward,
+  type StaffLook,
   type StaticCrowdPlan,
 } from './pinepeakNodes';
+import { INSTRUCTOR_JACKET } from './crowdFigure';
+import { buildHelipad } from './pinepeakHelipad';
+import { PROP_SCALE } from './pinepeakScale';
+import {
+  HELICOPTER_BOX,
+  HELIPAD_RADIUS_M,
+} from '../../../simulation/mountain/pinepeak/pinepeakInstructors';
+import { buildInstructorMarks } from './pinepeakInstructorMarks';
 import { LiftDepartures } from './pinepeakLiftDepartures';
 import { LiftTraffic } from './pinepeakLiftTraffic';
 import {
@@ -44,10 +54,16 @@ import {
   type BuildingFootprint,
   type VillageBuilding,
 } from './pinepeakVillage';
+import { liftEndpoints } from './pinepeakNodes';
 import {
   CORE_BOUNDS,
+  LIFTS,
+  PRIORITY_LANE,
+  STATION_QUEUE_FENCES,
   SUMMIT_Y,
   VILLAGE,
+  liftStationFrame,
+  worldToStation,
 } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import { addLanguageColliders } from './pinepeakLanguageColliders';
 import { buildTimingCabins } from './pinepeakCabins';
@@ -165,6 +181,12 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
   }
   // Ambient props (café terraces, snowmen, wildlife…) likewise.
   keepOut.push(...ambientKeepOuts());
+  // The helipad and the sweep of the rotor over it.
+  keepOut.push({
+    x: mountain.helipad.position.x,
+    z: mountain.helipad.position.z,
+    radius: HELIPAD_RADIUS_M + 3,
+  });
   // Beacons (village flag mast, base flag clusters) are placed before the
   // forest so the trees keep off them, then baked into the colliders below.
   const beacons = placeBeacons(mountain.terrain, mountain.definition.lifts, keepOut);
@@ -185,8 +207,7 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
   const enclosure = placeEnclosure(mountain.terrain, mountain.definition.lifts, keepOut, buildings);
   trees.core.push(...enclosure.trees);
   const liftSegments = mountain.definition.lifts.map((l) => {
-    const a = l.path[0]!;
-    const b = l.path[l.path.length - 1]!;
+    const { a, b } = liftEndpoints(l);
     return [a.x, a.z, b.x, b.z] as const;
   });
   const rocks = placeRocks(mountain.terrain, liftSegments).filter(
@@ -247,6 +268,20 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
       cat.yaw,
     );
   }
+  // The parked helicopter: cabin and tail boom as one box behind the mast.
+  {
+    const { position, yaw } = mountain.helipad;
+    const back = HELICOPTER_BOX.behindM * PROP_SCALE;
+    builder.addBox(
+      position.x - Math.sin(yaw) * back,
+      position.y,
+      position.z - Math.cos(yaw) * back,
+      HELICOPTER_BOX.width * PROP_SCALE,
+      HELICOPTER_BOX.height * PROP_SCALE,
+      HELICOPTER_BOX.depth * PROP_SCALE,
+      yaw,
+    );
+  }
   // Ambient props: the solid ones (café sets, snowmen, fire pit, igloo, benches).
   for (const pole of placePistePoles(mountain.terrain.pisteProfiles, mountain.terrain.heightAt)) {
     builder.addPrism(pole.x, pole.y, pole.z, 0.07, 2, 5);
@@ -269,7 +304,30 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
     ...solidHazards(obstacles, mountain.terrain.heightAt, pistes),
   ];
   const crowd: StaticCrowdPlan = {
-    standers: nodeStanders(ambientBlocksStanding),
+    standers: [
+      ...nodeStanders((x, z) => ambientBlocksStanding(x, z) || onPriorityLane(x, z)),
+      // The instructors, turned to the piste they teach on: each lesson has
+      // its own teacher (ski-school red until their model has loaded).
+      ...mountain.instructors.map((spot) => ({
+        x: spot.position.x,
+        z: spot.position.z,
+        yaw: yawToward(spot.position.x, spot.position.z, spot.faces.x, spot.faces.z),
+        zone: 'village' as const,
+        role: 'teach' as const,
+        jacket: INSTRUCTOR_JACKET,
+        staff: INSTRUCTOR_OF[spot.lessonId] ?? 'lia',
+      })),
+      // The heliski guide, turned to whoever crosses the plaza.
+      {
+        x: mountain.guide.x,
+        z: mountain.guide.z,
+        yaw: yawToward(mountain.guide.x, mountain.guide.z, VILLAGE.x, VILLAGE.z),
+        zone: 'village' as const,
+        role: 'guide' as const,
+        jacket: INSTRUCTOR_JACKET,
+        staff: 'guide' as const,
+      },
+    ],
     strollers: nodeStrollers(),
     traffic: nodeTraffic(pistes, hazards),
     departures: nodeDepartures(pistes),
@@ -295,6 +353,33 @@ export interface PinePeakWorldVisuals extends WorldVisuals {
    *  (hot swap: the world is already mounted and riding). Idempotent. */
   applyLibrary(library: PinePeakLibrary): void;
 }
+
+/** Nobody stands on the player's way into a base station (zone and lane). */
+function onPriorityLane(x: number, z: number): boolean {
+  const fences = STATION_QUEUE_FENCES;
+  for (const lift of LIFTS) {
+    const p = worldToStation(liftStationFrame(lift, false), x, z);
+    const [zx, zy] = PRIORITY_LANE.zone;
+    if (Math.hypot(p.x - zx, p.y - zy) < PRIORITY_LANE.radiusM + 1.2) return true;
+    // The lane outside the maze's outer wall, up to the pen's gate.
+    if (
+      p.x > fences.laneWallX &&
+      p.x < fences.maze.x0 &&
+      p.y > zy - 1 &&
+      p.y < PRIORITY_LANE.gate.y1 + 1
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Who teaches which lesson (game/Lesson.ts ids). */
+const INSTRUCTOR_OF: Record<string, StaffLook> = {
+  fundamentos: 'lia',
+  park: 'teo',
+  avancado: 'bento',
+};
 
 /** Riders per top station already strapping in when the session starts: the
  *  summit is where the player begins, so it gets a few more. */
@@ -387,6 +472,11 @@ export function buildPinePeakWorld(
   ]);
   root.add(life.group);
   disposers.push(() => life.dispose());
+  // The helipad (the helicopter lands on it when its model arrives).
+  const helipad = buildHelipad(mountain.helipad);
+  root.add(helipad.group);
+  updaters.push((camera) => helipad.update(camera));
+  disposers.push(() => helipad.dispose());
   // Chimney smoke, window glow, string lights and the ambient props.
   const ambience = buildAmbience(scenery.village, heightAt);
   ambience.bindWindows(village.windowMaterial);
@@ -394,6 +484,7 @@ export function buildPinePeakWorld(
   disposers.push(() => ambience.dispose());
   updaters.push((camera) => ambience.update(camera));
   let crowd: CrowdVisuals | null = null;
+  let staffTemplate: THREE.Object3D | null = null;
   let crowdBoard: THREE.Object3D | null = null;
   updaters.push((camera, focus) => crowd?.update(camera, focus));
   disposers.push(() => crowd?.dispose());
@@ -413,7 +504,7 @@ export function buildPinePeakWorld(
     lastUpdate = now;
   });
 
-  const nearDetail = buildNearDetail(scenery.nearDetail);
+  let nearDetail = buildNearDetail(scenery.nearDetail);
   root.add(nearDetail.group);
   disposers.push(() => nearDetail.dispose());
 
@@ -427,6 +518,19 @@ export function buildPinePeakWorld(
   root.add(tokens.group);
   disposers.push(() => tokens.dispose());
   updaters.push(() => tokens.update());
+  const instructorMarks = buildInstructorMarks([
+    ...mountain.instructors.map((spot) => spot.position),
+    mountain.lodgeDoor,
+    mountain.guide,
+    // Each lift's boarding zone: the side gate is not where a queue forms,
+    // so it is pointed out.
+    ...mountain.definition.regions
+      .filter((region) => region.kind === 'lift-boarding')
+      .map((region) => region.position),
+  ]);
+  root.add(instructorMarks.group);
+  disposers.push(() => instructorMarks.dispose());
+  updaters.push(() => instructorMarks.update());
 
   const lifts = new Map<string, LiftChairView>();
   const liftVisuals = new Map<string, PinePeakLiftVisuals>();
@@ -480,8 +584,17 @@ export function buildPinePeakWorld(
       if (crowd || disposed) return;
       crowd = buildCrowd(template, crowdPlan, heightAt, (id) => liftVisuals.get(id) ?? null);
       if (crowdBoard) crowd.setBoardModel(crowdBoard);
+      if (staffTemplate) crowd.setStaff(staffTemplate);
       root.add(crowd.group);
       life.hidePeople();
+    },
+    setHelicopter(template) {
+      if (!disposed) helipad.setModel(template);
+    },
+    setStaff(template) {
+      if (staffTemplate || disposed) return;
+      staffTemplate = template;
+      crowd?.setStaff(template);
     },
     setBoardModel(board) {
       crowdBoard = board;
@@ -498,15 +611,21 @@ export function buildPinePeakWorld(
       forest.dispose();
       forest = buildForest(forestTrees, {
         near: library.pines,
-        mid: library.pineMid ?? undefined,
+        lite: library.pineLite ?? undefined,
+        mid: library.pineMid,
         far: library.pineFar,
       });
       root.add(forest.group);
-      if (library.buildings.size > 0) {
+      if (library.pineSapling) {
+        nearDetail.dispose();
+        nearDetail = buildNearDetail(scenery.nearDetail, library.pineSapling);
+        root.add(nearDetail.group);
+      }
+      if (library.buildings.size > 0 || library.villageModels) {
         village.dispose();
-        village = buildVillage(scenery.village, library.buildings);
+        village = buildVillage(scenery.village, library.buildings, library.villageModels);
         root.add(village.group);
-        ambience.bindWindows(village.windowMaterial);
+        ambience.bindWindows(village.windowMaterial, village.glowMaterial);
       }
       if (library.boardRack) {
         racks?.dispose();

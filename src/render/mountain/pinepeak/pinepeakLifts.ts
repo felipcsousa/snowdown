@@ -366,6 +366,14 @@ export class PinePeakLiftVisuals {
             .clone()
             .multiply(new THREE.Matrix4().compose(SIGN_PIVOT_VEC, IDENTITY_Q, scale)),
         }));
+        // The side gate is not text: it mirrors with the station.
+        (variant.gate?.geometries ?? []).forEach((geometry, i) =>
+          extras.push({
+            materialIndex: variant.gate!.slots[i]!,
+            geometry,
+            matrix: stationMatrix,
+          }),
+        );
         for (const mesh of bakeTemplate(variant.body, [stationMatrix], extras)) {
           this.group.add(mesh);
           this.disposables.push(mesh.geometry);

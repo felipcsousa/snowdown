@@ -1,8 +1,9 @@
-import { smoothstep01, type SnowboardTuning, DEFAULT_TUNING } from '../tuning/SnowboardTuning';
+import { DEFAULT_TUNING, type SnowboardTuning } from '../tuning/SnowboardTuning';
 import type { PlayerState } from '../state/PlayerState';
 import type { RiderCondition } from '../state/RiderCondition';
 import type { BodyHandle, PhysicsWorld } from '../../physics/PhysicsWorld';
-import { wrapPi } from '../math';
+import { smoothstep01, wrapPi } from '../math';
+import { landingImpactMs } from './landingImpact';
 
 /**
  * Pure fall-trigger evaluation (P8). Extensible: future obstacle/collision
@@ -24,11 +25,7 @@ export function evaluateFallTriggers(
   absorbMs = 0,
 ): boolean {
   if (!prev.grounded && curr.grounded) {
-    const impact = -(
-      prev.velocity.x * curr.groundNormal.x +
-      prev.velocity.y * curr.groundNormal.y +
-      prev.velocity.z * curr.groundNormal.z
-    );
+    const impact = landingImpactMs(prev.velocity, curr.groundNormal);
     if (impact >= tuning.fallImpactMs + absorbMs) return true;
   }
   // Obstacle crash (trees, rocks, buildings): horizontal speed wiped out in

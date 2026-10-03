@@ -162,7 +162,6 @@ export const CAMERA_TUNING = {
 
   /** Impact shake: amplitude per m/s of vertical impact speed, decay (1/s). */
   shakeAmpPerImpactMs: 0.02,
-  shakeMinImpactMs: 4, // impacts softer than this don't shake
   shakeDecay: 7,
   /** Landing dip: downward impulse velocity per m/s of impact speed. */
   dipPerLandingMs: 0.12,

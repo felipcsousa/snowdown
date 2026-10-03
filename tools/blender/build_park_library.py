@@ -28,24 +28,20 @@ Run:  /Applications/Blender.app/Contents/MacOS/Blender -b -P tools/blender/build
 import math
 import os
 import random
+import sys
 
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # sibling prop_build
+from prop_build import export_glb, srgb  # noqa: E402
 
 ROOT = os.environ.get("SNOWDOWN_ROOT") or os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..")
 )
 BLEND_OUT = os.path.join(ROOT, "assets", "pinepeak", "park_library.blend")
 GLB_OUT = os.path.join(ROOT, "public", "assets", "pinepeak", "park-library.glb")
-
-
-def srgb(hex_):
-    out = []
-    for i in (16, 8, 0):
-        c = ((hex_ >> i) & 0xFF) / 255.0
-        out.append(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
-    return (*out, 1.0)
 
 
 SNOW = srgb(0xF4F8FC)
@@ -509,21 +505,14 @@ def export(objs):
     os.makedirs(os.path.dirname(BLEND_OUT), exist_ok=True)
     for ob in objs:
         ob.location = (0, 0, 0)
-    bpy.ops.object.select_all(action="DESELECT")
-    for ob in objs:
-        ob.select_set(True)
-        for c in ob.children:
-            c.select_set(True)
-    bpy.ops.export_scene.gltf(
-        filepath=GLB_OUT,
-        export_format="GLB",
-        use_selection=True,
+    children = [c for ob in objs for c in ob.children]
+    export_glb(
+        objs + children,
+        GLB_OUT,
         export_apply=True,
-        export_animations=False,
         export_vertex_color="ACTIVE",
         export_normals=True,
         export_texcoords=True,
-        export_yup=True,
     )
     for ob in objs:
         ob.location = (ob["preview_x"], 0, 0)

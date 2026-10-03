@@ -48,18 +48,24 @@ parts use a few named flat materials.
 Run:  blender -b -P tools/blender/build_pinepeak_library.py
   or  exec() it from the MCP bridge (SNOWDOWN_ROOT must point at the repo).
 
-The board rack, lift chair, lift station and snowcat live in sibling modules
-(board_rack.py, lift_chair.py, lift_station.py, snowcat.py — all built with
-prop_build.py); this script imports them and lists them in the GLB.
+The lift chair, lift station and snowcat live in sibling modules built with
+prop_build.py (lift_chair.py, lift_station.py, snowcat.py); board_rack.py
+still carries its own pre-Builder copy. This script imports them, builds its
+own lift parts (tower head, terminal, bullwheel) with the local pre-Builder
+helpers below, and lists everything in the GLB.
 """
 
 import math
 import os
 import random
+import sys
 
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # sibling prop_build
+from prop_build import export_glb, srgb  # noqa: E402
 
 ROOT = os.environ.get("SNOWDOWN_ROOT") or os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "..")
@@ -68,15 +74,6 @@ BLEND_OUT = os.path.join(ROOT, "assets", "pinepeak", "pinepeak_library.blend")
 GLB_OUT = os.path.join(ROOT, "public", "assets", "pinepeak", "pinepeak-library.glb")
 
 CABLE_GAP = 5.2
-
-
-def srgb(hex_):
-    """Hex sRGB → linear RGBA (glTF vertex colours are linear)."""
-    out = []
-    for i in (16, 8, 0):
-        c = ((hex_ >> i) & 0xFF) / 255.0
-        out.append(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
-    return (*out, 1.0)
 
 
 SNOW = srgb(0xF2F6FB)
@@ -481,7 +478,6 @@ def build():
 
     importlib.reload(village_buildings)
     objs.extend(village_buildings.build_all())
-    village_buildings.write_collision_templates(ROOT)
 
     # snowboard rack (see board_rack.py) — a root empty with two children
     import board_rack
@@ -501,21 +497,15 @@ def export(objs):
     os.makedirs(os.path.dirname(BLEND_OUT), exist_ok=True)
     for ob in objs:
         ob.location = (0, 0, 0)
-    bpy.ops.object.select_all(action="DESELECT")
-    for ob in objs:
-        ob.select_set(True)
-        for child in ob.children:  # BOARD_RACK, LIFT_STATION_BASE/TOP, SNOWCAT: empties with mesh children
-            child.select_set(True)
-    bpy.ops.export_scene.gltf(
-        filepath=GLB_OUT,
-        export_format="GLB",
-        use_selection=True,
+    # BOARD_RACK, LIFT_STATION_BASE/TOP, SNOWCAT: empties with mesh children
+    children = [child for ob in objs for child in ob.children]
+    export_glb(
+        objs + children,
+        GLB_OUT,
         export_apply=True,
-        export_animations=False,
         export_vertex_color="ACTIVE",
         export_normals=True,
         export_texcoords=False,
-        export_yup=True,
     )
     for ob in objs:
         ob.location = (ob["preview_x"], 0, 0)

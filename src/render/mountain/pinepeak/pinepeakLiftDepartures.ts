@@ -1,6 +1,8 @@
 import { Rng } from '../../../simulation/Rng';
+import { smoothstep01 } from '../../../simulation/math';
 import type { XZ } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import { CrowdTrack, type TrackSample } from './crowdTrack';
+import { easeToward, leftOfTravel, pushCycle, stopSpeed, type Gait } from './crowdMotion';
 import { skateSurge, type RiderMode } from './pinepeakLiftTraffic';
 
 /**
@@ -76,8 +78,20 @@ export interface DepartEnv {
   unseen(x: number, z: number): boolean;
 }
 
+/** This top's own skate tuning (the queue below the lift runs a shade faster):
+ *  cruising speed out of the chute (m/s) and the push of the way down (m/s²). */
 const SKATE_MS = 2.3;
 const ACCEL = 1.8;
+/** Drawing to a halt at the strap-in spot: the stop-distance decel (m/s²),
+ *  the hardest brake on the chute (m/s²) and the creep it is raised by (m/s,
+ *  so arriving still reads as motion). */
+const CHUTE_STOP_DECEL = 1.2;
+const CHUTE_BRAKE = 3;
+const CHUTE_CREEP_MS = 0.1;
+/** Push cadence on the chute (cycles/s): fixed, unlike the queue's. */
+const CHUTE_PUSH_RATE = 0.9;
+/** The chute's gait, as shared `crowdMotion` reads it. */
+const CHUTE_GAIT: Gait = { accel: ACCEL, decel: CHUTE_BRAKE };
 /** Strapping the back foot in takes this long (s). */
 const STRAP_SEC: readonly [number, number] = [4, 9];
 /** Riders seeded at the top leave this far apart (s). */
@@ -92,6 +106,8 @@ export class LiftDepartures {
   private readonly sampleB: TrackSample = { x: 0, z: 0, tx: 0, tz: 1 };
   private readonly done: DepartRider[] = [];
   private readonly totalWeight: number;
+  /** Scratch for leftOfTravel (see crowdMotion). */
+  private readonly left = { x: 0, z: 0 };
 
   constructor(layout: DepartureLayout, seed: number) {
     this.layout = {
@@ -185,9 +201,9 @@ export class LiftDepartures {
       if (r.phase === 'chute') {
         const stop = chute.length - r.back;
         const room = stop - r.s;
-        const target = Math.min(SKATE_MS, Math.sqrt(2 * 1.2 * Math.max(0, room)) + 0.1);
-        r.speed += Math.max(-3 * dt, Math.min(ACCEL * dt, target - r.speed));
-        r.push = (r.push + dt * 0.9) % 1;
+        const target = Math.min(SKATE_MS, stopSpeed(room, CHUTE_STOP_DECEL) + CHUTE_CREEP_MS);
+        r.speed = easeToward(r.speed, target, CHUTE_GAIT, dt);
+        r.push = pushCycle(r.push, CHUTE_PUSH_RATE, dt);
         r.s = Math.min(stop, r.s + r.speed * dt * skateSurge(r.push));
         if (room < 0.05) {
           r.phase = 'strap';
@@ -233,12 +249,12 @@ export class LiftDepartures {
     if (r.phase === 'chute' || r.phase === 'strap') {
       chute.sample(r.s, p);
       // Fans out to its own spot over the last metres of the chute.
-      const fan = Math.max(0, Math.min(1, (r.s - (chute.length - 12)) / 8));
-      const k = fan * fan * (3 - 2 * fan);
-      // Until then side by side, as they sat (left of travel: (tz, −tx)).
+      const k = smoothstep01(r.s, chute.length - 12, chute.length - 4);
+      // Until then side by side, as they sat.
       const beside = r.lane * (1 - k);
-      r.x = p.x + spread.x * r.spot * k + p.tz * beside;
-      r.z = p.z + spread.z * r.spot * k - p.tx * beside;
+      const left = leftOfTravel(p.tx, p.tz, this.left);
+      r.x = p.x + spread.x * r.spot * k + left.x * beside;
+      r.z = p.z + spread.z * r.spot * k + left.z * beside;
       r.dirX = p.tx;
       r.dirZ = p.tz;
       r.mode = r.phase === 'strap' || r.speed === 0 ? 'wait' : 'skate';
@@ -247,12 +263,11 @@ export class LiftDepartures {
     const track = ways[r.way]!.track;
     track.sample(r.s, p);
     // Rides back in from its spot to the line over the first metres.
-    const out = 1 - Math.max(0, Math.min(1, r.s / 25));
+    const k = smoothstep01(1 - r.s / 25, 0, 1);
     const start = chute.sample(chute.length - r.back, this.sampleA);
     const from = track.sample(0, this.sampleB);
     const offX = start.x + spread.x * r.spot - from.x;
     const offZ = start.z + spread.z * r.spot - from.z;
-    const k = out * out * (3 - 2 * out);
     r.x = p.x + offX * k;
     r.z = p.z + offZ * k;
     r.dirX = p.tx;

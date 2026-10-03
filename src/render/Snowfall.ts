@@ -22,8 +22,19 @@ const VERT = /* glsl */ `
   uniform vec3 uWind;
   uniform float uFall;
   uniform float uPxPerM; // viewport px per (world m at 1 m distance)
+  uniform float uDensity; // 0..1 share of the flakes in the air (weather)
   varying float vAlpha;
   void main() {
+    // Which flakes fall today (weather density) is picked by an independent
+    // hash of the seed — w stays purely the size/speed variety, so clear
+    // weather keeps flakes of every size, not just the smallest and slowest.
+    if (fract(aSeed.x * 7919.0) > uDensity) {
+      // Not falling today: off screen, nothing to rasterise.
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+      vAlpha = 0.0;
+      return;
+    }
     vec3 start = aSeed.xyz * uBox;
     float variety = 0.75 + 0.5 * aSeed.w;
     vec3 drift = vec3(uWind.x, -uFall * variety, uWind.z) * uTime;
@@ -55,6 +66,8 @@ const FRAG = /* glsl */ `
 
 export interface Snowfall {
   update(elapsedSec: number, viewportHeightPx: number, camera: THREE.PerspectiveCamera): void;
+  /** Weather: share of the flakes in the air (0..1) and their fall speed (m/s). */
+  setWeather(density: number, fallMs: number): void;
   dispose(): void;
 }
 
@@ -88,6 +101,7 @@ export function addSnowfall(scene: THREE.Scene): Snowfall {
       uBox: { value: BOX.clone() },
       uWind: { value: new THREE.Vector3(1.6, 0, 0.7) },
       uFall: { value: 1.3 },
+      uDensity: { value: 1 },
       uPxPerM: { value: 800 },
       uTint: SUN_TINT_UNIFORM,
     },
@@ -105,6 +119,10 @@ export function addSnowfall(scene: THREE.Scene): Snowfall {
       // px per metre at 1 m: half the viewport height over tan(fov/2).
       material.uniforms.uPxPerM!.value =
         (viewportHeightPx * 0.5) / Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5);
+    },
+    setWeather(density, fallMs): void {
+      material.uniforms.uDensity!.value = density;
+      material.uniforms.uFall!.value = fallMs;
     },
     dispose(): void {
       geometry.dispose();

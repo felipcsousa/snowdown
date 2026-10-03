@@ -40,7 +40,6 @@ MESH_PREFIX = "tripo_node_"
 # across the board. Front (left) foot toward +X / nose.
 FOOT_L = Vector((0.150, -0.010, 0.034))
 FOOT_R = Vector((-0.138, -0.010, 0.040))
-HIP_REST = None  # filled from the rig
 # Knee poles pulled toward the board centre: knees track over the toes and
 # slightly inward (snowboard stance), never bow-legged.
 KNEE_IN = 0.2
@@ -138,6 +137,11 @@ POLE_ANGLE = math.pi / 2
 # its elbow out. A pose may move one with `poleL` / `poleR`.
 ELBOW_POLE = {"L": (0.35, 0.40, 0.70), "R": (-0.35, 0.40, 0.70)}
 ARM_POLE_ANGLE = {"L": 0.0, "R": math.pi}
+# With those angles the elbow does not bend toward its pole (the riding clips
+# were tuned around that). A pose that says where the elbow goes (`elbowToL` /
+# `elbowToR`: a point out in that direction) uses the angle at which it does,
+# measured on the rig by sweeping the constraint.
+ELBOW_TO_ANGLE = {"L": 1.309, "R": -1.658}
 
 
 def remove_control_rig():
@@ -167,6 +171,10 @@ def remove_control_rig():
 #   elbowL/elbowR: forearm bend (rad)
 #   handL/handR + handLW/handRW: IK hand target (armature space) + influence
 #   poleL/poleR: elbow pole target of that IK (default ELBOW_POLE)
+#   elbowToL/elbowToR: instead of a pole, a point the elbow bends toward
+#   wristL/wristR: (flex, dev, twist) of the hand on the forearm — flex curls
+#                  the palm in, dev tips the hand toward the thumb
+#   shoulderL/shoulderR: (raise, fwd) of the clavicle — a shrug, a reach
 
 SPINE_SPLIT = (("Waist", 0.3), ("Spine01", 0.35), ("Spine02", 0.35))
 
@@ -214,8 +222,23 @@ def apply_pose(p):
         hand = CTRL[f"CTL_Hand_{side}"]
         if f"hand{side}" in p:
             hand.location = Vector(p[f"hand{side}"])
-        CTRL[f"CTL_Elbow_{side}"].location = Vector(p.get(f"pole{side}", ELBOW_POLE[side]))
-        pb[f"{side}_Forearm"].constraints["CTL_IK"].influence = p.get(f"hand{side}W", 0.0)
+        ik = pb[f"{side}_Forearm"].constraints["CTL_IK"]
+        if f"elbowTo{side}" in p:
+            CTRL[f"CTL_Elbow_{side}"].location = Vector(p[f"elbowTo{side}"])
+            ik.pole_angle = ELBOW_TO_ANGLE[side]
+        else:
+            CTRL[f"CTL_Elbow_{side}"].location = Vector(p.get(f"pole{side}", ELBOW_POLE[side]))
+            ik.pole_angle = ARM_POLE_ANGLE[side]
+        ik.influence = p.get(f"hand{side}W", 0.0)
+        # In the rest pose the hands point out along ±X, palms down.
+        flex, dev, twist = p.get(f"wrist{side}", (0.0, 0.0, 0.0))
+        pb[f"{side}_Hand"].rotation_quaternion = world_axis_quat(
+            f"{side}_Hand", twist * sign, flex * sign, -dev * sign
+        )
+        raise_, reach_ = p.get(f"shoulder{side}", (0.0, 0.0))
+        pb[f"{side}_Clavicle"].rotation_quaternion = world_axis_quat(
+            f"{side}_Clavicle", 0.0, -raise_ * sign, -reach_ * sign
+        )
 
 
 def lerp_pose(a, b, t):
@@ -271,6 +294,10 @@ NEUTRAL = {
     "elbowR": 0.45,
     "handLW": 0.0,
     "handRW": 0.0,
+    "wristL": (0.0, 0.0, 0.0),
+    "wristR": (0.0, 0.0, 0.0),
+    "shoulderL": (0.0, 0.0),
+    "shoulderR": (0.0, 0.0),
 }
 
 # --------------------------------------------------------------------------
@@ -646,17 +673,47 @@ clip_recover = keyed([
 ])
 
 
-def clip_stand(t):
-    # Slow weight shift hip to hip, breathing, a look around the square.
-    return add(
-        STAND,
-        hip=(0.014 * wave(t, 1), 0.0, 0.004 * wave(t, 2)),
-        hipR=(0.0, 0.05 * wave(t, 1), 0.0),
-        spine=(0.02 * wave(t, 2, 0.2), -0.03 * wave(t, 1), 0.08 * wave(t, 1, 0.3)),
-        head=(0.05 * wave(t, 2, 0.1), 0.0, 0.30 * wave(t, 1, 0.15)),
-        armL=(0.04 * wave(t, 1), 0.08 * wave(t, 1, 0.5), 0.0),
-        armR=(0.04 * wave(t, 1, 0.5), 0.08 * wave(t, 1), 0.0),
-    )
+# Slow heel-side fall: the board stops and the rider sits down behind it —
+# hands catching the snow beside the hips, chest still up, looking downhill.
+FALL_SIT_TIP = merge(STANCE, {
+    "hip": (0.0, 0.070, -0.150),
+    "hipR": (-0.15, 0.0, 0.15),
+    "spine": (0.30, 0.0, 0.20),
+    "head": (-0.10, 0.0, 0.50),
+    "armL": (0.60, 0.20, 0.0),
+    "armR": (0.65, 0.10, 0.0),
+    "elbowL": 0.30,
+    "elbowR": 0.30,
+})
+FALL_SIT_DOWN = merge(STANCE, {
+    "hip": (0.0, 0.205, -0.365),
+    "hipR": (-0.28, 0.0, 0.12),
+    "spine": (0.34, 0.0, 0.18),
+    "head": (-0.14, 0.0, 0.50),
+    "handL": (0.215, 0.345, 0.03),
+    "handLW": 1.0,
+    "handR": (-0.185, 0.355, 0.03),
+    "handRW": 1.0,
+    "kneeL": (0.0, 0.0, 0.25),
+    "kneeR": (0.0, 0.0, 0.25),
+})
+FALL_SIT_REST = add(FALL_SIT_DOWN, spine=(-0.06, 0.0, 0.0), head=(0.10, 0.0, -0.10))
+
+clip_fall_sit = keyed([
+    (0.00, STANCE),
+    (0.30, FALL_SIT_TIP),
+    (0.72, FALL_SIT_DOWN),
+    (0.84, add(FALL_SIT_DOWN, hip=(0.0, 0.0, 0.010), spine=(0.05, 0.0, 0.0))),
+    (1.00, FALL_SIT_REST),
+], impact=True)
+
+# Up from sitting: rock forward over the board and stand.
+clip_recover_sit = keyed([
+    (0.00, FALL_SIT_REST),
+    (0.30, merge(FALL_SIT_DOWN, {"hip": (0.0, 0.150, -0.320), "spine": (0.62, 0.0, 0.15), "head": (-0.30, 0.0, 0.40)})),
+    (0.68, add(STANCE, hip=(0.0, 0.035, -0.120), spine=(0.38, 0.0, 0.10))),
+    (1.00, STANCE),
+])
 
 
 clip_fall_toe = keyed([
@@ -675,53 +732,128 @@ clip_recover_toe = keyed([
 ])
 
 
-# Shaking the snow off after getting up: standing tall on the board, brush
-# the chest and a thigh, then a full-body shimmy and a head shake.
-SHAKE_BASE = merge(STANCE, {
-    "hip": (0.004, 0.006, -0.025),
-    "spine": (0.08, 0.0, 0.15),
-    "head": (0.0, 0.0, 0.25),
+# --------------------------------------------------------------------------
+# Crowd clips (render/mountain/pinepeak/pinepeakCrowd.ts): the people of the
+# village and the lift queues, and the instructors. Idles loop; the gestures
+# (`wave`, `cheer`, `clap`) start and end on STAND, so the runtime can layer
+# them additively over a standing or strapped-in base pose.
+#
+# What keeps these from looking like shop dummies: nobody stands on two legs
+# (the weight sits on one boot and moves), a hand never travels alone (the
+# shoulder lifts, the chest gives, the head goes with it), wrists trail the
+# forearm, and nothing starts or stops on the same frame as anything else.
+# --------------------------------------------------------------------------
+
+
+def window(t, a, b):
+    """Smooth 0 → 1 → 0 bump between a and b."""
+    if t <= a or t >= b:
+        return 0.0
+    return math.sin(math.pi * (t - a) / (b - a)) ** 2
+
+
+def smooth(u):
+    u = min(1.0, max(0.0, u))
+    return u * u * (3 - 2 * u)
+
+
+def plateau(t, a, b, ramp):
+    """0 → 1 by a, held until b, back to 0 by b + ramp (ramp also leads a)."""
+    return smooth((t - a + ramp) / ramp) * (1 - smooth((t - b) / ramp))
+
+
+def lerp3(a, b, k):
+    return tuple(x + (y - x) * k for x, y in zip(a, b))
+
+
+# Strapped in with nowhere to go (lift queue, coasting to a stop): tall on the
+# board, arms loose, weight rolling from foot to foot, looking around.
+QUEUE = merge(STANCE, {
+    "hip": (0.004, 0.004, -0.018),
+    "hipR": (0.0, 0.0, 0.12),
+    "spine": (0.05, 0.0, 0.18),
+    "head": (0.0, 0.0, 0.40),
+    "armL": (1.22, 0.12, 0.0),
+    "armR": (1.25, 0.08, 0.0),
+    "elbowL": 0.28,
+    "elbowR": 0.25,
 })
 
 
-def clip_shake(t):
-    p = dict(SHAKE_BASE)
-    # 1) front hand sweeps down the chest (0 → 0.35)
-    if t < 0.4:
-        u = min(1.0, t / 0.35)
-        w = math.sin(math.pi * min(1.0, t / 0.4))
-        p.update({
-            "handL": (-0.02 + 0.03 * u, -0.14, 0.70 - 0.16 * u),
-            "handLW": w,
-            "spine": (0.10, 0.0, 0.25),
-            "head": (0.20, 0.0, 0.10),
-        })
-    # 2) rear hand brushes the front thigh (0.35 → 0.6)
-    if 0.3 < t < 0.65:
-        u = (t - 0.3) / 0.35
-        w = math.sin(math.pi * u)
-        p.update({
-            "handR": (0.10 + 0.02 * u, -0.13, 0.46 - 0.16 * u),
-            "handRW": w,
-            "spine": (0.35 * w, 0.0, 0.35),
-            "hip": (0.004, 0.02, -0.025 - 0.06 * w),
-        })
-    # 3) shimmy + head shake (0.6 → 1)
-    if t >= 0.6:
-        u = (t - 0.6) / 0.4
-        fade = math.sin(math.pi * u)
-        p = add(
-            p,
-            spine=(0.0, 0.06 * fade * math.sin(2 * math.pi * 4 * u), 0.18 * fade * math.sin(2 * math.pi * 4 * u)),
-            head=(0.0, 0.0, 0.35 * fade * math.sin(2 * math.pi * 3 * u + 0.5)),
-            armL=(0.15 * fade * math.sin(2 * math.pi * 4 * u + 1.0), 0.0, 0.0),
-            armR=(0.15 * fade * math.sin(2 * math.pi * 4 * u + 2.0), 0.0, 0.0),
-            hip=(0.0, 0.0, 0.01 * fade * math.sin(2 * math.pi * 8 * u)),
-        )
-    # End on the exact riding pose so control returning does not pop the hips.
-    if t > 0.85:
-        u = min(1.0, (t - 0.85) / 0.15)
-        p = lerp_pose(p, STANCE, u * u * (3 - 2 * u))
+def clip_queue_idle(t):
+    # Weight rolls nose to tail and back; halfway through, a little bounce on
+    # the knees against the cold. The head takes its time looking around.
+    roll = wave(t, 1)
+    hop = window(t, 0.56, 0.80) * abs(wave(t, 12.5))
+    breath = wave(t, 3, 0.1)
+    return add(
+        QUEUE,
+        hip=(0.016 * roll, 0.003 * wave(t, 1, 0.25), -0.004 * abs(roll) - 0.010 * hop),
+        hipR=(0.0, -0.035 * roll, 0.0),
+        spine=(0.015 * breath + 0.03 * hop, 0.03 * roll, 0.10 * wave(t, 1, 0.3)),
+        head=(0.04 * wave(t, 2, 0.1), 0.0, 0.46 * wave(t, 1, 0.15)),
+        armL=(0.03 * wave(t, 1, 0.1) - 0.04 * hop, 0.07 * wave(t, 1, 0.55), 0.0),
+        armR=(0.03 * wave(t, 1, 0.6) - 0.04 * hop, 0.07 * wave(t, 1, 0.05), 0.0),
+        elbowL=0.10 * hop,
+        elbowR=0.10 * hop,
+        shoulderL=(0.03 * breath + 0.08 * hop, 0.0),
+        shoulderR=(0.03 * breath + 0.08 * hop, 0.0),
+    )
+
+
+# Joints of the STAND arms (armature space, measured on the rig). A hand
+# gesture moves its IK target out from the wrist at full influence, so the arm
+# never blends between an FK and an IK solution (which swings it sideways).
+STAND_HAND = {"L": (0.166, -0.062, 0.527), "R": (-0.091, -0.060, 0.524)}
+# Where the elbow of a hanging arm points: out and behind.
+ELBOW_HANG = {"L": (0.45, 0.35, 0.60), "R": (-0.45, 0.35, 0.60)}
+
+
+def stance(w, sink=0.0):
+    """Standing with the weight on one boot: w = +1 on the left, −1 on the
+    right. The boots stay where they are; the pelvis moves over the loaded
+    one and drops on the free side, which lets that knee go soft, and the
+    chest tips back the other way to keep the head over the feet."""
+    a = abs(w)
+    return merge(STAND, {
+        "footL": (-0.041, -0.004, 0.0),
+        "footR": (0.045, 0.010, -0.006),
+        "footLR": (0.0, 0.0, 0.16),
+        "footRR": (0.0, 0.0, -0.20),
+        "hip": (0.010 + 0.030 * w, 0.0, -0.007 - 0.007 * a - sink),
+        "hipR": (0.0, -0.11 * w, 0.03 * w),
+        "spine": (0.0, 0.13 * w, -0.03 * w),
+        "kneeL": (0.06, 0.0, 0.0),
+        "kneeR": (-0.08, 0.0, 0.0),
+    })
+
+
+def hand(p, side, wrist, elbow_to, g=1.0):
+    """Puts a hand at `wrist` with the elbow toward `elbow_to`; g < 1 brings
+    it there from the hanging STAND arm."""
+    k = smooth(g)
+    p[f"hand{side}"] = lerp3(STAND_HAND[side], wrist, k)
+    p[f"elbowTo{side}"] = lerp3(ELBOW_HANG[side], elbow_to, k)
+    p[f"hand{side}W"] = smooth(g * 5.0)
+    return p
+
+
+def clip_stand(t):
+    # Weight on the left boot, then over to the right and back; breathing in
+    # the shoulders; an unhurried look around the square.
+    w = wave(t, 1, 0.02)
+    w = w * (1.5 - 0.5 * w * w)
+    breath = wave(t, 3, 0.2)
+    p = add(
+        stance(w),
+        hip=(0.0, 0.003 * wave(t, 2, 0.1), 0.0),
+        spine=(0.012 * breath, 0.0, 0.07 * wave(t, 1, 0.33)),
+        head=(0.04 * wave(t, 2, 0.1), -0.03 * w, 0.30 * wave(t, 1, 0.18)),
+        armL=(0.04 * w, 0.06 * wave(t, 1, 0.55), 0.0),
+        armR=(-0.04 * w, 0.06 * wave(t, 1, 0.05), 0.0),
+        shoulderL=(0.035 * breath, 0.0),
+        shoulderR=(0.035 * breath, 0.0),
+    )
     return p
 
 
@@ -797,159 +929,269 @@ def clip_seated(t):
     )
 
 
-# --------------------------------------------------------------------------
-# Crowd clips (render/mountain/pinepeak/pinepeakCrowd.ts): the people of the
-# village and the lift queues. Idles loop; `wave` and `cheer` start and end
-# on STAND, so the runtime can layer them additively over any standing or
-# strapped-in base pose.
-# --------------------------------------------------------------------------
+# Places a gesturing hand lives in (armature space; the chest's front is at
+# y ≈ −0.11, the jacket's hem at z ≈ 0.50, the goggles at z ≈ 0.90).
+HIP_HAND = {"L": (0.160, -0.030, 0.575), "R": (-0.118, -0.030, 0.580)}
+HIP_ELBOW = {"L": (0.70, 0.30, 0.66), "R": (-0.70, 0.30, 0.66)}
+# Elbows by the ribs, forearms out in front: talking, hands to the fire.
+RIBS = {"L": (0.24, 0.30, 0.15), "R": (-0.22, 0.30, 0.15)}
 
 
-def window(t, a, b):
-    """Smooth 0 → 1 → 0 bump between a and b."""
-    if t <= a or t >= b:
-        return 0.0
-    return math.sin(math.pi * (t - a) / (b - a)) ** 2
-
-
-def smooth(u):
-    u = min(1.0, max(0.0, u))
-    return u * u * (3 - 2 * u)
-
-
-# Strapped in with nowhere to go (lift queue, coasting to a stop): tall on the
-# board, arms loose, weight rolling from foot to foot, looking around.
-QUEUE = merge(STANCE, {
-    "hip": (0.004, 0.004, -0.018),
-    "hipR": (0.0, 0.0, 0.12),
-    "spine": (0.05, 0.0, 0.18),
-    "head": (0.0, 0.0, 0.40),
-    "armL": (1.22, 0.12, 0.0),
-    "armR": (1.25, 0.08, 0.0),
-    "elbowL": 0.28,
-    "elbowR": 0.25,
-})
-
-
-def clip_queue_idle(t):
-    return add(
-        QUEUE,
-        hip=(0.012 * wave(t, 1), 0.0, 0.004 * wave(t, 2)),
-        spine=(0.02 * wave(t, 2, 0.2), 0.0, 0.10 * wave(t, 1, 0.3)),
-        head=(0.05 * wave(t, 2, 0.1), 0.0, 0.50 * wave(t, 1, 0.15)),
-        armL=(0.03 * wave(t, 1), 0.06 * wave(t, 1, 0.5), 0.0),
-        armR=(0.03 * wave(t, 1, 0.5), 0.06 * wave(t, 1), 0.0),
-    )
-
-
-# Wrist joints of the STAND pose (armature space, measured on the rig). A hand
-# gesture moves its IK target out from here at full influence, so the arm
-# never blends between an FK and an IK solution (which swings it sideways).
-STAND_HAND = {"L": (0.166, -0.062, 0.527), "R": (-0.091, -0.060, 0.524)}
-
-
-# Elbows tucked down by the ribs (talking, hands to the fire) instead of out.
-TALK_POLE = {"L": (0.30, 0.22, 0.30), "R": (-0.22, 0.22, 0.30)}
-
-
-def reach(p, side, target, g):
-    """Moves a hand toward `target` by g (0 = the relaxed STAND arm)."""
-    rest = STAND_HAND[side]
-    k = smooth(g)
-    p[f"hand{side}"] = tuple(r + (v - r) * k for r, v in zip(rest, target))
-    p[f"hand{side}W"] = smooth(g * 4.0)
+def on_hip(p, side, g=1.0):
+    hand(p, side, HIP_HAND[side], HIP_ELBOW[side], g)
+    p[f"wrist{side}"] = (0.9 * smooth(g), 0.0, 0.0)
     return p
 
 
 def clip_chat_a(t):
-    # Telling the story: two phrases with the right hand, beats on each word.
-    g = max(window(t, 0.04, 0.46), window(t, 0.54, 0.94))
-    beat = wave(t, 7)
+    # Telling the story. Weight on the right boot, left hand on the hip; the
+    # right hand talks — palm up, out from the ribs on each phrase and beating
+    # the words — and in the second phrase the left comes off the hip to
+    # join it in a shrug.
+    said = max(plateau(t, 0.08, 0.40, 0.07), plateau(t, 0.56, 0.86, 0.07))
+    both = plateau(t, 0.60, 0.82, 0.07)
+    beat = wave(t, 9, 0.1) * said
     p = add(
-        STAND,
-        hip=(0.010 * wave(t, 1), 0.0, 0.003 * wave(t, 2)),
-        spine=(0.03 * g, 0.0, 0.05 * wave(t, 1, 0.2)),
-        head=(0.04 * g * wave(t, 5), 0.0, 0.12 * wave(t, 1, 0.1)),
-        armL=(0.03 * wave(t, 1), 0.05 * wave(t, 1, 0.5), 0.0),
+        stance(-0.85),
+        hip=(0.004 * wave(t, 1), 0.0, 0.0),
+        spine=(0.03 * said - 0.03 * both, 0.0, -0.10 + 0.05 * wave(t, 1, 0.2)),
+        head=(0.05 * beat - 0.05 * both, 0.03 * wave(t, 2), -0.16 + 0.08 * wave(t, 1, 0.1)),
+        shoulderR=(0.05 * said + 0.14 * both, 0.0),
+        shoulderL=(0.14 * both, 0.0),
     )
-    p["poleR"] = TALK_POLE["R"]
-    return reach(p, "R", (-0.125 + 0.024 * beat, -0.190, 0.640 + 0.020 * wave(t, 7, 0.25)), g)
+    talk = (-0.150 + 0.012 * beat, -0.185, 0.625 + 0.014 * beat)
+    hand(p, "R", lerp3(talk, (-0.175, -0.135, 0.630), smooth(both)), RIBS["R"], said)
+    p["wristR"] = (-0.25 * said, 0.0, 1.35 * said + 0.25 * beat)
+    left = lerp3(HIP_HAND["L"], (0.235, -0.125, 0.625), smooth(both))
+    hand(p, "L", left, lerp3(HIP_ELBOW["L"], RIBS["L"], smooth(both)))
+    p["wristL"] = (0.9 - 1.15 * smooth(both), 0.0, 1.35 * smooth(both))
+    return p
 
 
 def clip_chat_b(t):
-    # Listening, then answering: nods, a short left-hand gesture, a laugh
-    # (shoulders back, head up) near the end.
-    g = window(t, 0.28, 0.64)
-    laugh = window(t, 0.74, 0.96)
-    nod = window(t, 0.02, 0.26) * wave(t, 9)
+    # Listening: weight on the left boot, right hand on the hip, nodding
+    # along — then the laugh (chest back, shoulders shaking, head thrown up)
+    # and a wave of the left hand as if to say "stop it".
+    nod = plateau(t, 0.06, 0.30, 0.05) * wave(t, 8)
+    laugh = plateau(t, 0.48, 0.74, 0.07)
+    shake = laugh * wave(t, 22)
+    brush = plateau(t, 0.62, 0.84, 0.07)
     p = add(
-        STAND,
-        hip=(-0.010 * wave(t, 1), 0.0, 0.003 * wave(t, 2)),
-        hipR=(0.0, -0.06, 0.0),
-        spine=(0.02 * g - 0.07 * laugh, 0.0, -0.05 * wave(t, 1, 0.1)),
-        head=(0.07 * nod - 0.12 * laugh + 0.03 * laugh * wave(t, 12), 0.0, -0.10 * wave(t, 1, 0.3)),
-        armR=(0.03 * wave(t, 1), 0.05 * wave(t, 1, 0.5), 0.0),
+        stance(0.85),
+        hip=(-0.004 * wave(t, 1), 0.012 * laugh, 0.0),
+        spine=(-0.10 * laugh + 0.02 * shake, 0.0, 0.10 - 0.05 * wave(t, 1, 0.1)),
+        head=(0.07 * nod - 0.20 * laugh + 0.03 * shake, 0.0, 0.14 - 0.08 * wave(t, 1, 0.3)),
+        shoulderL=(0.05 * laugh + 0.06 * shake, 0.0),
+        shoulderR=(0.05 * laugh + 0.06 * shake, 0.0),
     )
-    p["poleL"] = TALK_POLE["L"]
-    return reach(p, "L", (0.215 - 0.024 * wave(t, 6), -0.185, 0.640 + 0.018 * wave(t, 6, 0.25)), g)
+    on_hip(p, "R")
+    flap = wave(t, 10) * brush
+    hand(p, "L", (0.195 + 0.018 * flap, -0.165, 0.665), RIBS["L"], brush)
+    p["wristL"] = (-0.50 * brush + 0.35 * flap, 0.0, 0.0)
+    return p
 
 
 def clip_warm(t):
-    # At the fire: leaning in, both palms out to the heat, rubbing now and then.
-    rub = wave(t, 6) * window(t, 0.55, 0.95)
+    # At the fire: knees soft, leaning in, both palms held out to the heat
+    # and turned over; then the hands come together, rub, and go up to be
+    # blown into before they are held out again.
+    rub = plateau(t, 0.40, 0.60, 0.06)
+    blow = plateau(t, 0.68, 0.86, 0.06)
+    near = max(rub, blow)
+    scrub = wave(t, 14) * rub
+    turn = wave(t, 2, 0.1) * (1 - near)
+    puff = blow * abs(wave(t, 6))
     p = add(
-        STAND,
-        hip=(0.006 * wave(t, 1), -0.012, -0.012 + 0.003 * wave(t, 2)),
-        spine=(0.14 + 0.02 * wave(t, 1), 0.0, 0.03 * wave(t, 1, 0.3)),
-        head=(0.10 + 0.03 * wave(t, 2), 0.0, 0.10 * wave(t, 1, 0.2)),
+        stance(0.25 * wave(t, 1), sink=0.010),
+        hip=(0.0, -0.014, 0.0),
+        spine=(0.20 + 0.03 * wave(t, 2) - 0.06 * blow, 0.0, 0.03 * wave(t, 1, 0.3)),
+        head=(0.05 + 0.05 * blow + 0.02 * puff, 0.0, 0.08 * wave(t, 1, 0.2) * (1 - near)),
+        shoulderL=(0.05 + 0.10 * blow, 0.10),
+        shoulderR=(0.05 + 0.10 * blow, 0.10),
     )
-    apart = 0.070 - 0.040 * window(t, 0.5, 1.0)
-    p["handL"] = (0.046 + apart + 0.010 * rub, -0.215, 0.630 + 0.012 * rub)
-    p["handR"] = (0.046 - apart + 0.010 * rub, -0.215, 0.630 - 0.012 * rub)
-    p["handLW"] = 1.0
-    p["handRW"] = 1.0
-    p["poleL"] = TALK_POLE["L"]
-    p["poleR"] = TALK_POLE["R"]
+    out = {"L": (0.125, -0.255, 0.640), "R": (-0.075, -0.255, 0.640)}
+    for side, sx in (("L", 1.0), ("R", -1.0)):
+        x, y, z = out[side]
+        together = (0.025 + sx * 0.028, -0.205, 0.670 + sx * 0.016 * scrub)
+        mouth = (0.025 + sx * 0.030, -0.150, 0.812 + 0.004 * puff)
+        w = lerp3(lerp3((x, y, z + 0.008 * sx * turn), together, rub), mouth, blow)
+        hand(p, side, w, RIBS[side])
+        # Palms to the fire (hands tipped up at the wrist), turning over.
+        p[f"wrist{side}"] = (-0.85 * (1 - near) - 0.25 * near, 0.0, 0.5 * turn * (1 - near) + 1.2 * near)
     return p
 
 
 def clip_spot(t):
-    # Watching the slopes: a hand shading the goggles, following a rider down.
-    up = smooth(t / 0.14) * (1 - smooth((t - 0.80) / 0.16))
+    # Watching the slopes: a hand on the hip, the other shading the goggles;
+    # leaning out to follow a rider down, then pointing them out.
+    up = plateau(t, 0.10, 0.52, 0.08)
+    point = plateau(t, 0.62, 0.84, 0.07)
+    scan = wave(t, 1, 0.1)
     p = add(
-        STAND,
-        hip=(0.008 * wave(t, 1), 0.006 * up, 0.0),
-        spine=(-0.07 * up, 0.0, 0.10 * up * wave(t, 1, 0.1)),
-        head=(-0.24 * up, 0.0, 0.22 * up * wave(t, 1, 0.1)),
-        armR=(0.03 * wave(t, 1), 0.05 * wave(t, 1, 0.5), 0.0),
+        stance(-0.7 + 0.3 * point),
+        hip=(0.0, -0.008 * up - 0.006 * point, 0.0),
+        spine=(0.07 * up + 0.04 * point, 0.0, 0.12 * up * scan + 0.16 * point),
+        head=(-0.10 * up - 0.04 * point, 0.0, 0.20 * up * scan + 0.14 * point),
+        shoulderL=(0.22 * up + 0.10 * point, 0.10 * point),
     )
-    return reach(p, "L", (0.128, -0.085 - 0.012 * up, 0.898), up)
+    on_hip(p, "R")
+    brow = (0.118, -0.112, 0.905)
+    far = (0.270, -0.170, 0.800 + 0.012 * wave(t, 6) * point)
+    hand(p, "L", lerp3(brow, far, smooth(point)), lerp3((0.60, -0.10, 0.84), (0.50, 0.20, 0.45), smooth(point)), max(up, point))
+    p["wristL"] = (0.35 * up * (1 - point), 0.0, 0.0)
+    return p
+
+
+# A wave is a forearm, not an arm. The rig's reach is short (upper arm 0.14,
+# forearm 0.11 from a shoulder at z 0.77): a hand target above the head can
+# only be met with the arm locked straight, which is what made the first wave
+# an inflatable tube man. Here the elbow goes out beside the shoulder and the
+# forearm stands on it; the wave is the forearm rocking about the elbow with
+# the hand trailing it at the wrist, a few easy beats that die down before
+# the arm drops. The shoulder lifts, the chest leans off it, the head tilts in.
+WAVE_ELBOW = (-0.200, -0.050, 0.735)
+WAVE_FOREARM = 0.108
 
 
 def clip_wave(t):
-    # One-shot greeting: the right arm goes up and the forearm swings.
-    up = smooth(t / 0.22) * (1 - smooth((t - 0.76) / 0.24))
-    swing = wave(t, 3.5)
-    p = add(STAND, spine=(-0.03 * up, 0.0, -0.06 * up), head=(-0.06 * up, 0.0, 0.0))
-    return reach(p, "R", (-0.215 + 0.075 * swing, -0.060, 0.945 + 0.012 * abs(swing)), up)
+    up = plateau(t, 0.16, 0.72, 0.16)
+    live = window(t, 0.12, 0.88)
+    rock = 0.42 * wave(t, 2.5, 0.05) * live
+    trail = 0.50 * wave(t, 2.5, -0.13) * live
+    p = add(
+        STAND,
+        hip=(0.008 * up, 0.0, 0.0),
+        spine=(-0.03 * up, 0.06 * up, -0.12 * up),
+        head=(-0.06 * up, -0.07 * up + 0.03 * rock, -0.16 * up),
+        shoulderR=(0.26 * up, 0.0),
+        armL=(0.05 * up, -0.06 * up, 0.0),
+    )
+    wrist = (
+        WAVE_ELBOW[0] + 0.006 - WAVE_FOREARM * math.sin(rock),
+        WAVE_ELBOW[1] - 0.015,
+        WAVE_ELBOW[2] + 0.012 + WAVE_FOREARM * math.cos(rock),
+    )
+    hand(p, "R", wrist, (-0.80, 0.05, 0.62), up)
+    p["wristR"] = (0.0, trail, 0.0)
+    return p
+
+
+# A cheer is a fist, not two flags: the right fist punches up past the head
+# twice — coiled beside the ear, then thrown — while the left one comes up
+# to the chest and the whole body leans back under it.
+CHEER_COIL = (-0.190, -0.050, 0.860)
+CHEER_HIGH = (-0.155, -0.030, 0.990)
 
 
 def clip_cheer(t):
-    # One-shot: both arms punch up in a V and pump, a little bounce underneath.
-    up = smooth(t / 0.16) * (1 - smooth((t - 0.76) / 0.24))
-    pump = wave(t, 4.0)
-    drop = 1.25 - up * (2.25 + 0.14 * pump)
-    return add(
-        merge(STAND, {
-            "armL": (drop, 0.10 + 0.12 * up, 0.0),
-            "armR": (drop, 0.10 + 0.12 * up, 0.0),
-            "elbowL": 0.25 + 0.20 * up * (0.5 - 0.5 * pump),
-            "elbowR": 0.25 + 0.20 * up * (0.5 - 0.5 * pump),
-        }),
-        hip=(0.0, 0.0, up * (-0.010 + 0.014 * max(0.0, pump))),
-        spine=(-0.09 * up, 0.0, 0.0),
-        head=(-0.16 * up, 0.0, 0.0),
+    up = plateau(t, 0.14, 0.74, 0.14)
+    punch = max(window(t, 0.20, 0.50), window(t, 0.46, 0.80) * 0.85)
+    p = add(
+        STAND,
+        hip=(0.0, 0.010 * up, up * (-0.012 + 0.014 * punch)),
+        spine=(-0.10 * up - 0.05 * punch, -0.05 * punch, -0.08 * up),
+        head=(-0.16 * up - 0.06 * punch, 0.0, -0.06 * up),
+        shoulderR=(0.20 * up + 0.30 * punch, 0.0),
+        shoulderL=(0.12 * up, 0.0),
     )
+    hand(p, "R", lerp3(CHEER_COIL, CHEER_HIGH, punch), (-0.75, 0.10, 0.70), up)
+    hand(p, "L", (0.200, -0.120, 0.740 + 0.020 * punch), (0.60, 0.25, 0.45), up)
+    p["wristL"] = (0.45 * up, 0.0, 0.6 * up)
+    return p
+
+
+def clip_clap(t):
+    # Applause: hands up in front of the chest, six claps that start keen
+    # and ease off, a nod with each one.
+    up = plateau(t, 0.12, 0.80, 0.12)
+    live = window(t, 0.10, 0.90)
+    beat = wave(t, 6.5, 0.2)
+    apart = (0.012 + 0.045 * (0.5 + 0.5 * beat)) * (0.55 + 0.45 * live)
+    hit = max(0.0, -beat) * live
+    p = add(
+        STAND,
+        hip=(0.0, 0.0, -0.004 * up),
+        spine=(0.04 * up + 0.015 * hit, 0.0, 0.0),
+        head=(-0.05 * up + 0.04 * hit, 0.0, 0.0),
+        shoulderL=(0.08 * up, 0.12 * up),
+        shoulderR=(0.08 * up, 0.12 * up),
+    )
+    hand(p, "L", (0.030 + apart, -0.215, 0.745), RIBS["L"], up)
+    hand(p, "R", (0.020 - apart, -0.215, 0.735), RIBS["R"], up)
+    p["wristL"] = (-0.55 * up, 0.0, 1.3 * up)
+    p["wristR"] = (-0.55 * up, 0.0, 1.3 * up)
+    return p
+
+
+# --------------------------------------------------------------------------
+# The instructors (crowdIdle's `teach` role): people who are there for you.
+# --------------------------------------------------------------------------
+
+
+def clip_teach_beckon(t):
+    # "Over here": the right arm out, palm up, and the forearm curls in
+    # twice; then both hands settle on the hips, waiting.
+    call = plateau(t, 0.10, 0.50, 0.08)
+    curl = (0.5 - 0.5 * math.cos(2 * math.pi * (t - 0.14) / 0.17)) if 0.14 < t < 0.48 else 0.0
+    wait = 1 - plateau(t, 0.08, 0.56, 0.08)
+    p = add(
+        stance(0.75),
+        hip=(0.0, -0.006 * call, 0.0),
+        spine=(0.07 * call - 0.03 * curl, 0.0, -0.10 * call),
+        head=(-0.04 * call + 0.07 * curl, 0.0, 0.05 * wave(t, 1, 0.2) * wait),
+        shoulderR=(0.10 * call, 0.22 * call - 0.12 * curl),
+    )
+    on_hip(p, "L")
+    out = (-0.185, -0.235, 0.705)
+    near = (-0.130, -0.165, 0.800)
+    w = lerp3(HIP_HAND["R"], lerp3(out, near, curl), smooth(call))
+    hand(p, "R", w, lerp3(HIP_ELBOW["R"], (-0.45, 0.10, 0.30), smooth(call)))
+    p["wristR"] = (0.9 * (1 - smooth(call)) + (-0.35 + 1.0 * curl) * smooth(call), 0.0, 1.45 * smooth(call))
+    return p
+
+
+def clip_teach_demo(t):
+    # Drawing the turns: a hand on the hip, the other held out flat like the
+    # deck and carried through two linked turns — across to one side rolled
+    # onto one edge, back across rolled onto the other — with the weight and
+    # the eyes going with it. Upright and easy: a squat with both arms out
+    # read as a boxer, not a teacher.
+    show = plateau(t, 0.10, 0.84, 0.09)
+    edge = wave(t, 2, 0.12) * window(t, 0.08, 0.92)
+    p = add(
+        stance(0.45 - 0.35 * edge * show),
+        hip=(0.0, -0.004 * show, -0.004 * show * abs(edge)),
+        spine=(0.05 * show, 0.0, -0.06 * show + 0.07 * edge * show),
+        head=(0.07 * show, 0.0, -0.12 * show + 0.10 * edge * show),
+        shoulderR=(0.05 * show, 0.14 * show),
+    )
+    on_hip(p, "L")
+    w = (-0.085 + 0.060 * edge, -0.225 - 0.012 * abs(edge), 0.690 + 0.012 * abs(edge))
+    hand(p, "R", w, RIBS["R"], show)
+    p["wristR"] = (-0.15 * show, 0.25 * edge * show, 0.75 * edge * show)
+    return p
+
+
+def clip_teach_point(t):
+    # "That way": the left arm swings out to the line down the piste and
+    # traces it, the head following the hand; then a nod back to the pupil.
+    aim = plateau(t, 0.12, 0.60, 0.09)
+    trace = smooth((t - 0.22) / 0.30)
+    nod = window(t, 0.70, 0.88) * wave(t, 7)
+    p = add(
+        stance(-0.75),
+        hip=(0.0, -0.006 * aim, 0.0),
+        spine=(0.04 * aim, 0.0, 0.26 * aim - 0.10 * trace * aim),
+        head=(-0.03 * aim + 0.08 * nod, 0.0, 0.34 * aim - 0.22 * trace * aim),
+        shoulderL=(0.16 * aim, 0.10 * aim),
+    )
+    on_hip(p, "R")
+    start = (0.345, -0.060, 0.800)
+    end = (0.250, -0.225, 0.690)
+    w = lerp3(start, end, trace)
+    hand(p, "L", w, (0.45, 0.30, 0.40), aim)
+    p["wristL"] = (0.10 * aim, 0.0, 0.0)
+    return p
 
 
 # name: (function, frames, loop)
@@ -969,7 +1211,8 @@ CLIPS = {
     "recover": (clip_recover, 36, False),
     "fall_toe": (clip_fall_toe, 30, False),
     "recover_toe": (clip_recover_toe, 36, False),
-    "shake": (clip_shake, 36, False),
+    "fall_sit": (clip_fall_sit, 30, False),
+    "recover_sit": (clip_recover_sit, 30, False),
     "seated": (clip_seated, 120, True),
     "stand": (clip_stand, 180, True),
     "walk_carry": (clip_walk_carry, 30, True),
@@ -979,17 +1222,17 @@ CLIPS = {
     "chat_b": (clip_chat_b, 180, True),
     "warm": (clip_warm, 150, True),
     "spot": (clip_spot, 210, True),
-    "wave": (clip_wave, 60, False),
-    "cheer": (clip_cheer, 60, False),
+    "wave": (clip_wave, 66, False),
+    "cheer": (clip_cheer, 54, False),
+    "clap": (clip_clap, 60, False),
+    "teach_beckon": (clip_teach_beckon, 180, True),
+    "teach_demo": (clip_teach_demo, 180, True),
+    "teach_point": (clip_teach_point, 165, True),
 }
 
 # --------------------------------------------------------------------------
 # Evaluation, FK bake and export
 # --------------------------------------------------------------------------
-
-
-def deform_bones():
-    return [b.name for b in arm().data.bones]
 
 
 def ordered_bones():
@@ -1086,10 +1329,8 @@ def clear_animation():
 
 
 def build_all(export=True, only=None):
-    global HIP_REST
     a = arm()
     bpy.context.scene.render.fps = FPS
-    HIP_REST = a.data.bones["Hip"].head_local.copy()
     clear_animation()
     build_control_rig()
     baked = {}

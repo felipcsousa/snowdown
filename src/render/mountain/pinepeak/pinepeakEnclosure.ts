@@ -16,6 +16,7 @@ import type { PinePeakTerrain } from '../../../simulation/mountain/pinepeak/pine
 import type { LiftDefinition } from '../../../simulation/mountain/MountainDefinition';
 import { segmentDistance } from '../../../simulation/mountain/PisteTrackingSystem';
 import type { TreeInstance } from './pinepeakForest';
+import { basePoint, liftEndpoints } from './pinepeakNodes';
 
 /**
  * Arrival-area ENCLOSURE (P22): the village plaza and each lift base sit on
@@ -81,11 +82,9 @@ function candidates(): { clusters: Cluster[]; berms: Berm[] } {
   }
   // Lift bases: pines behind the queue side and up the flanks, berms along it.
   for (const lift of LIFTS) {
-    const plan = liftLoadingPlan(lift);
-    const at = (along: number, out: number): XZ => ({
-      x: plan.load.x + plan.along.x * along + plan.out.x * out,
-      z: plan.load.z + plan.along.z * along + plan.out.z * out,
-    });
+    // The base apron frame (`along` toward the line, `out` to the queue side)
+    // is pinepeakNodes' basePoint — the same one the café and the queue use.
+    const at = (along: number, out: number): XZ => basePoint(lift.id, along, out);
     for (let ring = 0; ring < 2; ring++) {
       for (let deg = 0; deg < 360; deg += 20) {
         const a = (deg * Math.PI) / 180;
@@ -127,8 +126,7 @@ export function placeEnclosure(
   buildings: ReadonlyArray<{ x: number; z: number; width: number; depth: number }>,
 ): { trees: TreeInstance[]; berms: Berm[] } {
   const liftSegs = lifts.map((l) => {
-    const a = l.path[0]!;
-    const b = l.path[l.path.length - 1]!;
+    const { a, b } = liftEndpoints(l);
     return [a.x, a.z, b.x, b.z] as const;
   });
   const bases = LIFTS.map((l) => liftLoadingPlan(l).load);
@@ -202,8 +200,7 @@ export function gameplayGap(
     }
   }
   for (const l of lifts) {
-    const a = l.path[0]!;
-    const b = l.path[l.path.length - 1]!;
+    const { a, b } = liftEndpoints(l);
     gap = Math.min(gap, segmentDistance(x, z, a.x, a.z, b.x, b.z));
   }
   for (const lift of LIFTS) {
