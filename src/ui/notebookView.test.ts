@@ -29,7 +29,7 @@ const TOKENS: TokenInfo[] = [
 ];
 
 const TODAY: TodayView = {
-  clock: 'Dia 1 · manhã · cadeira 0/7',
+  clock: 'Dia 1 · manhã',
   weather: 'céu limpo · dia de recorde',
   event: null,
   eventsWon: 0,
@@ -39,7 +39,7 @@ describe('buildTodayView', () => {
   it('tells the clock, the weather and the open event', () => {
     expect(
       buildTodayView({
-        clockLabel: 'Dia 1 · manhã · cadeira 3/7',
+        clockLabel: 'Dia 1 · manhã',
         weather: 'clear',
         event: {
           kind: 'record',
@@ -56,12 +56,12 @@ describe('buildTodayView', () => {
         eventsWon: 0,
       }),
     ).toEqual({
-      clock: 'Dia 1 · manhã · cadeira 3/7',
+      clock: 'Dia 1 · manhã',
       weather: 'céu limpo · dia de recorde',
       event: {
         title: 'Dia de recorde · Lake Route',
         goal: 'Bata seu melhor tempo na pista (ou ganhe uma medalha, se ainda não tem tempo).',
-        status: 'aberto até a cadeira 5',
+        status: 'aberto até o meio da tarde',
         progress: '',
       },
       eventsWon: 0,
@@ -70,7 +70,7 @@ describe('buildTodayView', () => {
 
   it('a powder event shows its seconds; a won event just says so', () => {
     const powder = {
-      clockLabel: 'Dia 5 · dia · cadeira 3/7',
+      clockLabel: 'Dia 5 · dia',
       weather: 'powder' as const,
       event: {
         kind: 'powder' as const,
@@ -98,7 +98,7 @@ describe('buildTodayView', () => {
   it('a day without an event holds only the clock and the weather', () => {
     expect(
       buildTodayView({
-        clockLabel: 'Dia 2 · manhã · cadeira 0/7',
+        clockLabel: 'Dia 2 · manhã',
         weather: 'snow',
         event: null,
         eventWon: false,
@@ -107,11 +107,29 @@ describe('buildTodayView', () => {
         eventsWon: 1,
       }),
     ).toEqual({
-      clock: 'Dia 2 · manhã · cadeira 0/7',
+      clock: 'Dia 2 · manhã',
       weather: 'nevando · dia de linhas limpas',
       event: null,
       eventsWon: 1,
     });
+  });
+
+  it("adds the sky of the moment when it is not the day's own", () => {
+    const base = {
+      clockLabel: 'Dia 2 · dia',
+      weather: 'clear' as const,
+      event: null,
+      eventWon: false,
+      powderSec: 0,
+      chairs: 3,
+      eventsWon: 0,
+    };
+    expect(buildTodayView({ ...base, skyNow: 'céu limpo' }).weather).toBe(
+      'céu limpo · dia de recorde',
+    );
+    expect(buildTodayView({ ...base, skyNow: 'sol entre nuvens' }).weather).toBe(
+      'céu limpo · dia de recorde · agora: sol entre nuvens',
+    );
   });
 });
 
@@ -253,12 +271,14 @@ describe('buildNotebookView', () => {
         lessonIds: ['no-such', 'park'],
         today: TODAY,
       }).lessons,
-    ).toEqual([{ name: 'Primeiros voos', detail: 'Teo · largada da Village Descent', done: false }]);
+    ).toEqual([
+      { name: 'Primeiros voos', detail: 'Teo · largada da Village Descent', done: false },
+    ]);
   });
 });
 
 describe('buildLodgeView', () => {
-  it('tells today\'s numbers and tomorrow\'s chase, with piste names', () => {
+  it("tells today's numbers and tomorrow's chase, with piste names", () => {
     const suggestions: StampStatus[] = [
       stamp('lake-route', 'medal', 'control', 'Medalha', false, 'Chegue em até 1:00.0'),
     ];
@@ -282,10 +302,26 @@ describe('buildLodgeView', () => {
       stamps: 1,
       lessons: 1,
       title: 'Aprendiz',
-      suggestions: [
-        { piste: 'Lake Route', stamp: suggestions[0] },
-      ],
+      suggestions: [{ piste: 'Lake Route', stamp: suggestions[0] }],
     });
+  });
+
+  it('says how tomorrow changes, when it does', () => {
+    const view = buildLodgeView({
+      today: TODAY,
+      forecastWeather: 'snow',
+      forecastArc: 'manhã: nevando forte, tarde: nublado',
+      dayOver: false,
+      runs: 0,
+      stamps: 0,
+      lessons: 0,
+      title: 'Turista',
+      suggestions: [],
+      pisteName: (pisteId) => pisteId,
+    });
+    expect(view.forecast).toBe(
+      'nevando · dia de linhas limpas (manhã: nevando forte, tarde: nublado)',
+    );
   });
 });
 
@@ -293,7 +329,13 @@ describe('buildTrailMapLegend', () => {
   // Lift B's highest point is the one nearest the start — its LAST point is
   // the farthest, so this pins "highest point", computed once, not per pass.
   const LIFTS = [
-    { name: 'Lift A', path: [{ x: 0, y: 0, z: 0 }, { x: 0, y: 100, z: 0 }] },
+    {
+      name: 'Lift A',
+      path: [
+        { x: 0, y: 0, z: 0 },
+        { x: 0, y: 100, z: 0 },
+      ],
+    },
     {
       name: 'Lift B',
       path: [
@@ -335,7 +377,7 @@ describe('buildTrailMapLegend', () => {
         notebookTitle: 'Aprendiz',
         stampCount: 3,
         stampTotal: 8,
-        clockLabel: 'Dia 2 · dia · cadeira 4/7',
+        clockLabel: 'Dia 2 · dia',
         bestOf: (pisteId) => (pisteId === 'lake-route' ? 58 : null),
       }),
     ).toEqual({
@@ -359,7 +401,7 @@ describe('buildTrailMapLegend', () => {
       ],
       score: 4200,
       flakes: '❄ 7/20',
-      notebook: 'Aprendiz · 3/8 carimbos · Dia 2 · dia · cadeira 4/7',
+      notebook: 'Aprendiz · 3/8 carimbos · Dia 2 · dia',
     });
   });
 
@@ -386,7 +428,7 @@ describe('buildTrailMapLegend', () => {
         notebookTitle: 'Turista',
         stampCount: 0,
         stampTotal: 8,
-        clockLabel: 'Dia 1 · manhã · cadeira 0/7',
+        clockLabel: 'Dia 1 · manhã',
         bestOf: () => null,
       }).pistes[0],
     ).toEqual({

@@ -20,6 +20,25 @@ import { installJacketRecolour } from '../../objects/jacketRecolour';
 export const JACKETS = [
   0x2f6fd6, 0x1f9e7a, 0xe8c12c, 0x8b3fc7, 0xece4d0, 0x2a2f38, 0xf07aa8, 0x3fb3e0,
 ];
+/**
+ * The crowd's own looks (public/assets/characters/crowd.glb, built by
+ * tools/blender/build_staff.py): generated characters on the rider's
+ * skeleton, one skinned mesh each. Every jacket of the palette is one of
+ * them (the one nearest its own colours): who a person is — on the piste, in
+ * the queue, seated on a chair — is their jacket index. The plain rider in a
+ * recoloured jacket only stands in while the GLB has not loaded.
+ */
+export const LOOK_BY_JACKET: Readonly<Record<number, string>> = {
+  0: 'crowd_puffer', // cobalt puffer
+  1: 'crowd_beanie', // teal anorak
+  2: 'crowd_parka', // yellow and navy parka
+  3: 'crowd_retro', // purple one-piece
+  4: 'crowd_trapper', // cream shell, brown bibs
+  5: 'crowd_hoodie', // dark olive hoodie
+  6: 'crowd_braids', // pink jacket, white pants
+  7: 'crowd_windbreaker', // sky-blue pullover
+};
+
 /** Ski-school red, worn only by the instructors (index past the palette). */
 const INSTRUCTOR_COLOR = 0xd21f2b;
 export const INSTRUCTOR_JACKET = JACKETS.length;
@@ -138,11 +157,14 @@ function bakePose(
   probe: THREE.Object3D,
   clip: THREE.AnimationClip | null,
   phase: number,
+  /** Which skinned mesh of the probe (a template of several characters). */
+  meshName?: string,
 ): BakedPose | null {
   let skinned: THREE.SkinnedMesh | null = null;
   let foot: THREE.Object3D | null = null;
   probe.traverse((o) => {
-    if (!skinned && o instanceof THREE.SkinnedMesh) skinned = o;
+    if (!skinned && o instanceof THREE.SkinnedMesh && (!meshName || o.name === meshName))
+      skinned = o;
     if (o.name === 'L_Foot') foot = o;
   });
   const mesh = skinned as THREE.SkinnedMesh | null;
@@ -233,6 +255,10 @@ export class Figure {
   private cued = '';
   /** Seconds since this figure last waved or cheered. */
   quiet = 99;
+  /** A template of several characters: the ones this figure is not wearing
+   *  (bound to its skeleton, off the scene), and where they hang. */
+  private readonly wardrobe = new Map<string, THREE.Mesh>();
+  private wardrobeParent: THREE.Object3D | null = null;
 
   constructor(
     template: THREE.Object3D,
@@ -266,6 +292,7 @@ export class Figure {
       if (!(o instanceof THREE.Mesh)) return;
       // The envelopes follow the template's traverse order, dropped or not.
       const sphere = o instanceof THREE.SkinnedMesh ? envelopes[skinned++] : undefined;
+      if (sphere && o instanceof THREE.SkinnedMesh) o.boundingSphere = sphere;
       if (keep && !keep(o.name)) {
         dropped.push(o);
         return;
@@ -274,9 +301,16 @@ export class Figure {
       o.castShadow = true;
       o.receiveShadow = false;
       this.meshes.push(o);
-      if (sphere && o instanceof THREE.SkinnedMesh) o.boundingSphere = sphere;
     });
-    for (const o of dropped) o.removeFromParent();
+    for (const o of dropped) {
+      this.wardrobeParent = o.parent;
+      o.removeFromParent();
+      if (o instanceof THREE.Mesh) {
+        o.castShadow = true;
+        o.receiveShadow = false;
+        this.wardrobe.set(o.name, o);
+      }
+    }
     this.head = head;
     this.neck = neck;
     this.hand = hand;
@@ -388,6 +422,29 @@ export class Figure {
   }
 
   /**
+   * Becomes another character of its template (a rider handed over from
+   * another figure stays the same person). False when the template has no
+   * such character: the figure keeps what it wears.
+   */
+  wear(meshName: string): boolean {
+    if (this.meshes.length === 1 && this.meshes[0]!.name === meshName) return true;
+    const next = this.wardrobe.get(meshName);
+    const parent = this.wardrobeParent;
+    if (!next || !parent) return false;
+    this.setDetail(true);
+    for (const mesh of this.meshes) {
+      mesh.removeFromParent();
+      this.wardrobe.set(mesh.name, mesh);
+    }
+    this.wardrobe.delete(meshName);
+    next.castShadow = this.shadows;
+    parent.add(next);
+    this.meshes.length = 0;
+    this.meshes.push(next);
+    return true;
+  }
+
+  /**
    * Tells the figure how far the camera is: hides it beyond the visible
    * radius, drops its shadow beyond the shadow radius. Returns whether it shows.
    */
@@ -478,12 +535,25 @@ export class CrowdRig {
   /** The gestures as additive upper-body layers (shared with the staff). */
   readonly gestures: THREE.AnimationClip[];
   private readonly figures: Figure[] = [];
+  /** The crowd's own looks, when their GLB loaded: the template holding
+   *  them all, the meshes it carries and their culling envelopes. */
+  private readonly looks: {
+    template: THREE.Object3D;
+    probe: THREE.Object3D;
+    materials: Map<string, THREE.Material>;
+    envelopes: THREE.Sphere[];
+  } | null = null;
 
-  /** `clips`: every loop any figure will play (the envelopes cover them). */
+  /**
+   * `clips`: every loop any figure will play (the envelopes cover them).
+   * `looks`: the crowd's own characters (see LOOK_BY_JACKET); without them
+   * everyone is the rider in a jacket of their own.
+   */
   constructor(
     private readonly template: THREE.Object3D,
     clips: readonly string[],
     gestures: readonly string[],
+    looks: THREE.Object3D | null = null,
   ) {
     // Template metrics in bind pose (the clones inherit the same bounds).
     this.probe = cloneSkinned(template);
@@ -513,6 +583,31 @@ export class CrowdRig {
     // Culling envelopes before anyone is cloned: the probe still stands in
     // bind pose for the metrics above, and the mixer here never touches them.
     this.envelopes = poseEnvelopes(this.probe, this.clips([...clips, ...gestures]));
+    if (looks) {
+      const probe = cloneSkinned(looks);
+      probe.position.set(0, 0, 0);
+      probe.rotation.set(0, 0, 0);
+      probe.scale.set(1, 1, 1);
+      probe.updateWorldMatrix(true, true);
+      const materials = new Map<string, THREE.Material>();
+      looks.traverse((o) => {
+        if (!(o instanceof THREE.SkinnedMesh)) return;
+        materials.set(o.name, o.material as THREE.Material);
+        // Faceted, like the rider they stand beside (the template's own
+        // materials are shared by every clone: set once, here).
+        const material = o.material as THREE.MeshStandardMaterial;
+        if (!material.flatShading) {
+          material.flatShading = true;
+          material.needsUpdate = true;
+        }
+      });
+      this.looks = {
+        template: looks,
+        probe,
+        materials,
+        envelopes: poseEnvelopes(probe, this.clips([...clips, ...gestures])),
+      };
+    }
   }
 
   /** The clips of that name the GLB actually carries (older exports lack some). */
@@ -527,16 +622,33 @@ export class CrowdRig {
 
   /** A new figure playing `loops`; `slot` desynchronises it from its neighbours. */
   figure(loops: readonly string[], jacket: number, slot: number): Figure {
-    const figure = new Figure(
-      this.template,
-      (body) => this.bodyLocal.decompose(body.position, body.quaternion, body.scale),
-      this.jacket(jacket),
-      this.envelopes,
-      this.clips(loops),
-      this.gestures,
-      hash01(slot, 3, 97),
-      slot % 2 === 1,
-    );
+    const look = this.look(jacket);
+    const looks = look ? this.looks : null;
+    const place = (body: THREE.Object3D): void => {
+      this.bodyLocal.decompose(body.position, body.quaternion, body.scale);
+    };
+    const figure = looks
+      ? new Figure(
+          looks.template,
+          place,
+          null,
+          looks.envelopes,
+          this.clips(loops),
+          this.gestures,
+          hash01(slot, 3, 97),
+          slot % 2 === 1,
+          (name) => name === look,
+        )
+      : new Figure(
+          this.template,
+          place,
+          this.jacket(jacket),
+          this.envelopes,
+          this.clips(loops),
+          this.gestures,
+          hash01(slot, 3, 97),
+          slot % 2 === 1,
+        );
     this.figures.push(figure);
     return figure;
   }
@@ -545,9 +657,36 @@ export class CrowdRig {
     return this.materials[index % this.materials.length]!;
   }
 
-  /** Sample an authored skeletal pose as plain geometry (model space). */
-  bake(clip: string, phase = 0): BakedPose | null {
-    return bakePose(this.probe, this.library.get(clip) ?? null, phase);
+  /** The character of that jacket, when the crowd's own looks carry it. */
+  private look(jacket: number): string | null {
+    const look = LOOK_BY_JACKET[jacket];
+    return look && this.looks?.materials.has(look) ? look : null;
+  }
+
+  /** Gives a figure the look of that jacket: another character of the
+   *  crowd's own, or the plain rider's jacket in that colour. */
+  dress(figure: Figure, jacket: number): void {
+    const look = this.look(jacket);
+    if (look && figure.wear(look)) return;
+    if (!look) figure.setMaterial(this.jacket(jacket));
+  }
+
+  /** How many different people the chairs can carry (see `bake`). */
+  get kinds(): number {
+    return this.looks ? JACKETS.length : this.materials.length;
+  }
+
+  /**
+   * The person of jacket `kind` frozen in an authored pose, as plain geometry
+   * (model space), and what they wear: the seated passengers are instances.
+   */
+  bake(clip: string, phase = 0, kind = 0): (BakedPose & { material: THREE.Material }) | null {
+    const look = this.look(kind);
+    const pose = look
+      ? bakePose(this.looks!.probe, this.library.get(clip) ?? null, phase, look)
+      : bakePose(this.probe, this.library.get(clip) ?? null, phase);
+    if (!pose) return null;
+    return { ...pose, material: look ? this.looks!.materials.get(look)! : this.jacket(kind) };
   }
 
   dispose(): void {

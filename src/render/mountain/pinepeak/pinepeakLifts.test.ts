@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { LiftLoop } from '../../../simulation/mountain/LiftLoop';
 import type { ChairPose } from '../../../simulation/mountain/LiftSystem';
 import type { LiftDefinition } from '../../../simulation/mountain/MountainDefinition';
-import { PinePeakLiftVisuals } from './pinepeakLifts';
+import { PinePeakLiftVisuals, chairBarOpen } from './pinepeakLifts';
 
 /** A steep 400 m line with one tower span long enough to matter. */
 const lift = {
@@ -50,5 +50,40 @@ describe('PinePeak lift visuals', () => {
       expect(grip.y - 0.05, `arc ${arc}`).toBeCloseTo(rope.y, 1);
       expect(Math.hypot(grip.x - rope.x, grip.z - rope.z), `arc ${arc}`).toBeLessThan(0.05);
     });
+  });
+});
+
+describe('chair restraint bar', () => {
+  const LINE = 800;
+  const TOTAL = 1640;
+
+  it('is up through both stations and down on the line, both ways', () => {
+    // Loading point, and the riders settling in just after it.
+    expect(chairBarOpen(0, LINE, TOTAL)).toBe(1);
+    expect(chairBarOpen(8, LINE, TOTAL)).toBe(1);
+    // The line up.
+    expect(chairBarOpen(30, LINE, TOTAL)).toBe(0);
+    expect(chairBarOpen(LINE / 2, LINE, TOTAL)).toBe(0);
+    // Up before the rider gets ready to stand (the last ~11 m), and through
+    // the unloading point and the wheel behind it.
+    expect(chairBarOpen(LINE - 16, LINE, TOTAL)).toBe(1);
+    expect(chairBarOpen(LINE, LINE, TOTAL)).toBe(1);
+    expect(chairBarOpen(LINE + 10, LINE, TOTAL)).toBe(1);
+    // The way back down.
+    expect(chairBarOpen(LINE + 60, LINE, TOTAL)).toBe(0);
+    expect(chairBarOpen(TOTAL - 60, LINE, TOTAL)).toBe(0);
+    // Back into the bottom station, ready for whoever boards.
+    expect(chairBarOpen(TOTAL - 10, LINE, TOTAL)).toBe(1);
+  });
+
+  it('moves without a jump', () => {
+    let last = chairBarOpen(0, LINE, TOTAL);
+    for (let arc = 0.5; arc <= TOTAL; arc += 0.5) {
+      const open = chairBarOpen(arc, LINE, TOTAL);
+      expect(Math.abs(open - last)).toBeLessThan(0.06);
+      last = open;
+    }
+    // The loop closes on itself: the wrap from `total` to 0 is seamless.
+    expect(chairBarOpen(TOTAL, LINE, TOTAL)).toBe(chairBarOpen(0, LINE, TOTAL));
   });
 });

@@ -13,8 +13,9 @@ import { RideAudio } from '../audio/RideAudio';
 import { iceField } from '../audio/rideAudioMix';
 import { RideDirector } from '../audio/rideDirector';
 import { nextTimeOfDay, timeOfDayPinned } from '../render/timeOfDay';
-import { DayLight } from '../render/DayLight';
+import { DayLight, type SkyCover } from '../render/DayLight';
 import { weatherLook } from '../render/weatherLook';
+import { rideTimeLapse, SkyDrift } from '../render/skyDrift';
 import { loadStance } from '../render/stance';
 import { bakePinePeak } from './pinepeakBake';
 import { SpeedLines } from '../render/feedback/SpeedLines';
@@ -94,6 +95,9 @@ export class GameApp {
   private readonly session = new MountainSession();
   private resultOverlay: ResultOverlay | null = null;
   private dayLight: DayLight | null = null;
+  /** The weather's own pace between chairs, and the sky last put in the light. */
+  private readonly skyDrift = new SkyDrift();
+  private skyApplied = Number.NaN;
 
   private physics: RapierPhysicsAdapter | null = null;
   private readonly clock = new SimulationClock({
@@ -213,12 +217,55 @@ export class GameApp {
     this.audio.cue('back');
   }
 
-  /** Today's weather on screen: snow in the air, the sky's cover in the light. */
+  /** The day's sky as the light sees it: the cover where the sky stands at
+   *  `lightFraction` (the day's own cover, drifting between chairs). */
+  private daySkyCover(): (lightFraction: number) => SkyCover {
+    const game = this.game;
+    if (!game) return () => ({ overcast: 0, haze: 0 });
+    return (lightFraction) => weatherLook(game.weatherAt(this.skyAt(lightFraction)));
+  }
+
+  /** A new day's sky: its cover over the hours goes into the light. */
   private applyWeather(): void {
     if (!this.game) return;
-    const look = weatherLook(this.game.weather);
-    this.renderer?.setSnowfall(look.snow, look.fallMs);
-    this.dayLight?.setOvercast(look.overcast);
+    this.dayLight?.setOvercast(this.daySkyCover());
+  }
+
+  /** Where the sky is while the light shows `lightFraction` (see SkyDrift). */
+  private skyAt(lightFraction: number): number {
+    const game = this.game;
+    if (!game) return lightFraction;
+    return this.skyDrift.at(lightFraction, game.dayFraction, game.dayFractionAfterChair);
+  }
+
+  /** Where the sky is right now: where the light stands (which a lift ride
+   *  carries ahead), under the drift the mountain has covered on its own. */
+  private skyNow(): number {
+    return this.skyAt(this.dayLight?.shownFraction ?? this.game?.dayFraction ?? 0);
+  }
+
+  /**
+   * The weather of this frame. On a lift it crosses the hour with the
+   * light, the clouds streaming overhead; out on the mountain it drifts on
+   * by itself, toward what the next chair brings. The sky's cover, the air
+   * and the ground all read the same point of the day, so a squall arrives
+   * with its sky.
+   */
+  private updateWeather(frameDeltaSec: number, rideProgress: number | null): void {
+    if (!this.game || !this.renderer) return;
+    const riding = rideProgress !== null;
+    this.skyDrift.advance(frameDeltaSec, this.game.dayFraction, !riding);
+    const sky = this.skyNow();
+    // The light stands still between chairs: when the sky moved under it,
+    // the same hour is applied again (a couple of times a second is plenty).
+    if (Math.abs(sky - this.skyApplied) > SKY_REFRESH_STEP || Number.isNaN(this.skyApplied)) {
+      this.skyApplied = sky;
+      if (!riding) this.dayLight?.refresh();
+    }
+    this.renderer.setWeather(weatherLook(this.game.weatherAt(sky)));
+    this.renderer.setSkyLapse(
+      riding && !this.preferences.value.reducedMotion ? rideTimeLapse(rideProgress) : 0,
+    );
   }
 
   private retryTarget(): ReturnType<GameController['retryTarget']> {
@@ -228,9 +275,6 @@ export class GameApp {
   private retryPiste(): void {
     const target = this.retryTarget();
     if (!target || !this.simulation?.warpTo(target.spawn)) return;
-    this.game?.onRetry();
-    // The warp is a cut: the hour it cost is simply there.
-    this.dayLight?.cutTo(this.game?.dayFraction ?? 0);
     this.resultOverlay?.hide();
     if (this.paused) this.resume();
     this.audio.cue('start');
@@ -434,6 +478,9 @@ export class GameApp {
       content: bundle.game,
       // The overlays report; the modal owner above decides the pause.
       onMapChange: (open) => this.onGameOverlayChange(open),
+      // The view models ask where the sky is; only the app can answer (it
+      // owns the drift between chairs and where the light stands).
+      skyNow: () => this.skyNow(),
       onFeedback: (tone) => this.audio.cue(tone === 'info' ? 'start' : tone),
       // Waking up at the lodge is a cut: the morning light is simply there.
       onDayChange: () => {
@@ -471,10 +518,11 @@ export class GameApp {
     bundle.attach(this.renderer, (liftId) => liftSystem.chairCount(liftId));
 
     // The day's light follows the vacation clock — unless the URL pins one.
+    // The day's cover travels with the constructor's first bake: building
+    // the light clear and re-baking it a line later would spend a render.
     this.dayLight = timeOfDayPinned(window.location.hash)
       ? null
-      : new DayLight(this.renderer, this.game.dayFraction, weatherLook(this.game.weather).overcast);
-    this.applyWeather();
+      : new DayLight(this.renderer, this.game.dayFraction, this.daySkyCover());
     this.game.announceDay();
 
     this.renderer.setCollisionProbe((origin, dir, maxDist) => {
@@ -681,15 +729,19 @@ export class GameApp {
         this.renderer.updateLiftChairs(liftId, liftSystem.chairPoses(liftId));
       }
     }
+    const liftRide =
+      this.simulation.state.transport.status === 'ON_LIFT'
+        ? this.simulation.state.transport.rideProgress
+        : null;
     if (this.dayLight && this.game) {
-      const transport = this.simulation.state.transport;
       this.dayLight.update(
         frameDeltaSec,
         this.game.dayFraction,
-        transport.status === 'ON_LIFT' ? transport.rideProgress : null,
+        liftRide,
         this.game.dayFractionAfterChair,
       );
     }
+    this.updateWeather(frameDeltaSec, liftRide);
     this.renderer.setMountainDebugView(this.debugControls.mountainViewEnabled);
     this.renderer.setOverviewCamera(this.debugControls.overviewEnabled);
 
@@ -707,7 +759,10 @@ export class GameApp {
       this.simulation.state,
       this.clock.alpha,
       frameDeltaSec,
-      { debug: this.debugControls.gizmosEnabled ? this.gizmoData() : undefined },
+      {
+        debug: this.debugControls.gizmosEnabled ? this.gizmoData() : undefined,
+        offPiste: this.simulation.state.piste.offPiste,
+      },
       {
         brake: input.brake,
         skate: this.skatePulse,
@@ -849,6 +904,9 @@ export class GameApp {
 /** A fall rumbles at full strength (the director reports the impact); the
  *  device-side half — how long — lives with the device call. */
 const FALL_RUMBLE_MS = 260;
+/** Day fraction the drifting sky moves before the light is applied again
+ *  (≈ twice a second at SkyDrift's pace). */
+const SKY_REFRESH_STEP = 0.0003;
 
 /** Gamepad haptics (Chromium `vibrationActuator`); silently absent elsewhere. */
 function rumble(strength01: number, durationMs: number): void {

@@ -49,6 +49,48 @@ export const PINEPEAK_CHAIR_SYNC_DIST_M = 1400;
  *  ~1.5k-triangle chair is a handful of pixels there, and a lift carries a
  *  hundred of them through both the colour and the shadow pass. */
 const CHAIR_DETAIL_M = 170;
+/** The restraint bar's hinge, chair frame (lift_chair.BAR_PIVOT_*), and how
+ *  far it swings up (rad): the foot plates end up over a standing rider's
+ *  head, under the rope. */
+const CHAIR_BAR_PIVOT = new THREE.Vector3(0, 1.3, 0.42);
+const CHAIR_BAR_UP_RAD = (80 * Math.PI) / 180;
+const AXIS_X = new THREE.Vector3(1, 0, 0);
+/** The bar is up through the stations: it starts lifting this far before a
+ *  station's loading / unloading point and is up this far before it (m of
+ *  rope); it comes down between these two distances after it. */
+const BAR_OPENS_FROM_M = 30;
+const BAR_OPEN_BY_M = 16;
+const BAR_CLOSES_FROM_M = 9;
+const BAR_CLOSED_BY_M = 24;
+/** The top bar stays up round the wheel: this much further (m). */
+const BAR_TOP_HOLD_M = 8;
+
+/**
+ * How far up the restraint bar of a chair is (0 down … 1 up) at `arc` of the
+ * rope loop: down on the line, both ways; up from before the top station,
+ * round its wheel, until the chair is on its way back down; and up again from
+ * before the bottom station until the riders it took on are clear of it.
+ */
+export function chairBarOpen(arc: number, lineLength: number, totalLength: number): number {
+  const ramp = (x: number, a: number, b: number): number => {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  // Leaving the bottom: down once clear of the station.
+  const leaving = 1 - ramp(arc, BAR_CLOSES_FROM_M, BAR_CLOSED_BY_M);
+  // The top station: up before it, down again on the way out of it.
+  const top =
+    ramp(arc, lineLength - BAR_OPENS_FROM_M, lineLength - BAR_OPEN_BY_M) *
+    (1 -
+      ramp(
+        arc,
+        lineLength + BAR_TOP_HOLD_M + BAR_CLOSES_FROM_M,
+        lineLength + BAR_TOP_HOLD_M + BAR_CLOSED_BY_M,
+      ));
+  // Coming back into the bottom station.
+  const arriving = ramp(arc, totalLength - BAR_OPENS_FROM_M, totalLength - BAR_OPEN_BY_M);
+  return Math.max(leaving, top, arriving);
+}
 
 function chairGeometry(): { geometry: THREE.BufferGeometry; materials: THREE.Material[] } {
   const parts: THREE.BufferGeometry[] = [];
@@ -83,6 +125,12 @@ export class PinePeakLiftVisuals {
   private readonly loop: LiftLoop;
   /** Every chair, on the one loop (simulation poses, same order/count). */
   private readonly chairs: THREE.InstancedMesh;
+  /** The near chairs' restraint bars (null: the bar is part of the chair). */
+  private readonly bars: THREE.InstancedMesh | null = null;
+  private readonly barMatrix = new THREE.Matrix4();
+  private readonly barLocal = new THREE.Matrix4();
+  private readonly barTurn = new THREE.Quaternion();
+  private readonly barAt = new THREE.Vector3();
   /** Chairs beyond CHAIR_DETAIL_M: same geometry, one flat material. */
   private readonly farChairs: THREE.InstancedMesh;
   /** World matrix of every chair by simulation index (crowd seats read it;
@@ -424,6 +472,17 @@ export class PinePeakLiftVisuals {
     this.chairs.castShadow = true;
     this.chairs.frustumCulled = false;
     this.group.add(this.chairs);
+    if (library?.chairBar) {
+      this.bars = new THREE.InstancedMesh(
+        library.chairBar.geometry,
+        library.chairBar.materials,
+        chairCount,
+      );
+      this.bars.count = 0;
+      this.bars.castShadow = true;
+      this.bars.frustumCulled = false;
+      this.group.add(this.bars);
+    }
 
     // Far chairs: the SAME geometry as the near ones over one flat material
     // — no per-group draws past the detail band, and the silhouette never
@@ -498,8 +557,23 @@ export class PinePeakLiftVisuals {
         !eye ||
         (pose.position.x - eye.x) ** 2 + (pose.position.z - eye.z) ** 2 <
           CHAIR_DETAIL_M * CHAIR_DETAIL_M;
-      if (detailed) this.chairs.setMatrixAt(near++, this.matrix);
-      else this.farChairs.setMatrixAt(far++, this.matrix);
+      if (detailed) {
+        if (this.bars) {
+          // The bar turns about its hinge: T(p) · Rx(θ) · T(−p), chair frame.
+          const up =
+            chairBarOpen(pose.arc, this.loop.lineLength, this.loop.totalLength) * CHAIR_BAR_UP_RAD;
+          this.barTurn.setFromAxisAngle(AXIS_X, up);
+          this.barAt.copy(CHAIR_BAR_PIVOT).applyQuaternion(this.barTurn).negate();
+          this.barAt.add(CHAIR_BAR_PIVOT);
+          this.barLocal.compose(this.barAt, this.barTurn, this.one);
+          this.bars.setMatrixAt(near, this.barMatrix.multiplyMatrices(this.matrix, this.barLocal));
+        }
+        this.chairs.setMatrixAt(near++, this.matrix);
+      } else this.farChairs.setMatrixAt(far++, this.matrix);
+    }
+    if (this.bars) {
+      this.bars.count = near;
+      this.bars.instanceMatrix.needsUpdate = true;
     }
     this.chairs.count = near;
     this.farChairs.count = far;
@@ -567,6 +641,7 @@ export class PinePeakLiftVisuals {
   dispose(): void {
     for (const d of this.disposables) d.dispose();
     this.chairs.dispose();
+    this.bars?.dispose();
     this.farChairs.dispose();
     this.group.removeFromParent();
   }

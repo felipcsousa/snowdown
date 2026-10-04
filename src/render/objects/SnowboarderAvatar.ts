@@ -3,6 +3,7 @@ import { BoardSurfaceClearance, type BoardSurfaceProbe } from './boardSurfaceCle
 import { PLAYER_JACKET_COLOR, HERO_JACKET_RED, installJacketRecolour } from './jacketRecolour';
 import type { Vec3 } from '../../simulation/state/Vec3';
 import { cross } from '../../simulation/physics/snowboardMath';
+import { smoothstep01 } from '../../simulation/math';
 import { disposeObject3D } from '../disposeObject3D';
 import { bodyEdgeSign, bodyYawSign, type Stance } from '../stance';
 import {
@@ -682,7 +683,7 @@ export class SnowboarderAvatar {
    * On the chair the board stays strapped to the FRONT boot and hangs from
    * it: deck pointing forward-down along the travel direction.
    */
-  private dangleBoard(): void {
+  private dangleBoard(k: number): void {
     const foot = this.stance === 'goofy' ? this.rightFoot : this.leftFoot;
     const g = this.boardGroup;
     if (!foot) {
@@ -695,10 +696,12 @@ export class SnowboarderAvatar {
     // Seated facing −Z: the deck points forward, nose dipping 35°; the front
     // binding (≈ board centre + 0.27 m toward the nose) sits under the boot.
     this.carryQ.setFromAxisAngle(DANGLE_AXIS, -0.6);
-    g.quaternion.copy(this.carryQ);
-    const binding = this.carryDeck.set(0, FEET_Y, -0.27).applyQuaternion(g.quaternion);
-    g.position.copy(at).sub(binding);
-    g.position.y -= 0.06;
+    const binding = this.carryDeck.set(0, FEET_Y, -0.27).applyQuaternion(this.carryQ);
+    at.sub(binding);
+    at.y -= 0.06;
+    // k: 0 = flat under the feet (the riding rest), 1 = hanging off the boot.
+    g.quaternion.identity().slerp(this.carryQ, k);
+    g.position.set(0, 0, 0).lerp(at, k);
   }
 
   /** Chairlift: sit facing the travel direction, board hanging off the feet. */
@@ -731,7 +734,9 @@ export class SnowboarderAvatar {
     wrapper.position.x = (off?.x ?? 0) * (1 - face);
     wrapper.position.y = FEET_Y - SEAT_DROP * w - BOARD_TOP_Y * 2 * f;
     wrapper.position.z = SEAT_BACK * w + (off?.z ?? 0) * (1 - face);
-    if (w > 0.5) this.dangleBoard();
+    // The deck leaves the snow with the boot it is strapped to: it swings up
+    // to hang from it as the rider settles, and back down as they stand.
+    if (w > 0) this.dangleBoard(smoothstep01(w, 0.12, 0.8));
     else this.carryBoard(f);
     this.rig.children.forEach((child) => {
       if (child === wrapper || child === this.boardGroup) return;

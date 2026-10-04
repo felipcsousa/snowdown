@@ -30,6 +30,26 @@ describe('SnowTrail', () => {
     expect(trailAlpha(0, 0, 60)).toBe(0);
   });
 
+  it('cuts a wider, deeper trench in loose snow', () => {
+    expect(trailWidthM(0, 0, 1)).toBeGreaterThan(trailWidthM(0, 0));
+    expect(trailAlpha(0, 0, 0, 1)).toBeGreaterThan(trailAlpha(0, 0, 0));
+    // A full scrape is as wide as the board either way.
+    expect(trailWidthM(1, 0, 1)).toBeCloseTo(trailWidthM(1, 0));
+  });
+
+  it('falling snow fills the tracks in faster', () => {
+    const alphaAfter = (snowfall: number): number => {
+      const trail = new SnowTrail();
+      trail.setSnowfall(snowfall);
+      trail.update(1 / 60, sample(0));
+      for (let i = 0; i < 300; i++) trail.update(1 / 60, null);
+      const alpha = trail.mesh.geometry.getAttribute('aAlpha').getX(0);
+      trail.dispose();
+      return alpha;
+    };
+    expect(alphaAfter(1)).toBeLessThan(alphaAfter(0));
+  });
+
   it('lays quads along travel and breaks when airborne', () => {
     const trail = new SnowTrail();
     for (let i = 0; i < 20; i++) trail.update(1 / 60, sample(-i * 0.3));

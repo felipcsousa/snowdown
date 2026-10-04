@@ -929,6 +929,145 @@ def clip_seated(t):
     )
 
 
+# --------------------------------------------------------------------------
+# Getting on and off the chair. Both are one-shots the runtime scrubs: the
+# wrapper turns the rider from the riding stance (chest to the toe rail) to
+# the seat (chest to the travel) while the hips drop, so the middle of each
+# clip keeps the boots off the snow — nothing slides while the body turns.
+# --------------------------------------------------------------------------
+# At the loading line: tall on the board, back boot off it on the toe side.
+CHAIR_WAIT = merge(SKATE_BASE, {
+    "hip": (0.012, -0.004, -0.030),
+    "hipR": (0.0, 0.0, 0.20),
+    "spine": (0.08, 0.0, 0.20),
+    "head": (0.0, 0.0, 0.45),
+    "footR": (-0.02, -0.19, -0.015),
+    "armL": (1.20, 0.15, 0.0),
+    "armR": (1.20, 0.10, 0.0),
+    "elbowL": 0.30,
+    "elbowR": 0.30,
+})
+# Looking back over the rear shoulder for the chair, knees soft, the rear
+# hand reaching back for the seat.
+CHAIR_LOOK = merge(CHAIR_WAIT, {
+    "hip": (0.0, 0.016, -0.075),
+    "hipR": (0.10, 0.0, 0.02),
+    "spine": (0.20, 0.0, -0.30),
+    "head": (0.06, 0.0, -0.80),
+    "armR": (0.85, -0.55, 0.0),
+    "elbowR": 0.20,
+    "armL": (1.00, 0.45, 0.0),
+    "elbowL": 0.55,
+})
+# The seat takes the back of the legs: hips back and down, boots leaving.
+CHAIR_SCOOP = merge(SEATED, {
+    "hip": (0.0, 0.050, -0.070),
+    "hipR": (0.12, 0.0, 0.0),
+    "spine": (0.30, 0.0, -0.08),
+    "head": (-0.10, 0.0, -0.20),
+    "footL": (-0.020, -0.120, 0.050),
+    "footR": (0.040, -0.150, 0.060),
+    "footLR": (-0.10, 0.0, 0.0),
+    "footRR": (-0.10, 0.0, 0.0),
+    "armL": (0.95, 0.30, 0.0),
+    "armR": (0.95, 0.10, 0.0),
+    "elbowL": 0.50,
+    "elbowR": 0.40,
+})
+# Landed on it: thrown back into the backrest, boots kicked up.
+CHAIR_LAND = add(
+    SEATED,
+    hip=(0.0, 0.006, -0.012),
+    hipR=(-0.14, 0.0, 0.0),
+    spine=(-0.14, 0.0, 0.0),
+    head=(0.16, 0.0, 0.0),
+    footL=(0.0, -0.050, 0.075),
+    footR=(0.0, -0.035, 0.055),
+    footLR=(0.25, 0.0, 0.0),
+    footRR=(0.20, 0.0, 0.0),
+    armL=(-0.35, 0.10, 0.0),
+    armR=(-0.35, 0.10, 0.0),
+    elbowL=-0.30,
+    elbowR=-0.30,
+)
+CHAIR_SETTLE = add(
+    SEATED,
+    spine=(0.10, 0.0, 0.0),
+    head=(-0.08, 0.0, 0.0),
+    footL=(0.0, 0.020, -0.020),
+    footR=(0.0, 0.025, -0.020),
+)
+
+
+def clip_chair_sit(t):
+    return keyed([
+        (0.00, CHAIR_WAIT),
+        (0.30, CHAIR_LOOK),
+        (0.50, CHAIR_SCOOP),
+        (0.66, CHAIR_LAND),
+        (0.84, CHAIR_SETTLE),
+        (1.00, clip_seated(0.0)),
+    ])(t)
+
+
+# The top is coming: forward on the seat, hands by the hips, the board's
+# nose lifted to meet the ramp.
+CHAIR_READY = add(
+    SEATED,
+    hip=(0.0, -0.035, 0.0),
+    hipR=(0.16, 0.0, 0.0),
+    spine=(0.26, 0.0, 0.0),
+    head=(-0.26, 0.0, 0.0),
+    footL=(0.0, -0.030, -0.050),
+    footR=(0.0, 0.060, -0.030),
+    footLR=(0.22, 0.0, 0.0),
+    armL=(0.05, -0.55, 0.0),
+    armR=(0.05, -0.55, 0.0),
+    elbowL=-0.55,
+    elbowR=-0.55,
+)
+# Pushing up off the seat: hips up and over the board, chest low.
+CHAIR_PUSH = merge(STANCE, {
+    "hip": (0.0, 0.030, -0.150),
+    "hipR": (0.20, 0.0, 0.10),
+    "spine": (0.50, 0.0, 0.10),
+    "head": (-0.40, 0.0, 0.30),
+    "armL": (1.05, -0.45, 0.0),
+    "armR": (1.05, -0.45, 0.0),
+    "elbowL": 0.20,
+    "elbowR": 0.20,
+})
+# Up on the board and gliding off the ramp: tall, arms out for balance.
+CHAIR_RISE = merge(STANCE, {
+    "hip": (0.006, 0.004, -0.045),
+    "spine": (0.16, 0.0, 0.24),
+    "head": (-0.08, 0.0, 0.55),
+    "armL": (0.62, 0.30, 0.0),
+    "armR": (0.70, -0.05, 0.0),
+    "elbowL": 0.35,
+    "elbowR": 0.30,
+})
+CHAIR_GLIDE = merge(STANCE, {
+    "hip": (0.006, 0.008, -0.035),
+    "spine": (0.12, 0.0, 0.26),
+    "head": (-0.06, 0.0, 0.58),
+    "armL": (1.00, 0.28, 0.0),
+    "armR": (1.08, 0.08, 0.0),
+    "elbowL": 0.42,
+    "elbowR": 0.35,
+})
+
+
+def clip_chair_stand(t):
+    return keyed([
+        (0.00, clip_seated(0.0)),
+        (0.25, CHAIR_READY),
+        (0.50, CHAIR_PUSH),
+        (0.76, CHAIR_RISE),
+        (1.00, CHAIR_GLIDE),
+    ])(t)
+
+
 # Places a gesturing hand lives in (armature space; the chest's front is at
 # y ≈ −0.11, the jacket's hem at z ≈ 0.50, the goggles at z ≈ 0.90).
 HIP_HAND = {"L": (0.160, -0.030, 0.575), "R": (-0.118, -0.030, 0.580)}
@@ -1214,6 +1353,8 @@ CLIPS = {
     "fall_sit": (clip_fall_sit, 30, False),
     "recover_sit": (clip_recover_sit, 30, False),
     "seated": (clip_seated, 120, True),
+    "chair_sit": (clip_chair_sit, 36, False),
+    "chair_stand": (clip_chair_stand, 36, False),
     "stand": (clip_stand, 180, True),
     "walk_carry": (clip_walk_carry, 30, True),
     "stand_carry": (clip_stand_carry, 120, True),

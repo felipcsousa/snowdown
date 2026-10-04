@@ -166,8 +166,9 @@ export interface TrafficEnv {
   chairAtLoad: boolean;
   /** The player is at the gate: nobody boards or steps up meanwhile. */
   hold: boolean;
-  /** The chair at the loading point is the player's: one rider from the
-   *  loading line gets on with them, whatever `hold` says. */
+  /** The chair at the loading point is the player's: whoever stands on the
+   *  loading line (one rider, or a pair) gets on with them, whatever `hold`
+   *  says. */
   share?: boolean;
   /** The player has just started boarding: with the loading line empty, the
    *  rider standing ready at the front of the maze steps up to go with them. */
@@ -480,9 +481,10 @@ export class LiftTraffic {
       let stillLoading = false;
       for (const r of riders) {
         if (r.phase !== 'load') continue;
-        if (env.share && this.boarded.length > 0) stillLoading = true;
-        // Sharing the player's chair: close enough is on (they hurry over).
-        else if (env.share || r.toGo <= -this.loadDist + 0.15) {
+        // Sharing the player's chair: close enough is on (they hurry over) —
+        // whoever stood ready, a pair included: nobody is left standing
+        // where the player sits.
+        if (env.share || r.toGo <= -this.loadDist + 0.15) {
           this.boarded.push({ id: r.id, side: r.side });
           this.recycle(r);
         } else stillLoading = true;

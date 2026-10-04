@@ -17,8 +17,10 @@ import { DEFAULT_TUNING } from '../../src/simulation/tuning/SnowboardTuning';
  *   npm run dev, then /tools/preview/clips.html?clip=wave&view=front
  *
  * `?who=lia|teo|bento|guide` plays the clip on a member of staff
- * (public/assets/characters/staff.glb) and `?who=hero` on the player's rider
- * (rider-hero.glb) instead of the crowd's rider.
+ * (public/assets/characters/staff.glb), `?who=crowd_beanie|crowd_parka|
+ * crowd_retro|crowd_hoodie` on one of the crowd's looks (crowd.glb) and
+ * `?who=hero` on the player's rider (rider-hero.glb) instead of the crowd's
+ * rider.
  *
  * `?fall=<m/s>,<edge deg>` shows a whole fall instead, as the game plays it:
  * the fall's own clips plus the tumble and spin of fallStyle.ts, from the
@@ -92,8 +94,12 @@ async function load(): Promise<{ root: THREE.Object3D; animations: THREE.Animati
   if (!who) return { root: rider.scene, animations: rider.animations };
   // The staff share the rider's skeleton and borrow its clips.
   const hero = who === 'hero';
-  const staff = await loader.loadAsync(`/assets/characters/${hero ? 'rider-hero' : 'staff'}.glb`);
-  const keep = hero ? 'rider_hero' : `staff_${who}`;
+  // `crowd_<look>`: one of the crowd's own looks (crowd.glb).
+  const crowd = who.startsWith('crowd_');
+  const staff = await loader.loadAsync(
+    `/assets/characters/${hero ? 'rider-hero' : crowd ? 'crowd' : 'staff'}.glb`,
+  );
+  const keep = hero ? 'rider_hero' : crowd ? who : `staff_${who}`;
   const drop: THREE.Object3D[] = [];
   staff.scene.traverse((o) => {
     if (o instanceof THREE.SkinnedMesh && o.name !== keep) drop.push(o);

@@ -41,6 +41,7 @@ estado e não decide regras de gameplay.
 | `src/render/mountain/pinepeak/`                        | Terreno, floresta, vila, lifts e mobiliário visuais                          |
 | `src/render/mountain/pinepeak/pinepeakCrowd.ts`        | Outros riders e o povo da vila (só apresentação; ver abaixo)                 |
 | `src/render/Renderer.ts`                               | Cena, câmera, personagem e efeitos                                           |
+| `src/render/weatherLook.ts` e `snowSurface.ts`         | Como um momento do clima aparece: ar, névoa e o estado da neve no chão       |
 | `src/audio/`                                           | Mix procedural de prancha, vento, impacto e ambiente                         |
 | `src/input/`                                           | Dispositivos convertidos em `InputSnapshot`                                  |
 | `src/ui/`                                              | Menu, HUD, resultado e mapa                                                  |

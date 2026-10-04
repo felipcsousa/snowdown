@@ -138,11 +138,28 @@ export function eventOpen(event: DayEvent, chairs: number): boolean {
   return chairs >= event.fromChair && chairs < event.untilChair;
 }
 
-/** "aberto até a cadeira 5" / "abre na cadeira 2" / "encerrado". */
+/** The point of the day each chair count stands for, as the player reads
+ *  it: the window is told in hours of light, never in chairs. */
+const DAY_MOMENTS = [
+  'o começo da manhã',
+  'o meio da manhã',
+  'o fim da manhã',
+  'o meio-dia',
+  'o começo da tarde',
+  'o meio da tarde',
+  'o fim da tarde',
+  'o pôr do sol',
+] as const;
+
+function dayMoment(chairs: number): string {
+  return DAY_MOMENTS[Math.max(0, Math.min(DAY_MOMENTS.length - 1, chairs))]!;
+}
+
+/** "aberto até o meio da tarde" / "abre no fim da manhã" / "encerrado". */
 export function eventWindowLabel(event: DayEvent, chairs: number): string {
-  if (chairs < event.fromChair) return `abre na cadeira ${event.fromChair}`;
+  if (chairs < event.fromChair) return `abre n${dayMoment(event.fromChair)}`;
   if (chairs >= event.untilChair) return 'encerrado por hoje';
-  return `aberto até a cadeira ${event.untilChair}`;
+  return `aberto até ${dayMoment(event.untilChair)}`;
 }
 
 /** The record context: read by the 'record' kind of event alone. */

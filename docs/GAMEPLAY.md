@@ -54,22 +54,32 @@ e uma linha limpa na Ridge Run. A liberação fica salva e vale uma jaqueta; a
 
 ## O dia de férias
 
-O dia tem 7 cadeiras: cada subida de teleférico gasta uma, e a luz vai da
-manhã ao fim de tarde acompanhando a subida. Pausar, parar ou acelerar o
-lift não gasta nada. "Voltar à largada" gasta uma cadeira, exceto durante
-uma aula. Depois da última cadeira o dia fica em fim de tarde e os lifts
-continuam abertos. Na vila, pare em frente ao alojamento central e aperte
+O dia avança nas subidas de teleférico: a cada subida a luz anda um trecho
+da manhã ao fim de tarde, com as nuvens correndo no céu enquanto a cadeira
+sobe. São sete subidas da primeira luz ao pôr do sol, mas o jogo não mostra
+contagem: a hora é a luz e o céu, e o caderno diz só "Dia 3 · fim de
+tarde". Pausar, parar, acelerar o lift ou "Voltar à largada" não gastam
+nada. Na penúltima subida o jogo avisa que o sol está baixando; depois da
+última o dia fica em fim de tarde e os lifts continuam abertos. Na vila, pare em frente ao alojamento central e aperte
 `F`: ele mostra o resumo do dia, três sugestões para o caderno e "Dormir até
 amanhã", que começa o dia seguinte. O dia e as cadeiras ficam salvos.
 
 ## Clima e evento do dia
 
-Cada dia tem um clima, fixo para aquele dia: céu limpo, nublado, nevando ou
-neve fresca (a manhã limpa depois de um dia de neve). O clima muda a luz e a
-neve no ar, nunca a física. Cada clima traz um evento: recorde numa pista
+Cada dia tem um clima: céu limpo, nublado, nevando ou neve fresca (a manhã
+limpa depois de um dia de neve). O nome do dia é fixo, mas o tempo se move
+dentro dele: a neblina da manhã se desfaz, as nuvens fecham à tarde, uma
+nevasca passa. Entre uma subida e outra o céu avança sozinho, devagar,
+enquanto você está na montanha (uma frente entra, a neve engrossa e afina
+em ondas); a subida seguinte completa o passo diante dos seus olhos. O
+caderno mostra o céu de agora e o alojamento, como o dia de amanhã vai
+evoluir. O clima muda a luz, a
+visibilidade, a neve no ar e a neve no chão (neve nova cobrindo o corduroy e
+as rochas, neve soprada pelo vento, rastro mais fundo em neve solta), nunca
+a física. Cada clima traz um evento: recorde numa pista
 (céu limpo), sessão de manobras (nublado), linha limpa (nevando) ou tempo
-andando fora de pista (neve fresca). O evento abre e fecha por cadeiras do
-dia, é opcional e vale um por dia; três eventos vencidos liberam uma
+andando fora de pista (neve fresca). O evento abre e fecha em horas do dia
+("abre no fim da manhã", "aberto até o meio da tarde"), é opcional e vale um por dia; três eventos vencidos liberam uma
 jaqueta. O dia, o clima e o evento aparecem ao começar o dia, em Pausa →
 Caderno de férias e no alojamento, que também mostra a previsão de amanhã.
 

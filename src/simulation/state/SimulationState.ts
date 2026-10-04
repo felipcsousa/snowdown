@@ -67,6 +67,7 @@ export function copyTransportState(dst: TransportState, src: TransportState): vo
   dst.phase = src.phase;
   dst.phaseKind = src.phaseKind;
   dst.phaseT = src.phaseT;
+  dst.arrival = src.arrival;
   dst.chair = src.chair;
   dst.speedScale = src.speedScale;
   dst.speedScaleTarget = src.speedScaleTarget;

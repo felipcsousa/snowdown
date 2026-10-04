@@ -15,6 +15,12 @@ import { GuideOverlay } from '../ui/GuideOverlay';
 import type { Vec3 } from '../simulation/state/Vec3';
 import { VacationClock } from '../simulation/game/VacationClock';
 import { weatherFor, type Weather } from '../simulation/game/Weather';
+import {
+  dayArcLabel,
+  momentLabel,
+  weatherMoment,
+  type WeatherMoment,
+} from '../simulation/game/WeatherDay';
 import { VacationDay, type DayNews } from '../simulation/game/VacationDay';
 import {
   createProfile,
@@ -109,6 +115,9 @@ export interface GameControllerDeps {
   onFeedback?: (tone: ToastTone) => void;
   /** A modal of the game layer (trail map, lodge) opened or closed. */
   onMapChange?: (open: boolean) => void;
+  /** Where the sky is (day fraction), as the app's SkyDrift sees it — the
+   *  view models' "agora" line. Absent = the clock's own hour. */
+  skyNow?: () => number;
   /** The day changed by a cut (a night's sleep): the light should follow. */
   onDayChange?: () => void;
 }
@@ -144,10 +153,12 @@ export class GameController {
   private lesson: LessonRun | null = null;
   private lastRunIndex = 0;
   private readonly onFeedback: GameControllerDeps['onFeedback'];
+  private readonly skyNow: GameControllerDeps['skyNow'];
 
   constructor(deps: GameControllerDeps) {
     const { definition, content } = deps;
     this.onFeedback = deps.onFeedback;
+    this.skyNow = deps.skyNow;
     this.definition = definition;
     this.content = content;
     this.renderer = deps.renderer;
@@ -532,6 +543,12 @@ export class GameController {
     return weatherFor(this.notebook.seed, this.clock.day);
   }
 
+  /** Today's weather at a point of the day (0 morning … 1 golden hour):
+   *  the sky moves with the chairs, like the light. */
+  weatherAt(dayFraction: number): WeatherMoment {
+    return weatherMoment(this.notebook.seed, this.clock.day, dayFraction);
+  }
+
   /** Morning news: the day, its weather and its event. */
   announceDay(): void {
     this.emitDayNews(this.day.morningNews(this.clock.day, this.clock.chairs));
@@ -542,6 +559,7 @@ export class GameController {
     return buildTodayView({
       clockLabel: this.clock.label,
       weather: this.weather,
+      skyNow: momentLabel(this.weatherAt(this.skyNow?.() ?? this.clock.fraction)),
       event: this.day.event(this.clock.day),
       eventWon: this.notebook.eventWonOn(this.clock.day),
       powderSec: this.day.powderSec,
@@ -558,27 +576,16 @@ export class GameController {
     return this.clock.fractionAfterChair;
   }
 
-  /** A chair ride ended: the day moves on. */
-  onLiftRide(): void {
-    this.spendChair('Subida');
-  }
-
   /**
-   * The rider went back to a start. Restarting a timed run costs a chair of
-   * the day; during a lesson it is practice and costs nothing.
+   * A chair ride ended: the day moves on. Going up the mountain is the only
+   * thing that does — going back to a start is free.
    */
-  onRetry(): void {
-    if (!this.lesson) this.spendChair('Volta à largada');
-  }
-
-  private spendChair(what: string): void {
+  onLiftRide(): void {
     const use = this.clock.useChair();
     // Chair rides are the save rhythm of the day's powder progress (never
     // per frame): a reload resumes the event where the last chair left it.
     this.notebook.savePowder(this.clock.day, this.day.powderSec);
-    this.emitDayNews(
-      this.day.chairNews(use, what, this.clock.day, this.clock.chairs, this.clock.phase),
-    );
+    this.emitDayNews(this.day.chairNews(use));
   }
 
   /** The lodge's view: today, and what to chase tomorrow (view model). */
@@ -587,6 +594,7 @@ export class GameController {
     return buildLodgeView({
       today: this.todayView(),
       forecastWeather: weatherFor(this.notebook.seed, this.clock.day + 1),
+      forecastArc: dayArcLabel(this.notebook.seed, this.clock.day + 1),
       dayOver: this.clock.over,
       runs: today.runs,
       stamps: today.stamps,

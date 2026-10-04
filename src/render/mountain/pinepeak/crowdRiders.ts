@@ -7,6 +7,7 @@ import { BOARDS, boardUnderFeet } from './crowdBoards';
 import { ChairLine, seatMatrix, type ChairAtLoad, type ChairFeed, type Seat } from './crowdChairs';
 import { wrapAngle } from './crowdMotion';
 import { JACKETS, type Figure, type Stage } from './crowdFigure';
+import { CHAIR_READY_SHARE, CHAIR_WAIT_SHARE } from '../../objects/riderAnimation';
 import { attention, regard } from './crowdIdle';
 import type { TrackSample } from './crowdTrack';
 import type { DepartEnv, LiftDepartures } from './pinepeakLiftDepartures';
@@ -40,6 +41,8 @@ const RIDER_LOOPS = [
   'skate',
   'queue_idle',
   'seated',
+  'chair_sit',
+  'chair_stand',
   'air',
   'grab',
   'fall',
@@ -52,7 +55,9 @@ const RIDER_LOOPS = [
 export const RIDER_CLIPS: readonly string[] = RIDER_LOOPS;
 
 /** Standing → seated on the arriving chair (s). */
-const SIT_SEC = 0.45;
+const SIT_SEC = 0.6;
+/** Off the seat and up on the board at the top (s). */
+const STAND_SEC = 0.8;
 /** Riders drop in only out of sight: this far away, or behind the camera. */
 const SPAWN_CLEAR_M = 170;
 const SPAWN_BEHIND_M = 35;
@@ -65,6 +70,9 @@ const GATE_HOLD_M = 3.4;
 /** The chair crossing the loading point this late in the player's boarding
  *  hold is the one they sit on (LiftSystem times it to the end of the hold). */
 const SHARE_FROM_PROGRESS = 0.8;
+/** Seats of a pair riding with the player, in seat widths off the chair's
+ *  middle (the two pans left of it: the player sits on the right). */
+const SHARED_PAIR_SIDES = [-0.5, -1.5] as const;
 /** Only this early in the boarding hold does the front of the line get
  *  invited over to ride along. */
 const INVITE_TO_PROGRESS = 0.5;
@@ -204,6 +212,9 @@ interface RiderView {
   normal: THREE.Vector3;
   /** Was hidden last frame: the next pose snaps instead of easing in. */
   fresh: boolean;
+  /** Just off a chair at the top: standing up out of the seat, from where
+   *  it hung (world). */
+  stand: { t: number; from: THREE.Vector3 } | null;
   /** Sitting down on a chair: the hand-off to the instanced passenger. */
   sit: {
     chair: number;
@@ -240,6 +251,9 @@ export function buildRiders(
 ): Riders {
   const { rig, boards, sight, rng, groundY } = stage;
   const queueClip = rig.clip('queue_idle', 'ride');
+  // (An old export without the chair one-shots sits and stands in `seated`.)
+  const sitClip = rig.clip('chair_sit', 'seated');
+  const standClip = rig.clip('chair_stand', 'seated');
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const q2 = new THREE.Quaternion();
@@ -263,6 +277,7 @@ export function buildRiders(
       yaw: 0,
       normal: new THREE.Vector3(0, 1, 0),
       fresh: true,
+      stand: null,
       sit: null,
     };
   };
@@ -329,27 +344,31 @@ export function buildRiders(
       boards.hide(view.slot);
     }
     view.fresh = true;
+    view.stand = null;
   }
 
   /** Gives a view the look of the rider it takes over. */
   function dress(view: RiderView, jacket: number, board: number): void {
     view.jacket = jacket;
     view.board = board;
-    view.figure.setMaterial(rig.jacket(jacket));
+    rig.dress(view.figure, jacket);
     boards.colour(view.slot, board);
   }
 
   /** A passenger reached the top: off the chair, a figure again. */
-  function getOff(lane: Lane, seat: Seat, chairYaw: number): void {
+  function getOff(lane: Lane, seat: Seat, chairYaw: number, from: THREE.Vector3): void {
     const top = tops.find((t) => t.sim.layout.liftId === lane.traffic.layout.liftId);
     const rider = top?.sim.release(seat.jacket, seat.side);
     if (!top || !rider) return;
     const view = top.views[rider.id]!;
     dress(view, seat.jacket, seat.board);
     // Stands up out of the seat, still facing the way the chair travels
-    // (sim yaw 0 faces −Z; the figure's board lies on its +X).
-    view.figure.snapTo('seated');
-    view.yaw = Math.atan2(Math.cos(chairYaw), Math.sin(chairYaw));
+    // (sim yaw 0 faces −Z; the figure's chest is its +Z, a quarter turn from
+    // the board on its +X): the turn onto the board comes with the stand-up.
+    view.figure.snapTo(standClip);
+    view.figure.scrub(standClip, standClip === 'chair_stand' ? CHAIR_READY_SHARE : 0);
+    view.yaw = Math.atan2(Math.cos(chairYaw), Math.sin(chairYaw)) + Math.PI / 2;
+    view.stand = { t: 0, from };
     view.normal.set(0, 1, 0);
     view.fresh = false;
     view.figure.root.visible = true;
@@ -385,7 +404,7 @@ export function buildRiders(
     const layout = traffic.layout;
     const player = focus.position;
     const atLoad = line.sync(chairs(layout.liftId), dt);
-    for (const { seat, yaw } of line.arrived()) getOff(lane, seat, yaw);
+    for (const { seat, yaw, at } of line.arrived()) getOff(lane, seat, yaw, at);
     // The player takes one end of their chair; whoever stood ready on the
     // loading line takes the other. Everyone else waits for the next one.
     const ride = focus.lift?.id === layout.liftId ? focus.lift : null;
@@ -407,16 +426,25 @@ export function buildRiders(
       sight.hidden(layout.load.x, layout.load.z, SPAWN_CLEAR_M, SPAWN_BEHIND_M)
     )
       line.boardUnseen(chair);
-    for (const b of boarded) {
+    boarded.forEach((b, nth) => {
       const view = lane.views[b.id]!;
       const seen = view.figure.root.visible;
       hide(view);
-      if (chair === null) continue;
-      // A single rider takes either end of the chair.
-      const side = share ? -1 : b.side !== 0 ? b.side : rng.next() < 0.5 ? 1 : -1;
+      if (chair === null) return;
+      // A single rider takes either end of the chair; with the player on it
+      // (who has the right end) the left one — a pair, the two left pans.
+      const side = share
+        ? boarded.length > 1
+          ? SHARED_PAIR_SIDES[nth % 2]!
+          : -1
+        : b.side !== 0
+          ? b.side
+          : rng.next() < 0.5
+            ? 1
+            : -1;
       if (!seen) {
         line.board(chair, { side, jacket: view.jacket, board: view.board });
-        continue;
+        return;
       }
       view.figure.root.visible = true;
       view.sit = {
@@ -426,7 +454,7 @@ export function buildRiders(
         from: view.figure.root.position.clone(),
         turn: view.figure.root.quaternion.clone(),
       };
-    }
+    });
 
     traffic.riders.forEach((rider, i) => {
       const view = lane.views[i]!;
@@ -478,7 +506,24 @@ export function buildRiders(
       // Leaning into the turn: toe side is the model's +Z (right of travel).
       .multiply(q2.setFromAxisAngle(AXIS_X, -carve * CARVE_BANK));
 
-    const blend = aimClips(figure, pose, carve);
+    let blend = aimClips(figure, pose, carve);
+    if (view.stand) {
+      // Up off the seat: the one-shot over whatever the legs do next, the
+      // drop from the chair's height easing out under it.
+      const stand = view.stand;
+      stand.t += dt;
+      const k = stand.t / STAND_SEC;
+      if (k >= 1) view.stand = null;
+      else {
+        figure.rest();
+        figure.aim(standClip, 1);
+        if (standClip === 'chair_stand')
+          figure.scrub(standClip, CHAIR_READY_SHARE + (1 - CHAIR_READY_SHARE) * k);
+        // Off the seat itself: out of the chair and down onto the snow.
+        figure.root.position.lerpVectors(stand.from, figure.root.position, smoothstep01(k, 0, 0.6));
+        blend = 12;
+      }
+    }
     const { x: px, z: pz } = focus.position;
     const look =
       pose.mode === 'wait'
@@ -503,11 +548,13 @@ export function buildRiders(
       return;
     }
     seatMatrix(feed, sit.chair, sit.side, m).decompose(v, q, v2);
-    const k = smoothstep01(sit.t / (SIT_SEC * 0.7), 0, 1);
+    const k = smoothstep01(sit.t / (SIT_SEC * 0.6), 0, 1);
     figure.root.position.lerpVectors(sit.from, v, k);
     figure.root.quaternion.copy(sit.turn).slerp(q, k);
     figure.rest();
-    figure.aim('seated', 1);
+    figure.aim(sitClip, 1);
+    if (sitClip === 'chair_sit')
+      figure.scrub(sitClip, CHAIR_WAIT_SHARE + (1 - CHAIR_WAIT_SHARE) * (sit.t / SIT_SEC));
     figure.see(sight.dist(figure.root.position.x, figure.root.position.z));
     figure.animate(dt, stage.frame, 16, 0);
   }

@@ -122,8 +122,8 @@ describe('event window', () => {
   it('opens and closes by chairs used', () => {
     const e = event('clean');
     expect([0, 1, 3, 4].map((chairs) => eventOpen(e, chairs))).toEqual([false, true, true, false]);
-    expect(eventWindowLabel(e, 0)).toBe('abre na cadeira 1');
-    expect(eventWindowLabel(e, 2)).toBe('aberto até a cadeira 4');
+    expect(eventWindowLabel(e, 0)).toBe('abre no meio da manhã');
+    expect(eventWindowLabel(e, 2)).toBe('aberto até o começo da tarde');
     expect(eventWindowLabel(e, 4)).toBe('encerrado por hoje');
   });
 });

@@ -5,10 +5,13 @@ import {
   helicopterManifest,
   heroRiderManifest,
   parkLibraryManifest,
+  parkPropsManifest,
+  liftChairManifest,
   pinepeakLibraryManifest,
   pinesManifest,
   snowboardManifest,
   staffManifest,
+  crowdLooksManifest,
   type AssetEntry,
 } from '../assets/AssetManifest';
 import { AssetManager } from '../assets/AssetManager';
@@ -72,7 +75,7 @@ async function optionalLibrary<T>(
  *  fetches — load them in parallel, each optional one falling back on its
  *  own. */
 export async function loadPinePeakLibrary(): Promise<PinePeakLibrary> {
-  const [group, park, ambient, pines, buildings] = await Promise.all([
+  const [group, parkRoot, parkProps, ambient, pines, buildings, liftChair] = await Promise.all([
     (async () => {
       const assets = new AssetManager(pinepeakLibraryManifest);
       await assets.loadAll();
@@ -81,8 +84,14 @@ export async function loadPinePeakLibrary(): Promise<PinePeakLibrary> {
     optionalLibrary(
       parkLibraryManifest,
       'park-library',
-      extractParkLibrary,
+      (loaded) => loaded,
       'GameApp: park library indisponível; sinalização procedural mantida',
+    ),
+    optionalLibrary(
+      parkPropsManifest,
+      'park-props',
+      (loaded) => loaded,
+      'GameApp: portal, arco e cabine novos indisponíveis; os da biblioteca mantidos',
     ),
     optionalLibrary(
       ambientPropsManifest,
@@ -102,9 +111,16 @@ export async function loadPinePeakLibrary(): Promise<PinePeakLibrary> {
       (loaded) => loaded,
       'GameApp: prédios novos indisponíveis; prédios da biblioteca mantidos',
     ),
+    optionalLibrary(
+      liftChairManifest,
+      'lift-chair',
+      (loaded) => loaded,
+      'GameApp: cadeira com barra móvel indisponível; cadeira da biblioteca mantida',
+    ),
   ]);
   if (buildings && isMobileTier()) capTextureSize(buildings, TEXTURE_BUDGET.villageAtlas);
-  return extractPinePeakLibrary(group, park, ambient, pines, buildings);
+  const park = parkRoot ? extractParkLibrary(parkRoot, parkProps) : null;
+  return extractPinePeakLibrary(group, park, ambient, pines, buildings, liftChair);
 }
 
 /** Character GLB via the priority chain (P12.1 D): prefers the rigged
@@ -123,10 +139,23 @@ export async function loadGameCharacters(renderer: Renderer | null): Promise<voi
     TEXTURE_BUDGET.hero,
     'rider padrão mantido',
   );
+  // The crowd's own looks download beside them: the crowd is built once,
+  // when the rider lands, and is cast from whatever is there by then.
+  const looksLoad = optional(
+    crowdLooksManifest,
+    'character-crowd',
+    TEXTURE_BUDGET.crowd,
+    'multidão só com o rider padrão',
+  );
   const attach = await loadCharacterByPriority(characterAssetManager());
   if (attach) {
     if (isMobileTier()) capTextureSize(attach.model, TEXTURE_BUDGET.crowd);
-    renderer.setCharacterModel(attach.model, attach, attach.skinned ? await heroLoad : null);
+    renderer.setCharacterModel(
+      attach.model,
+      attach,
+      attach.skinned ? await heroLoad : null,
+      attach.skinned ? await looksLoad : null,
+    );
   }
   // The Blender board swaps in after the rider (procedural board until then).
   try {

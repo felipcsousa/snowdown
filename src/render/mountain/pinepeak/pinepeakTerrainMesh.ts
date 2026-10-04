@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SUN_TINT_UNIFORM, SUN_UNIFORM } from '../../timeOfDay';
 import { renderQuality } from '../../quality';
+import { SNOW_SURFACE } from '../../snowSurface';
 import { SceneryRegions, type SceneryRegion } from './sceneryRegions';
 import type { PinePeakTerrain } from '../../../simulation/mountain/pinepeak/pinepeakTerrain';
 import {
@@ -57,6 +58,11 @@ const FRAG_HEAD = /* glsl */ `
   uniform float triCell;
   uniform vec3 sunDir;
   uniform vec3 sunTint;
+  // The weather on the ground (snowSurface.ts).
+  uniform float snowFresh;
+  uniform float snowPowder;
+  uniform float snowSunny;
+  uniform vec4 snowWind;
   // ppHash/ppNoise are local to this material: the once-shared glslChunks
   // module was deleted unused, and this shader is the only consumer left.
   float ppHash(vec2 p) {
@@ -75,7 +81,34 @@ const FRAG_HEAD = /* glsl */ `
   float ppIce(vec3 wpos, vec3 n, float groom) {
     float steep = smoothstep(0.93, 0.83, n.y);
     float patchy = smoothstep(0.55, 0.75, ppNoise(wpos.xz / 18.0));
-    return steep * patchy * groom;
+    // New snow buries the polish.
+    return steep * patchy * groom * (1.0 - snowFresh);
+  }
+  // What is left of the groom to see: new snow lies over the corduroy until
+  // the cats pass again.
+  float ppGroom(float groom) {
+    return groom * (1.0 - 0.85 * snowFresh);
+  }
+  // Snow blown along the ground: long filaments running with the wind,
+  // let through in gusts. 0..1, near field only.
+  float ppSpindrift(vec3 wpos, float dist) {
+    float near = 1.0 - smoothstep(60.0, 150.0, dist);
+    if (snowWind.z < 0.01 || near <= 0.0) return 0.0;
+    vec2 dir = snowWind.xy;
+    float along = dot(wpos.xz, dir) - snowWind.w;
+    float across = dot(wpos.xz, vec2(-dir.y, dir.x));
+    // The strands snake: a slow sideways wander, or they rule the slope
+    // like a second corduroy.
+    across += (ppNoise(vec2(along * 0.045, across * 0.06)) - 0.5) * 9.0;
+    float strand = ppNoise(vec2(along * 0.14, across * 0.9));
+    float fine = ppNoise(vec2(along * 0.41 + 17.0, across * 2.6));
+    // Gusts travel faster than the snow they push.
+    float gust = ppNoise(vec2((along - snowWind.w * 0.6) * 0.012, across * 0.03));
+    float body = smoothstep(0.36, 0.7, strand * 0.72 + fine * 0.28);
+    // A breeze lets a strand through here and there; a gale runs them
+    // everywhere.
+    float open = smoothstep(0.62 - 0.5 * snowWind.z, 0.9 - 0.4 * snowWind.z, gust + 0.15);
+    return body * open * near * min(1.0, snowWind.z * 2.5);
   }
 `;
 // Corduroy: stripes ACROSS the fall line (grooves run along travel). Colour
@@ -87,6 +120,14 @@ const FRAG_HEAD = /* glsl */ `
 const FRAG_COLOR = /* glsl */ `
   {
     float dist = length(vWPos - cameraPosition);
+    float groomK = ppGroom(vGroom);
+    // Bare rock and the far forests take a dusting while it snows: ledges
+    // and gentle faces first, in patches; a wall stays bare.
+    float bare = 1.0 - smoothstep(0.35, 0.8, min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)));
+    if (snowFresh > 0.01 && bare > 0.01) {
+      float holds = smoothstep(0.5, 0.86, normalize(vWNormal).y) * (0.55 + 0.45 * ppNoise(vWPos.xz / 7.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.93, 0.97), bare * holds * min(1.0, snowFresh * 1.5) * 0.75);
+    }
     // The stripe phase is baked per vertex (lateral offset to the corridor's
     // centre line), so interpolation can never slide it by whole stripes.
     float phase = vGPhase / 0.22;
@@ -97,11 +138,11 @@ const FRAG_COLOR = /* glsl */ `
     float aa = 1.0 - smoothstep(0.1, 0.3, fw);
     float cord = mix(0.5, stripe, aa) - 0.5;
     float fade = 1.0 - smoothstep(90.0, 420.0, dist);
-    diffuseColor.rgb *= 1.0 + cord * 0.065 * vGroom * fade;
+    diffuseColor.rgb *= 1.0 + cord * 0.065 * groomK * fade;
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.86, 0.93, 1.06),
-                           (0.5 - cord) * 0.45 * vGroom * fade);
+                           (0.5 - cord) * 0.45 * groomK * fade);
     // Slightly brighter, cleaner snow on the groom; faint speckle off-piste.
-    diffuseColor.rgb *= mix(0.985 + 0.03 * ppHash(floor(vWPos.xz * 0.5)), 1.02, vGroom);
+    diffuseColor.rgb *= mix(0.985 + 0.03 * ppHash(floor(vWPos.xz * 0.5)), 1.02, groomK);
     if (triCell > 0.0) {
       vec2 tc = vWPos.xz / triCell;
       vec2 tf = fract(tc);
@@ -109,14 +150,14 @@ const FRAG_COLOR = /* glsl */ `
       float tfade = 1.0 - smoothstep(250.0, 900.0, dist);
       // A groomed corridor is one machined sheet: the facet jitter and the
       // cool hollows stay off-piste, where the low-poly relief lives.
-      float wild = 1.0 - 0.85 * vGroom;
+      float wild = 1.0 - 0.85 * groomK;
       diffuseColor.rgb *= 1.0 + (tri - 0.5) * 0.13 * tfade * wild;
       diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.82, 0.9, 1.1),
                              smoothstep(0.3, 0.8, 1.0 - ppNoise(vWPos.xz / 45.0)) * 0.8 * tfade * wild);
     }
     // Wind drifts off the groom: crests stay bright, troughs lean blue. The
     // same field the normal ripples use (FRAG_POWDER), so light and tone agree.
-    float driftNear = (1.0 - vGroom) * (1.0 - smoothstep(35.0, 140.0, dist));
+    float driftNear = (1.0 - groomK) * (1.0 - smoothstep(35.0, 140.0, dist));
     if (driftNear > 0.01) {
       float drift = ppNoise(vWPos.xz * vec2(0.9, 0.35)) - 0.5;
       diffuseColor.rgb *= 1.0 + drift * 0.1 * driftNear;
@@ -144,7 +185,7 @@ const FRAG_SNOW_GRAIN = /* glsl */ `
 const FRAG_ROUGH = /* glsl */ `
   {
     float ice = ppIce(vWPos, normalize(vWNormal), vGroom);
-    roughnessFactor = mix(mix(0.92, 0.74, vGroom), 0.32, ice);
+    roughnessFactor = mix(mix(0.92, 0.74, ppGroom(vGroom)), 0.32, ice);
   }
 `;
 // Powder: wind ripples (sastrugi) perturb the normal off-piste, near field.
@@ -154,8 +195,11 @@ const FRAG_POWDER = /* glsl */ `
   {
     float dist = length(vWPos - cameraPosition);
     float near = 1.0 - smoothstep(35.0, 140.0, dist);
-    float amp = 0.17 * (1.0 - vGroom) * near;
-    float cordAmp = vGroom * (1.0 - smoothstep(40.0, 160.0, dist));
+    float groomK = ppGroom(vGroom);
+    // Wind works the loose snow into ripples; deep powder in still air lies
+    // in soft pillows instead.
+    float amp = 0.17 * (1.0 - groomK) * near * (0.75 + 0.6 * snowWind.z - 0.25 * snowPowder);
+    float cordAmp = groomK * (1.0 - smoothstep(40.0, 160.0, dist));
     if (amp > 0.001 || cordAmp > 0.001) {
       vec3 wn = normalize((inverse(viewMatrix) * vec4(normal, 0.0)).xyz);
       if (amp > 0.001) {
@@ -192,17 +236,19 @@ const FRAG_SPARKLE = /* glsl */ `
   {
     float dist = length(vWPos - cameraPosition);
     float near = 1.0 - smoothstep(6.0, 45.0, dist);
-    if (near > 0.0) {
+    // Crystals flash in direct sun only, and loose snow is full of them.
+    float loose = max(snowPowder * (1.0 - vGroom), snowFresh);
+    if (near > 0.0 && snowSunny > 0.02) {
       vec2 cell = floor(vWPos.xz * 7.0);
       float h = ppHash(cell);
-      if (h > 0.985) {
+      if (h > 0.985 - 0.02 * loose) {
         vec3 jitter = normalize(vec3(ppHash(cell + 3.1) - 0.5, 1.6, ppHash(cell + 7.7) - 0.5));
         vec3 wn = normalize((inverse(viewMatrix) * vec4(normal, 0.0)).xyz);
         vec3 facetN = normalize(wn + jitter * 0.9);
         vec3 v = normalize(cameraPosition - vWPos);
         float mirror = max(dot(reflect(-v, facetN), normalize(sunDir)), 0.0);
         float lit = step(0.05, dot(wn, normalize(sunDir)));
-        float glint = pow(mirror, 90.0) * lit * near * mix(1.0, 0.6, vGroom);
+        float glint = pow(mirror, 90.0) * lit * near * snowSunny * mix(1.0, 0.6, ppGroom(vGroom));
         // Radial falloff from the cell centre so the point reads round, not
         // as a square plateau. Steep (cubed) because the 6x gain saturates
         // the tone map: a gentle window would still clip to a hard square.
@@ -217,7 +263,9 @@ const FRAG_SPARKLE = /* glsl */ `
 // warm tint from the time-of-day sun colour and a touch less exposure so
 // the snow keeps its facets instead of clipping to flat white.
 const FRAG_SHADE = /* glsl */ `
-  reflectedLight.indirectDiffuse *= vec3(0.78, 0.89, 1.18);
+  // (Under a closed sky there is no blue above to fill the shade with: the
+  // snow goes a flat, near-neutral white.)
+  reflectedLight.indirectDiffuse *= mix(vec3(0.95, 0.98, 1.05), vec3(0.78, 0.89, 1.18), snowSunny);
   reflectedLight.directDiffuse *= sunTint * 0.72;
   {
     // Grazing angles (the far slope) drift toward lavender like aerial haze.
@@ -225,6 +273,19 @@ const FRAG_SHADE = /* glsl */ `
     vec3 cool = mix(vec3(1.0), vec3(0.78, 0.86, 1.08), graze * 0.4);
     reflectedLight.directDiffuse *= cool;
     reflectedLight.indirectDiffuse *= cool;
+  }
+  {
+    // Blown snow, seen from above: where it runs it hides the sun from the
+    // ground (a soft cool streak on lit snow) and scatters the sky's light
+    // (a pale one in the shade). Either way the streak moves, and that is
+    // what reads.
+    float veil = ppSpindrift(vWPos, length(vWPos - cameraPosition));
+    if (veil > 0.0) {
+      float isSnow = smoothstep(0.55, 0.85, min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)));
+      veil *= isSnow;
+      reflectedLight.indirectDiffuse *= 1.0 + veil * 0.9;
+      reflectedLight.directDiffuse *= mix(vec3(1.0), vec3(0.66, 0.73, 0.86), veil);
+    }
   }
 `;
 const FRAG_NORMAL = /* glsl */ `
@@ -253,6 +314,10 @@ export function createTerrainMaterial(
     shader.uniforms.triCell = { value: triCell };
     shader.uniforms.sunDir = SUN_UNIFORM;
     shader.uniforms.sunTint = SUN_TINT_UNIFORM;
+    shader.uniforms.snowFresh = SNOW_SURFACE.fresh;
+    shader.uniforms.snowPowder = SNOW_SURFACE.powder;
+    shader.uniforms.snowSunny = SNOW_SURFACE.sunny;
+    shader.uniforms.snowWind = SNOW_SURFACE.wind;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${VERT_HEAD}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`);

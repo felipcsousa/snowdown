@@ -60,6 +60,8 @@ export function buildCrowd(
   plan: CrowdPlan,
   groundY: (x: number, z: number) => number,
   chairs: (liftId: string) => ChairFeed | null,
+  /** The crowd's own looks (crowd.glb), if they loaded: see CrowdRig. */
+  looks: THREE.Object3D | null = null,
 ): CrowdVisuals {
   const group = new THREE.Group();
   group.name = 'pinepeak-crowd';
@@ -72,7 +74,7 @@ export function buildCrowd(
     plan.departures.reduce((n, d) => n + d.riders.length, 0);
   let slots = 0;
   const stage: Stage = {
-    rig: new CrowdRig(template, [...RIDER_CLIPS, ...WALKER_CLIPS], GESTURES),
+    rig: new CrowdRig(template, [...RIDER_CLIPS, ...WALKER_CLIPS], GESTURES, looks),
     boards: new BoardSet(figureCount + Passengers.SLOTS, group, disposables),
     sight: new Sight(),
     rng: new Rng(0x5eed),

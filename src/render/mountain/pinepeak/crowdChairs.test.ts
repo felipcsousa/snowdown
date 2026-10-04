@@ -8,12 +8,12 @@ it('keeps passenger morph capacity when visibility grows from zero to a full cha
   const material = new THREE.MeshBasicMaterial();
   const group = new THREE.Group();
   const rig = {
-    materials: [material],
+    kinds: 1,
     bodyLocal: new THREE.Matrix4(),
     bake: (_clip: string, phase = 0) => {
       const geometry = new THREE.BoxGeometry(1, 1, 1);
       geometry.translate(0, phase * 0.02, 0);
-      return { geometry, frontFoot: new THREE.Vector3(0, phase * 0.02, 0) };
+      return { geometry, frontFoot: new THREE.Vector3(0, phase * 0.02, 0), material };
     },
   } as unknown as CrowdRig;
   const boards = { place: vi.fn(), colour: vi.fn(), hide: vi.fn() } as unknown as BoardSet;

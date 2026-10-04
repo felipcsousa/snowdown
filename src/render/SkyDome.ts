@@ -38,6 +38,7 @@ const FRAGMENT = /* glsl */ `
   uniform vec3 mid;
   uniform vec3 horizon;
   uniform vec3 sunDir;
+  uniform float sunGlow;
 
   void main() {
     float h = clamp(vDir.y, -1.0, 1.0);
@@ -59,9 +60,11 @@ const FRAGMENT = /* glsl */ `
     // SUN_DIR is now IN the reference composition (south-west sky), so the
     // old decorative duplicate glow was removed — one sun owns the sky.
     float sun = max(dot(normalize(vDir), sunDir), 0.0);
-    color += vec3(1.0, 0.98, 0.94) * pow(sun, 1400.0) * 5.0;
-    color += vec3(1.0, 0.93, 0.8) * pow(sun, 70.0) * 0.5;
-    color += vec3(1.0, 0.89, 0.75) * pow(sun, 5.0) * 0.08;
+    // Under cloud the disc and its bloom sink into the sky (sunGlow); what
+    // is left is the wide pale patch where the sun stands behind it.
+    color += vec3(1.0, 0.98, 0.94) * pow(sun, 1400.0) * 5.0 * sunGlow;
+    color += vec3(1.0, 0.93, 0.8) * pow(sun, 70.0) * 0.5 * sunGlow;
+    color += vec3(1.0, 0.89, 0.75) * pow(sun, 5.0) * 0.08 * (0.5 + 0.5 * sunGlow);
     gl_FragColor = vec4(color, 1.0);
   }
 `;
@@ -79,9 +82,16 @@ export interface Sky {
     horizon: number,
     sunDir: THREE.Vector3,
     bake?: boolean,
+    sunGlow?: number,
   ): void;
   /** Rebakes the environment map for the given sky without touching the dome. */
-  bakeColors(zenith: number, mid: number, horizon: number, sunDir: THREE.Vector3): void;
+  bakeColors(
+    zenith: number,
+    mid: number,
+    horizon: number,
+    sunDir: THREE.Vector3,
+    sunGlow?: number,
+  ): void;
   dispose(): void;
 }
 
@@ -99,6 +109,7 @@ function domeMaterial(): THREE.ShaderMaterial {
       mid: { value: MID_COLOR.clone() },
       horizon: { value: HORIZON_COLOR.clone() },
       sunDir: { value: SUN_DIR.clone() },
+      sunGlow: { value: 1 },
     },
     side: THREE.BackSide,
     depthWrite: false,
@@ -124,6 +135,7 @@ export function addSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Sky {
         source.uniforms[key]!.value,
       );
     }
+    material.uniforms.sunGlow!.value = source.uniforms.sunGlow!.value;
     envScene.add(new THREE.Mesh(domeGeometry(), material));
     const previous = scene.environment;
     scene.environment = pmrem.fromScene(envScene, 0.02).texture;
@@ -143,20 +155,22 @@ export function addSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Sky {
     follow(camera: THREE.Camera): void {
       mesh.position.set(camera.position.x, 0, camera.position.z);
     },
-    setColors(zenith, mid, horizon, sunDir, bake = true) {
+    setColors(zenith, mid, horizon, sunDir, bake = true, sunGlow = 1) {
       const u = (mesh.material as THREE.ShaderMaterial).uniforms;
       (u.zenith!.value as THREE.Color).setHex(zenith);
       (u.mid!.value as THREE.Color).setHex(mid);
       (u.horizon!.value as THREE.Color).setHex(horizon);
       (u.sunDir!.value as THREE.Vector3).copy(sunDir);
+      u.sunGlow!.value = sunGlow;
       if (bake) bakeEnvironment(mesh.material as THREE.ShaderMaterial);
     },
-    bakeColors(zenith, mid, horizon, sunDir) {
+    bakeColors(zenith, mid, horizon, sunDir, sunGlow = 1) {
       const source = domeMaterial();
       (source.uniforms.zenith!.value as THREE.Color).setHex(zenith);
       (source.uniforms.mid!.value as THREE.Color).setHex(mid);
       (source.uniforms.horizon!.value as THREE.Color).setHex(horizon);
       (source.uniforms.sunDir!.value as THREE.Vector3).copy(sunDir);
+      source.uniforms.sunGlow!.value = sunGlow;
       bakeEnvironment(source);
       source.dispose();
     },

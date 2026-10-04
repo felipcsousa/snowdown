@@ -42,32 +42,21 @@ export function addLanguageColliders(
       case 'marker':
         add(0, -0.2, 0.12, 2.6, 0.12);
         break;
+      // The gate and the arch are the generated models of park-props.glb
+      // (tools/blender/build_park_props.py prints their extents): what is
+      // solid here is what they show. Ridden through, so the passage between
+      // the uprights stays open up to the banner.
       case 'startGate':
-        for (const x of [-5, 5]) {
-          add(x, -0.3, 0.34, 5.2, 0.34);
-          add(x, 0, 0.72, 0.2, 0.64);
-        }
-        add(0, 3.4, 10.1, 1.5, 0.4);
+        // Two timber towers on stone feet, the banner beam between them.
+        for (const x of [-8.45, 8.45]) add(x, -0.3, 3.6, 9.3, 3.6);
+        add(0, 5.7, 13.4, 2.4, 3.2);
         break;
       case 'finishArch':
-        // Piecewise arch preserves both the central passage and curved sides.
-        for (let i = 0; i < 24; i++) {
-          const a = (Math.PI * i) / 24,
-            b = (Math.PI * (i + 1)) / 24;
-          const x0 = -Math.cos(a) * 7,
-            x1 = -Math.cos(b) * 7;
-          const y0 = Math.sin(a) * 6.2,
-            y1 = Math.sin(b) * 6.2;
-          add(
-            (x0 + x1) / 2,
-            Math.min(y0, y1) - 0.26,
-            Math.abs(x1 - x0) + 0.52,
-            Math.abs(y1 - y0) + 0.52,
-            0.52,
-          );
-        }
-        add(0, 3.1, 8.46, 1.92, 0.34);
-        for (const x of [-7, 7]) add(x, 0, 1, 0.35, 0.9);
+        // The legs of the tube (their snow-covered feet stay soft: a board
+        // clipping the edge of one should not stop a finished run), and the
+        // top of the arch with the banner hanging under it.
+        for (const x of [-6.45, 6.45]) add(x, -0.3, 2.5, 6, 2.4);
+        add(0, 5.55, 12.6, 3.4, 2.3);
         break;
       // Snowbanks remain soft decoration; terrain defines the riding surface.
       case 'fence':

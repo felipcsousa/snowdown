@@ -1,9 +1,11 @@
 /**
- * The vacation day, counted in chair rides — never in minutes. Pausing,
+ * The vacation day, moved by chair rides — never by minutes. Pausing,
  * stopping to look at the view or speeding a lift up cost nothing; going up
- * the mountain is what spends the day. The day never ends by itself: after
- * the last chair the light stays at golden hour until the rider sleeps at
- * the lodge. Pure; the profile carries the state.
+ * the mountain is what moves the day on. The count is the engine, not
+ * something the player keeps: on screen the day is its light and its sky
+ * ("Dia 3 · fim de tarde"). The day never ends by itself: after the last
+ * chair the light stays at golden hour until the rider sleeps at the lodge.
+ * Pure; the profile carries the state.
  */
 
 /** Chair rides in a day. The last one is "the last chair". */
@@ -91,12 +93,12 @@ export class VacationClock {
     return this.state;
   }
 
-  /** "Dia 3 · fim de tarde · cadeira 6/7". */
+  /** "Dia 3 · fim de tarde". */
   get label(): string {
-    return `Dia ${this.state.day} · ${this.phase} · cadeira ${this.state.chairs}/${CHAIRS_PER_DAY}`;
+    return `Dia ${this.state.day} · ${this.phase}`;
   }
 
-  /** A chair ride (or a restart of a timed run) was spent. */
+  /** A chair ride was taken: the day moves on. */
   useChair(): ChairUse {
     if (this.over) return 'overtime';
     this.state.chairs += 1;

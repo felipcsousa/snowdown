@@ -28,17 +28,22 @@ import {
   type XZ,
 } from './pinepeakLayout';
 import {
-  BERM_SPEED_MS,
-  FLOW_FLOOR_OF_MEAN,
   FLOW_GRADE_DEG,
-  LAUNCH_SAFE_SPEED_MS,
   MAX_GRADE_DEG,
-  MIN_GRADE,
   START_KICK_GRADE,
   START_KICK_M,
   SUMMIT_KICK_GRADE,
   SUMMIT_KICK_M,
 } from '../../tuning/pisteFlow';
+import {
+  SAMPLE_STEP_M,
+  bermSlopes,
+  flowFloorGrade,
+  groomedProfile,
+  polylineLengthM,
+  profileAt,
+  sampleCurve,
+} from './pinepeakProfiles';
 
 /**
  * PinePeak terrain bake (pure, deterministic): ONE analytic height function
@@ -207,77 +212,13 @@ export function baseHeight(x: number, z: number): number {
 }
 
 // ---------------------------------------------------------------------------
-// Curves
-// ---------------------------------------------------------------------------
-
-/** Catmull-Rom through the control points, resampled every `step` meters. */
-export function sampleCurve(points: readonly XZ[], step: number): XZ[] {
-  const dense: XZ[] = [];
-  const n = points.length;
-  for (let i = 0; i < n - 1; i++) {
-    const p0 = points[Math.max(0, i - 1)]!;
-    const p1 = points[i]!;
-    const p2 = points[i + 1]!;
-    const p3 = points[Math.min(n - 1, i + 2)]!;
-    const segLen = Math.hypot(p2.x - p1.x, p2.z - p1.z);
-    const sub = Math.max(2, Math.ceil(segLen / 1.5));
-    for (let k = 0; k < sub; k++) {
-      const t = k / sub;
-      const t2 = t * t;
-      const t3 = t2 * t;
-      const cr = (a: number, b: number, c: number, d: number): number =>
-        0.5 *
-        (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
-      dense.push({ x: cr(p0.x, p1.x, p2.x, p3.x), z: cr(p0.z, p1.z, p2.z, p3.z) });
-    }
-  }
-  dense.push({ ...points[n - 1]! });
-
-  // Arc-length resample.
-  const out: XZ[] = [{ ...dense[0]! }];
-  let carried = 0;
-  for (let i = 1; i < dense.length; i++) {
-    const a = dense[i - 1]!;
-    const b = dense[i]!;
-    const len = Math.hypot(b.x - a.x, b.z - a.z);
-    let pos = step - carried;
-    while (pos <= len) {
-      const t = pos / len;
-      out.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
-      pos += step;
-    }
-    carried = len - (pos - step);
-  }
-  const last = dense[dense.length - 1]!;
-  const tail = out[out.length - 1]!;
-  if (Math.hypot(last.x - tail.x, last.z - tail.z) > step * 0.4) out.push({ ...last });
-  return out;
-}
-
-function smoothArray(values: Float64Array, radius: number, passes: number): void {
-  const n = values.length;
-  const tmp = new Float64Array(n);
-  for (let p = 0; p < passes; p++) {
-    for (let i = 0; i < n; i++) {
-      let sum = 0;
-      let count = 0;
-      for (let k = -radius; k <= radius; k++) {
-        const j = Math.min(n - 1, Math.max(0, i + k));
-        sum += values[j]!;
-        count++;
-      }
-      tmp[i] = sum / count;
-    }
-    values.set(tmp);
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Bake
 // ---------------------------------------------------------------------------
 
-const SAMPLE_STEP_M = 4;
 const SHOULDER_M = 46;
+/** Piste weight above which a cat-track starts giving way to the piste (1 =
+ *  the piste's own surface; lower = further out on its shoulder). */
+const TRACK_YIELDS_FROM = 0.7;
 
 interface Corridor {
   pisteIndex: number; // −1 = connector
@@ -286,39 +227,6 @@ interface Corridor {
   halfWidth: number;
   /** Cross-slope per sample (+ = left edge higher): berms on the bends. */
   bank?: Float64Array;
-}
-
-/** Steepest berm cross-slope (tan ≈ 11°). */
-const BERM_MAX_SLOPE = 0.2;
-
-/**
- * Signed berm cross-slope along a centerline: tan φ = v²·κ/g, where κ is the
- * (smoothed) signed curvature — a left-hand bend raises the RIGHT (outside)
- * edge. Zero on straights; the centreline height is never touched.
- */
-export function bermSlopes(samples: readonly XZ[]): Float64Array {
-  const n = samples.length;
-  const out = new Float64Array(n);
-  const heading = (a: XZ, b: XZ): number => Math.atan2(b.x - a.x, b.z - a.z);
-  for (let i = 0; i < n; i++) {
-    const a = samples[Math.max(0, i - 3)]!;
-    const m = samples[i]!;
-    const b = samples[Math.min(n - 1, i + 3)]!;
-    let turn = heading(m, b) - heading(a, m);
-    while (turn > Math.PI) turn -= Math.PI * 2;
-    while (turn < -Math.PI) turn += Math.PI * 2;
-    const arc = Math.hypot(m.x - a.x, m.z - a.z) + Math.hypot(b.x - m.x, b.z - m.z);
-    const kappa = arc > 1e-6 ? turn / arc : 0;
-    // heading = atan2(x, z): a positive turn swings toward +x, which is the
-    // rider's LEFT (right = forward × up = −x when facing +z) — a left bend,
-    // so the RIGHT edge (negative lateral) rises: negative cross-slope.
-    out[i] = -Math.max(
-      -BERM_MAX_SLOPE,
-      Math.min(BERM_MAX_SLOPE, (BERM_SPEED_MS ** 2 * kappa) / 9.81),
-    );
-  }
-  smoothArray(out, 5, 3);
-  return out;
 }
 
 export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
@@ -385,28 +293,19 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
     // pinning to the plaza CENTER height would flatten the first 50 m.
     const startY = Math.min(anchorY[piste.from], sample(samples[0]!.x, samples[0]!.z));
     const endY = anchorY[piste.to];
-    let length = 0;
-    for (let i = 1; i < samples.length; i++) {
-      length += Math.hypot(samples[i]!.x - samples[i - 1]!.x, samples[i]!.z - samples[i - 1]!.z);
-    }
-    const flowGrade = Math.max(
-      MIN_GRADE,
-      Math.min(
-        Math.tan((FLOW_GRADE_DEG[piste.difficulty] * Math.PI) / 180),
-        ((startY - endY) / length) * FLOW_FLOOR_OF_MEAN,
-      ),
-    );
-    const summit = piste.from === 'summit';
-    const profile = groomedProfile(
-      samples,
-      sample,
+    const flowGrade = flowFloorGrade(
       startY,
       endY,
-      maxGrade,
-      summit ? SUMMIT_KICK_GRADE : START_KICK_GRADE,
-      flowGrade,
-      summit ? SUMMIT_KICK_M : START_KICK_M,
+      polylineLengthM(samples),
+      Math.tan((FLOW_GRADE_DEG[piste.difficulty] * Math.PI) / 180),
     );
+    const summit = piste.from === 'summit';
+    const profile = groomedProfile(samples, sample, startY, endY, maxGrade, {
+      kick: summit
+        ? { grade: SUMMIT_KICK_GRADE, metres: SUMMIT_KICK_M }
+        : { grade: START_KICK_GRADE, metres: START_KICK_M },
+      minGrade: flowGrade,
+    });
     corridors.push({
       pisteIndex: index,
       samples,
@@ -435,11 +334,17 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
         const d = Math.hypot(p.x - end.x, p.z - end.z);
         if (d < bestD) {
           bestD = d;
-          endY = profileAt(c, i, end.x, end.z);
+          endY = profileAt(c.samples, c.profile, i, end.x, end.z);
         }
       });
     }
-    const profile = groomedProfile(samples, sample, anchorY[connector.from], endY, Math.tan(0.35));
+    // A track must keep the rider moving all the way: the valley it follows
+    // may drop at once and then run flat, so its floor is a share of its own
+    // mean grade (as the pistes' is).
+    const startY = anchorY[connector.from];
+    const maxGrade = Math.tan(0.35);
+    const minGrade = flowFloorGrade(startY, endY, polylineLengthM(samples), maxGrade);
+    const profile = groomedProfile(samples, sample, startY, endY, maxGrade, { minGrade });
     corridors.push({ pisteIndex: -1, samples, profile, halfWidth: connector.width / 2 });
   }
 
@@ -483,13 +388,17 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
       const d = bestD[k]!;
       if (d > reach) continue;
       const i = bestIdx[k]!;
-      // Pistes stamp first; a cat-track yields wherever a piste already rules.
-      const yieldTo = corridor.pisteIndex < 0 ? 1 - maxW[k]! : 1;
+      // Pistes stamp first. A cat-track yields to a piste's own surface, but
+      // not to its shoulder: beside a piste the track keeps its own level
+      // (a shoulder that outweighed it pulled the track up to the piste,
+      // and whatever neither owned showed through as a trench across it).
+      const isTrack = corridor.pisteIndex < 0;
+      const yieldTo = isTrack ? 1 - smoothstep(TRACK_YIELDS_FROM, 1, maxW[k]!) : 1;
       const w = (1 - smoothstep(corridor.halfWidth, reach, d)) * yieldTo;
       if (w <= 0) continue;
       const cx = grid.originX + (k % cols) * cellSize;
       const cz = grid.originZ + Math.floor(k / cols) * cellSize;
-      let target = profileAt(corridor, i, cx, cz);
+      let target = profileAt(corridor.samples, corridor.profile, i, cx, cz);
       if (corridor.bank) {
         // Berm: lateral offset (+ = left of travel) × cross-slope, faded to
         // nothing across the shoulder so the bank never walls the forest.
@@ -503,9 +412,19 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
         const inside = 1 - smoothstep(corridor.halfWidth * 0.8, corridor.halfWidth + 8, d);
         target += corridor.bank[i]! * lateral * inside;
       }
-      sumWT[k] = sumWT[k]! + w * target;
-      sumW[k] = sumW[k]! + w;
-      if (w > maxW[k]!) maxW[k] = w;
+      if (isTrack) {
+        // The track takes its share of the cell from the shoulder under it,
+        // and the two together own what either did (maxW: the rest stays
+        // natural terrain).
+        const keep = 1 - w;
+        sumWT[k] = sumWT[k]! * keep + w * target;
+        sumW[k] = sumW[k]! * keep + w;
+        maxW[k] = Math.min(1, maxW[k]! * keep + w);
+      } else {
+        sumWT[k] = sumWT[k]! + w * target;
+        sumW[k] = sumW[k]! + w;
+        if (w > maxW[k]!) maxW[k] = w;
+      }
       const g = 1 - smoothstep(corridor.halfWidth - 1, corridor.halfWidth + 5, d);
       if (g > groom[k]!) {
         groom[k] = g;
@@ -759,138 +678,6 @@ export function bakePinePeakTerrain(cellSize = CELL_SIZE_M): PinePeakTerrain {
     padGullyMask: (x, z) => padGullyMaskAt(gullies, x, z),
     gullyGrids: gullies,
   };
-}
-
-/**
- * Groomed height for a point near sample i: projected onto the adjacent
- * segment and interpolated — nearest-sample lookup would stair-step the
- * piste (≈1 m risers every 4 m on a red).
- */
-function profileAt(corridor: Corridor, i: number, x: number, z: number): number {
-  const s = corridor.samples;
-  const p = corridor.profile;
-  const project = (a: number, b: number): number | null => {
-    const ax = s[a]!.x;
-    const az = s[a]!.z;
-    const dx = s[b]!.x - ax;
-    const dz = s[b]!.z - az;
-    const len2 = dx * dx + dz * dz;
-    if (len2 < 1e-9) return null;
-    const t = ((x - ax) * dx + (z - az) * dz) / len2;
-    if (t < 0 || t > 1) return null;
-    return p[a]! + (p[b]! - p[a]!) * t;
-  };
-  if (i + 1 < s.length) {
-    const ahead = project(i, i + 1);
-    if (ahead !== null) return ahead;
-  }
-  if (i > 0) {
-    const behind = project(i - 1, i);
-    if (behind !== null) return behind;
-  }
-  return p[i]!;
-}
-
-/** Smoothed, monotone-descending groomed profile pinned to its anchors. */
-function groomedProfile(
-  samples: readonly XZ[],
-  heightAt: (x: number, z: number) => number,
-  startY: number,
-  endY: number,
-  maxGrade: number,
-  kickGrade = 0,
-  minGrade = MIN_GRADE,
-  kickM = SUMMIT_KICK_M,
-): Float64Array {
-  const n = samples.length;
-  const profile = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    // Average across the corridor so sidehills settle mid-way (cut + fill).
-    const p = samples[i]!;
-    const a = samples[Math.max(0, i - 1)]!;
-    const b = samples[Math.min(n - 1, i + 1)]!;
-    const tx = b.x - a.x;
-    const tz = b.z - a.z;
-    const len = Math.hypot(tx, tz) || 1;
-    const nx = -tz / len;
-    const nz = tx / len;
-    let sum = 0;
-    for (const o of [-14, -7, 0, 7, 14]) sum += heightAt(p.x + nx * o, p.z + nz * o);
-    profile[i] = sum / 5;
-  }
-  smoothArray(profile, 9, 4);
-  // Pin both ends onto their pads: a short ease at the start (the rider
-  // leaves the pad moving), a long one into the arrival pad.
-  const easeIn = Math.min(n - 1, Math.round(16 / SAMPLE_STEP_M));
-  const easeOut = Math.min(n - 1, Math.round(30 / SAMPLE_STEP_M));
-  for (let i = 0; i <= easeIn; i++)
-    profile[i] = mix(profile[i]!, startY, 1 - smoothstep(0, easeIn, i));
-  for (let i = 0; i <= easeOut; i++) {
-    profile[n - 1 - i] = mix(profile[n - 1 - i]!, endY, 1 - smoothstep(0, easeOut, i));
-  }
-  // Grade band [MIN_GRADE, maxGrade]: forward pass from the start pad, then
-  // a backward pass from the end pad; a few rounds settle both pins
-  // (steep raw pitches become fill, flats become cut).
-  const ds = new Float64Array(n);
-  for (let i = 1; i < n; i++) {
-    ds[i] = Math.hypot(samples[i]!.x - samples[i - 1]!.x, samples[i]!.z - samples[i - 1]!.z);
-  }
-  for (let round = 0; round < 4; round++) {
-    profile[0] = startY;
-    for (let i = 1; i < n; i++) {
-      const lo = profile[i - 1]! - maxGrade * ds[i]!;
-      const hi = profile[i - 1]! - minGrade * ds[i]!;
-      profile[i] = Math.min(hi, Math.max(lo, profile[i]!));
-    }
-    profile[n - 1] = endY;
-    for (let i = n - 2; i >= 0; i--) {
-      const lo = profile[i + 1]! + minGrade * ds[i + 1]!;
-      const hi = profile[i + 1]! + maxGrade * ds[i + 1]!;
-      profile[i] = Math.min(hi, Math.max(lo, profile[i]!));
-    }
-  }
-  smoothArray(profile, 3, 3);
-  if (kickGrade > 0) {
-    // Leaving the summit plaza the run drops away at once (a cut ramp), so
-    // riders roll off the lift into speed instead of pushing across a flat.
-    let s = 0;
-    for (let i = 1; i < n && s < kickM; i++) {
-      s += ds[i]!;
-      profile[i] = Math.min(profile[i]!, startY - kickGrade * s);
-    }
-  }
-  limitConvexCurvature(profile, samples);
-  // Re-assert the gentle floor after the crest cuts (lowering only).
-  for (let i = 1; i < n - 1; i++) {
-    profile[i] = Math.min(profile[i]!, profile[i - 1]! - MIN_GRADE * ds[i]! * 0.5);
-  }
-  return profile;
-}
-
-/**
- * Groomed crests never launch a rider: the convex (steepening) curvature of
- * the fall line is capped so a rider at LAUNCH_SAFE_SPEED_MS (pisteFlow)
- * stays in contact (v²·κ < g). Crest points are cut down onto the capped
- * arc; compressions (concave) are left alone — they only load the legs.
- */
-const MAX_CONVEX_CURVATURE = (9.81 / (LAUNCH_SAFE_SPEED_MS * LAUNCH_SAFE_SPEED_MS)) * 0.8;
-
-function limitConvexCurvature(profile: Float64Array, samples: readonly XZ[]): void {
-  const n = profile.length;
-  for (let iter = 0; iter < 400; iter++) {
-    let changed = false;
-    for (let i = 1; i < n - 1; i++) {
-      const d0 = Math.hypot(samples[i]!.x - samples[i - 1]!.x, samples[i]!.z - samples[i - 1]!.z);
-      const d1 = Math.hypot(samples[i + 1]!.x - samples[i]!.x, samples[i + 1]!.z - samples[i]!.z);
-      const chord = (profile[i - 1]! * d1 + profile[i + 1]! * d0) / (d0 + d1);
-      const cap = chord + MAX_CONVEX_CURVATURE * 0.5 * d0 * d1;
-      if (profile[i]! > cap + 1e-4) {
-        profile[i] = cap;
-        changed = true;
-      }
-    }
-    if (!changed) break;
-  }
 }
 
 /** Flattens a disc to `y`, blending back to the terrain by `outer`. */

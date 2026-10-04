@@ -730,7 +730,8 @@ const TOPS: readonly TopSpec[] = [
   },
   {
     // Pine Traverse runs ABOVE this station behind its safety net: the way
-    // down drops through the gully and joins the piste below the net's end.
+    // down is the cat-track along the valley, which meets the piste where it
+    // has come down to the track's level (CONNECTORS, pinepeakLayout).
     liftId: 'pine-lift',
     ways: [
       {
@@ -738,21 +739,11 @@ const TOPS: readonly TopSpec[] = [
         toLift: 'pine-lift',
         weight: 1,
         via: [
-          { x: -470, z: 598 },
-          { x: -447, z: 560 },
-          // Between the boulder and the net, where the pines leave a lane.
-          { x: -452, z: 535 },
-          { x: -452, z: 515 },
-          { x: -446, z: 503 },
-          { x: -444, z: 492 },
-          { x: -449, z: 479 },
-          // Through the gap in the pines beside the net's lower end.
-          { x: -458, z: 466 },
-          { x: -458, z: 456 },
-          { x: -450, z: 448 },
-          { x: -446, z: 440 },
-          { x: -445, z: 428 },
-          { x: -434, z: 424 },
+          { x: -494, z: 566 },
+          { x: -490, z: 504 },
+          { x: -480, z: 451 },
+          { x: -461, z: 408 },
+          { x: -437, z: 374 },
         ],
         onPisteM: 50,
       },

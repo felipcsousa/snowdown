@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DayLight, type DayLightTarget } from './DayLight';
 import {
   blendTimeOfDay,
+  hazedTimeOfDay,
   overcastTimeOfDay,
   timeOfDayAt,
   timeOfDayById,
@@ -164,5 +165,41 @@ describe('DayLight weather', () => {
     expect(target.lights).toHaveLength(2);
     for (let i = 0; i < 300; i++) light.update(DT, 0.5, null, 4 / 6);
     expect(target.lights).toHaveLength(2);
+  });
+});
+
+describe('a sky that changes through the day', () => {
+  /** Clear until noon, closed by the last chair; the air thickens with it. */
+  const closing = (f: number): { overcast: number; haze: number } => ({
+    overcast: Math.max(0, f - 0.5) * 2,
+    haze: Math.max(0, f - 0.5),
+  });
+
+  it('reads the cover at the point of the day on screen', () => {
+    const lights: number[] = [];
+    const target: DayLightTarget = {
+      setTimeOfDay: (tod) => lights.push(tod.sunGlow),
+      bakeEnvironment: () => {},
+    };
+    const light = new DayLight(target, 0.5, closing);
+    expect(lights.at(-1)).toBe(1);
+    // A chair ride into the afternoon: the sun's disc sinks into the cloud
+    // step by step, with the light — never in one cut.
+    for (let i = 1; i <= 20; i++) light.update(DT, 0.5, i / 20, 1);
+    expect(light.shownFraction).toBe(1);
+    expect(lights.at(-1)).toBe(0);
+    for (let i = 1; i < lights.length; i++) {
+      expect(lights[i]!).toBeLessThanOrEqual(lights[i - 1]!);
+      expect(lights[i - 1]! - lights[i]!).toBeLessThan(0.35);
+    }
+  });
+
+  it('thick air pulls the sky into the colour of the fog', () => {
+    const clear = timeOfDayAt(0.5);
+    const hazed = hazedTimeOfDay(clear, 1);
+    expect(hazedTimeOfDay(clear, 0)).toBe(clear);
+    expect(hazed.horizon).toBe(clear.horizon);
+    expect(hazed.zenith).not.toBe(clear.zenith);
+    expect(hazed.sunGlow).toBe(0);
   });
 });

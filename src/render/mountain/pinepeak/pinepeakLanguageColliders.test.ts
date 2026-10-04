@@ -46,10 +46,14 @@ it('Rapier blocks furniture walls and arch bases while keeping timing passages o
     physics.step(1 / 60);
     expect(physics.raycast({ x: 10, y: 1, z: 4 }, { x: 0, y: 0, z: -1 }, 8)).not.toBeNull();
     expect(physics.raycast({ x: 0, y: 1, z: 4 }, { x: 0, y: 0, z: -1 }, 8)).toBeNull();
-    expect(physics.raycast({ x: 5, y: 1, z: 4 }, { x: 0, y: 0, z: -1 }, 8)).not.toBeNull();
+    // The gate's towers stand well apart: open at the old posts, solid at 8 m.
+    expect(physics.raycast({ x: 5, y: 1, z: 4 }, { x: 0, y: 0, z: -1 }, 8)).toBeNull();
+    expect(physics.raycast({ x: 8, y: 1, z: 4 }, { x: 0, y: 0, z: -1 }, 8)).not.toBeNull();
     expect(physics.raycast({ x: 25, y: 1, z: 4 }, { x: 0, y: 0, z: -1 }, 8)).toBeNull();
     expect(physics.raycast({ x: 32, y: 0.15, z: 4 }, { x: 0, y: 0, z: -1 }, 8)).not.toBeNull();
-    expect(physics.raycast({ x: 25, y: 4, z: 4 }, { x: 0, y: 0, z: -1 }, 8)).not.toBeNull();
+    // Open under the arch's banner, solid from it up.
+    expect(physics.raycast({ x: 25, y: 4, z: 4 }, { x: 0, y: 0, z: -1 }, 8)).toBeNull();
+    expect(physics.raycast({ x: 25, y: 7, z: 4 }, { x: 0, y: 0, z: -1 }, 8)).not.toBeNull();
   } finally {
     physics.dispose();
   }

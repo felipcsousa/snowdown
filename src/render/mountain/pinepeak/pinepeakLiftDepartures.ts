@@ -150,7 +150,8 @@ export class LiftDepartures {
     r.phase = 'chute';
     r.s = 0;
     r.speed = 1.2;
-    r.lane = side * 0.55;
+    // (Lanes count to the left of travel; seat sides to the right.)
+    r.lane = -side * 0.55;
     r.cruise = this.rng.range(7, 12);
     r.tag = tag;
     r.push = this.rng.next();

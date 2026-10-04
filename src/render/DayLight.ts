@@ -1,4 +1,4 @@
-import { overcastTimeOfDay, timeOfDayAt, type TimeOfDay } from './timeOfDay';
+import { hazedTimeOfDay, overcastTimeOfDay, timeOfDayAt, type TimeOfDay } from './timeOfDay';
 
 /**
  * The vacation day as light (presentation only). The day moves in steps (a
@@ -26,7 +26,25 @@ const RIDE_BAKE_AT = 0.5;
  *  a pinned look re-anchors the schedule at a position that renders as it. */
 const PINNED_FRACTION: Record<TimeOfDay['id'], number> = { morning: 0, day: 0.5, golden: 1 };
 
+/** The sky at a point of the day: how closed it is (0..1) and how thick the
+ *  air below it is (0..1 — falling snow, mist). */
+export interface SkyCover {
+  overcast: number;
+  haze: number;
+}
+
+/** The sky's cover: one value for the whole day, or the day's own curve. */
+export type Overcast = number | ((dayFraction: number) => SkyCover);
+
+function overcastFn(overcast: Overcast): (dayFraction: number) => SkyCover {
+  if (typeof overcast !== 'number') return overcast;
+  const cover = { overcast, haze: 0 };
+  return () => cover;
+}
+
 export class DayLight {
+  /** What the cover was last set to (a new day brings a new one). */
+  private overcast: Overcast;
   /** Day fraction on screen, the one it left and the one it is heading to. */
   private shown: number;
   private from: number;
@@ -34,27 +52,46 @@ export class DayLight {
   /** Day fraction the environment map was last baked for. */
   private baked: number;
   private settleSec = SETTLE_SEC;
-  /** 0..1: how closed the sky is today (weather). */
-  private overcast = 0;
+  /** The sky at a point of today (weather). */
+  private overcastAt: (dayFraction: number) => SkyCover;
   /** The look the player pinned, holding the schedule; null otherwise. */
   private pinned: TimeOfDay | null = null;
 
   constructor(
     private readonly renderer: DayLightTarget,
     dayFraction: number,
-    overcast = 0,
+    overcast: Overcast = 0,
   ) {
     this.shown = this.from = this.target = this.baked = dayFraction;
     this.overcast = overcast;
+    this.overcastAt = overcastFn(overcast);
     const tod = this.look(dayFraction);
     renderer.setTimeOfDay(tod);
     renderer.bakeEnvironment(tod);
   }
 
+  /** The day fraction on screen: what moves with the light (the weather)
+   *  reads the same point of the day, so sky, air and ground change together. */
+  get shownFraction(): number {
+    return this.shown;
+  }
+
+  /**
+   * The sky moved on its own while the light stood still (the weather
+   * drifting between chairs): the same hour is applied again under the new
+   * cover. No environment work — the next chair ride rebakes it, while the
+   * rider only watches.
+   */
+  refresh(): void {
+    if (this.pinned) return;
+    this.renderer.setTimeOfDay(this.look(this.shown));
+  }
+
   /** The weather changed (a new day): a cut, like waking up. */
-  setOvercast(overcast: number): void {
+  setOvercast(overcast: Overcast): void {
     if (overcast === this.overcast) return;
     this.overcast = overcast;
+    this.overcastAt = overcastFn(overcast);
     this.pinned = null;
     this.bake();
   }
@@ -62,7 +99,8 @@ export class DayLight {
   /** The light of a point of the day under today's sky. */
   private look(dayFraction: number): TimeOfDay {
     if (this.pinned) return this.pinned;
-    return overcastTimeOfDay(timeOfDayAt(dayFraction), this.overcast);
+    const sky = this.overcastAt(dayFraction);
+    return hazedTimeOfDay(overcastTimeOfDay(timeOfDayAt(dayFraction), sky.overcast), sky.haze);
   }
 
   /**

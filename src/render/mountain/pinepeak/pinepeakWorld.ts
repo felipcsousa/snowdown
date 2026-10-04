@@ -67,6 +67,7 @@ import {
 } from '../../../simulation/mountain/pinepeak/pinepeakLayout';
 import { addLanguageColliders } from './pinepeakLanguageColliders';
 import { buildTimingCabins } from './pinepeakCabins';
+import { generatedMaterial } from './parkLibrary';
 import { FoliageContact, type FoliageTouch } from './pinepeakFoliageContact';
 import {
   buildNearDetail,
@@ -163,6 +164,13 @@ function nearDetailKeepClear(
   };
 }
 
+/** How far the forest and the snow guns keep from the bigger props (m). */
+const LANGUAGE_KEEP_OUT_M: Partial<Record<string, number>> = {
+  timingHut: 3,
+  startGate: 12.5,
+  finishArch: 10,
+};
+
 export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScenery {
   const village = villageBuildings(mountain.terrain.heightAt, pisteCorridorFilter(mountain));
   const buildings = village.map((b) => b.footprint);
@@ -194,7 +202,12 @@ export function placePinePeakScenery(mountain: PinePeakMountain): PinePeakScener
   const language = placeMountainLanguage(mountain);
   const languageKeepOut = language
     .filter((p) => p.kind !== 'snowbank')
-    .map((p) => ({ x: p.x, z: p.z, radius: p.kind === 'timingHut' ? 3 : 7 }));
+    .map((p) => ({
+      x: p.x,
+      z: p.z,
+      // The gate's towers stand out to ~11 m, the arch's feet to ~8.5 m.
+      radius: LANGUAGE_KEEP_OUT_M[p.kind] ?? 7,
+    }));
   const snowguns = placeSnowguns(mountain, [...keepOut, ...languageKeepOut]);
   for (const gun of snowguns) keepOut.push({ x: gun.x, z: gun.z, radius: 6 });
   const nearDetail = placeNearDetail(
@@ -448,7 +461,7 @@ export function buildPinePeakWorld(
   const sleds = buildRescueSleds(heightAt);
   root.add(sleds.group);
   disposers.push(() => sleds.dispose());
-  const cabins = buildTimingCabins(languagePlan, heightAt);
+  let cabins = buildTimingCabins(languagePlan, heightAt);
   root.add(cabins.group);
   disposers.push(() => cabins.dispose());
   const saplings = scenery.nearDetail
@@ -580,9 +593,15 @@ export function buildPinePeakWorld(
       farRanges: terrain.regions.stats(),
     }),
     setCollectedTokens: (ids) => tokens.setCollected(ids),
-    setCharacter(template) {
+    setCharacter(template, looks) {
       if (crowd || disposed) return;
-      crowd = buildCrowd(template, crowdPlan, heightAt, (id) => liftVisuals.get(id) ?? null);
+      crowd = buildCrowd(
+        template,
+        crowdPlan,
+        heightAt,
+        (id) => liftVisuals.get(id) ?? null,
+        looks ?? null,
+      );
       if (crowdBoard) crowd.setBoardModel(crowdBoard);
       if (staffTemplate) crowd.setStaff(staffTemplate);
       root.add(crowd.group);
@@ -649,6 +668,14 @@ export function buildPinePeakWorld(
         root.add(language.group);
         furniture.hideGates();
         if (records) language.setRecords(records);
+        if (library.park.timingCabin) {
+          cabins.dispose();
+          cabins = buildTimingCabins(languagePlan, heightAt, {
+            geometry: library.park.timingCabin,
+            material: generatedMaterial(),
+          });
+          root.add(cabins.group);
+        }
       }
     },
     setPisteRecords(best) {

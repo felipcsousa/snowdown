@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   bakePinePeakTerrain,
-  sampleCurve,
   type PinePeakTerrain,
 } from '../src/simulation/mountain/pinepeak/pinepeakTerrain';
+import { bermSlopes, sampleCurve } from '../src/simulation/mountain/pinepeak/pinepeakProfiles';
 import { buildPinePeakMountain } from '../src/simulation/mountain/pinepeak/pinepeakMountain';
 import { placePinePeakScenery } from '../src/render/mountain/pinepeak/pinepeakWorld';
 import { PISTES, CORE_BOUNDS, SUMMIT_Y } from '../src/simulation/mountain/pinepeak/pinepeakLayout';
@@ -118,8 +118,7 @@ describe('PinePeak terrain', () => {
 });
 
 describe('berms', () => {
-  it('a bend raises its OUTSIDE edge; straights stay flat across', async () => {
-    const { bermSlopes } = await import('../src/simulation/mountain/pinepeak/pinepeakTerrain');
+  it('a bend raises its OUTSIDE edge; straights stay flat across', () => {
     // Heading +z, then bending toward +x = the rider's LEFT (right = −x).
     const pts = [];
     for (let i = 0; i < 40; i++) pts.push({ x: 0, z: i * 4 });
