@@ -1,47 +1,95 @@
-# PinePeak
+# PinePeak (Snowdown)
 
-Jogo 3D de snowboard para navegador, ambientado no PinePeak Mountain Resort.
-São cinco pistas, três teleféricos, corridas cronometradas, truques, parque e
-flocos colecionáveis. O jogo usa TypeScript, Vite, Three.js e Rapier.
+Jogo 3D de snowboard no navegador, ambientado no **PinePeak Mountain Resort**: mundo contínuo, cinco pistas, três teleféricos, corridas cronometradas, truques, parque de neve e flocos colecionáveis.
 
-## Começar
+![Menu do PinePeak](docs/design/screenshots/menus-low-poly.webp)
+
+**Stack:** TypeScript, Three.js, Rapier 3D, Vite, Vitest.
+
+## Destaques
+
+- **Mundo contínuo:** pistas, teleféricos, regiões de largada/chegada, spawns e obstáculos compartilham uma única definição de montanha; não há troca de cena ao cruzar a chegada.
+- **Física de snowboard:** simulação a 60 ticks/s com Rapier, interpolação no render; modos **Simple** (controle assistido) e **Pro** (controle direto de bordas e peso).
+- **Cinco pistas:** Summit Line, Pine Traverse, Ridge Run, Lake Route e Village Descent, com metas de ouro/prata/bronze.
+- **Caderno de férias:** carimbos por pista (medalha, linha limpa, estilo, flocos), títulos e jaquetas desbloqueáveis.
+- **Aulas com instrutores:** Lia, Teo e Bento ensinam curvas, pop, grab e 360° com feedback baseado no movimento observado.
+- **Dia, clima e eventos:** luz e céu evoluem a cada subida de teleférico, com clima que altera a apresentação (não a física) e eventos diários opcionais.
+- **Multidão viva:** outros riders descem pistas, fazem fila e embarcam nos lifts — só apresentação, sem interferir na simulação.
+- **Entrada:** teclado, gamepad e toque; HUD e menus acessíveis, com pausa, mapa e configurações persistidas.
+
+## Controles
+
+| Ação | Teclado |
+| --- | --- |
+| Direção e giro no ar | `A` / `D` |
+| Peso na prancha | `W` / `S` |
+| Heel/toe edge | `Q` / `E` |
+| Pop | `Espaço` |
+| Frear | `Shift` |
+| Agachar ou agarrar no ar | `C` ou `Ctrl` |
+| Remar; segurar para andar a pé | `V` |
+| Embarcar no teleférico | `F` |
+| Acelerar ou pular o trajeto do teleférico | `G` / `H` |
+| Mapa de pistas | `M` |
+
+Setas equivalem a `W`/`A`/`S`/`D`. Detalhes de gamepad, modos, pistas e truques em [docs/GAMEPLAY.md](docs/GAMEPLAY.md).
+
+## Rodando localmente
 
 ```bash
 npm ci
-npm run dev
-```
-
-Abra o endereço mostrado pelo Vite. Escolha **Jogar**, selecione **Assistido**
-ou **Pro** e escolha Regular/Goofy para definir o pé da frente.
-Os menus aceitam teclado e gamepad. **Esc** ou **Menu** abre a pausa, com
-mapa, última descida, controles e configurações persistidas de áudio e HUD. `#simple` e `#pro` iniciam diretamente no modo correspondente.
-
-| Ação                                      | Teclado       |
-| ----------------------------------------- | ------------- |
-| Direção e giro no ar                      | `A` / `D`     |
-| Peso na prancha                           | `W` / `S`     |
-| Heel/toe edge                             | `Q` / `E`     |
-| Pop                                       | `Espaço`      |
-| Frear                                     | `Shift`       |
-| Agachar ou agarrar no ar                  | `C` ou `Ctrl` |
-| Remar; segurar para andar a pé            | `V`           |
-| Embarcar no teleférico                    | `F`           |
-| Acelerar ou pular o trajeto do teleférico | `G` / `H`     |
-| Mapa de pistas                            | `M`           |
-
-As setas equivalem a `W`/`A`/`S`/`D`. Veja [gameplay e controles](docs/GAMEPLAY.md)
-para o gamepad, os modos, as pistas, truques e o ciclo de corrida.
-
-## Trabalhar no projeto
-
-```bash
+npm run dev        # servidor Vite
 npm run typecheck
 npm run lint
 npm test
-npm run build
+npm run build      # build de produção
 ```
 
-`npm run preview` serve o build gerado em `dist/`. Consulte
-[arquitetura](docs/ARCHITECTURE.md) para o fluxo de dados e
-[desenvolvimento e assets](docs/DEVELOPMENT.md) para testes, diagnósticos,
-Blender e ferramentas de inspeção do PinePeak.
+Atalhos: `#simple` e `#pro` iniciam diretamente no modo correspondente.
+
+## Arquitetura
+
+```text
+Teclado/gamepad/toque → InputManager → InputSnapshot
+                                           │
+                                           ▼
+                         Simulation (60 ticks/s) ↔ PhysicsWorld/Rapier
+                                           │
+                                           ▼
+                         Estado anterior + atual → Renderer (Three.js, com interpolação)
+```
+
+- `SimulationState` e `InputSnapshot` são dados serializáveis; regras usam ticks e RNG com seed, sem relógio de parede.
+- A simulação depende apenas da interface `PhysicsWorld`; o render não altera posição, velocidade ou pontuação.
+- Terreno e collider nascem da mesma grade assada em worker (`pinepeakBake`), com fallback na thread principal; modelos GLB complementam o mundo procedural.
+- Áudio procedural mixa prancha, vento, impacto e ambiente.
+
+```text
+src/app/          GameApp, bundle do PinePeak e bake de terreno
+src/simulation/   estado, física do snowboard, lifts, corridas, truques, dia/clima/férias
+src/physics/      interface PhysicsWorld e adaptador Rapier
+src/render/       Renderer, terreno, floresta, vila, lifts, multidão, clima e efeitos
+src/input/        teclado, gamepad e toque
+src/audio/        mix procedural de áudio
+src/ui/           menu, HUD, resultado e mapa
+src/assets/       manifest, cache e fallback de modelos
+tests/            testes de simulação, pistas, multidão, assets e cenários
+docs/             arquitetura, gameplay, desenvolvimento, design e auditorias
+```
+
+## Qualidade e testes
+
+- Suíte Vitest ampla cobrindo simulação da montanha, pistas, teleféricos, contatos, multidão, parque, retry, terreno e cenários graybox.
+- `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` e `npm run format:check` como portas de qualidade.
+- Documentos de auditoria em `docs/audits/` registram decisões de asset, performance, contato e polimento.
+
+## Documentação
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — fluxo de dados, contratos e mapa de módulos.
+- [docs/GAMEPLAY.md](docs/GAMEPLAY.md) — pistas, modo férias, aulas, clima e controles.
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — desenvolvimento e assets.
+- [docs/design/VACATION.md](docs/design/VACATION.md) — caderno de férias e progressão.
+
+## Status
+
+Projeto arquivado para portfólio: um jogo 3D completo no navegador, com simulação determinística, física real e forte separação entre regras, apresentação e assets.
