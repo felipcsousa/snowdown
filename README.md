@@ -6,6 +6,12 @@ Jogo 3D de snowboard no navegador, ambientado no **PinePeak Mountain Resort**: m
 
 **Stack:** TypeScript, Three.js, Rapier 3D, Vite, Vitest.
 
+## Galeria
+
+![Menu principal do PinePeak](docs/screenshots/menu.png)
+
+![Escolha de estilo e modo](docs/screenshots/style-select.png)
+
 ## Destaques
 
 - **Mundo contínuo:** pistas, teleféricos, regiões de largada/chegada, spawns e obstáculos compartilham uma única definição de montanha; não há troca de cena ao cruzar a chegada.
@@ -46,6 +52,23 @@ npm run build      # build de produção
 ```
 
 Atalhos: `#simple` e `#pro` iniciam diretamente no modo correspondente.
+
+## Exemplos
+
+O jogo aceita deep links para começar direto em um modo:
+
+```text
+http://localhost:5173/#simple
+http://localhost:5173/#pro
+```
+
+Comandos de verificação:
+
+```bash
+npm test -- tests/pinepeakRide.test.ts   # simulação de uma descida
+npm test -- tests/pinepeakCrowd.test.ts  # rotas da multidão contra o collider
+npm run typecheck && npm run lint
+```
 
 ## Arquitetura
 
